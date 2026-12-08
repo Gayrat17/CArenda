@@ -19,7 +19,7 @@ from apps.fleet.excel import (
     generate_single_contract_excel_report,
     generate_tenant_excel_report,
 )
-from apps.fleet.models import Car, Contract, Driver, Payment, normalize_phone
+from apps.fleet.models import Car, Contract, Driver, Payment
 from apps.fleet.serializers import (
     CalculateContractSerializer,
     CarCreateUpdateSerializer,
@@ -286,23 +286,10 @@ def get_user_schedule_data(user):
         .select_related("owner")
         .first()
     )
-    user_phone = getattr(user, "phone_number", None) or getattr(user, "phone", None)
-    if not driver and user_phone:
-        normalized_user_phone = normalize_phone(user_phone)
-        if normalized_user_phone:
-            owner_id = getattr(user, "linked_arendator_id", None) or getattr(user, "parent_owner_id", None)
-            if owner_id:
-                drivers_qs = Driver.objects.filter(owner_id=owner_id)
-            else:
-                drivers_qs = Driver.objects.all()
-            for d in drivers_qs:
-                norm_phones = [normalize_phone(p) for p in d.all_phones]
-                if normalized_user_phone in norm_phones:
-                    driver = d
-                    if not d.user_id:
-                        d.user = user
-                        d.save(update_fields=["user"])
-                    break
+    # Deliberately no matching on user.phone here: the web onboarding form stores the
+    # phone as typed (unverified), so matching on it would let anyone with an arendator
+    # code claim another renter's contract. Phone-based linking happens only in the bot
+    # (save_user_phone), where the contact is verified to belong to the sender.
 
     if not driver and getattr(user, "invite_code", None):
         c = (
@@ -310,7 +297,7 @@ def get_user_schedule_data(user):
             .select_related("driver", "owner")
             .first()
         )
-        if c and c.driver:
+        if c and c.driver and c.driver.user_id in (None, user.pk):
             driver = c.driver
             if not driver.user_id:
                 driver.user = user

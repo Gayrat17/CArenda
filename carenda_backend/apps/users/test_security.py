@@ -372,3 +372,78 @@ class SecurityNotificationSchedulerRulesTests(TestCase):
         fmt_overdue = format_ijarachi_payment_notification(p_overdue, self.today)
         self.assertEqual(fmt_overdue[0], "overdue")
         self.assertIn("3 kunga kechikmoqda", fmt_overdue[1])
+
+
+class SecurityRenterPhoneClaimTests(TestCase):
+    """A phone typed in the web onboarding form is unverified and must never link a driver."""
+
+    def setUp(self):
+        self.arendator = User.objects.create_user(
+            username="aren_phone_claim",
+            telegram_id=888111000,
+            role=User.RoleChoices.ARENDATOR,
+            is_onboarded=True,
+            phone="+998901112233",
+            tenant_code="AR-PHN01",
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+        self.victim_driver = Driver.objects.create(
+            owner=self.arendator, full_name="Victim Driver", phone="+998935554433"
+        )
+        car = Car.objects.create(owner=self.arendator, name="Cobalt", plate_number="01A111AA")
+        self.contract = Contract.objects.create(
+            owner=self.arendator,
+            car=car,
+            driver=self.victim_driver,
+            car_price=Decimal("10000.00"),
+            initial_payment=Decimal("0.00"),
+            annual_percent=Decimal("0.00"),
+            months_count=10,
+            payment_day=5,
+            principal_amount=Decimal("10000.00"),
+            total_amount=Decimal("10000.00"),
+            monthly_amount=Decimal("1000.00"),
+            start_date=date.today(),
+            is_active=True,
+        )
+        self.attacker = User.objects.create_user(username="attacker", telegram_id=666000111)
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.attacker)
+
+    def test_typed_phone_with_arendator_code_does_not_expose_victim_contract(self):
+        res = self.client.post(
+            "/api/v1/auth/complete-onboarding/",
+            {"role": "ijarachi", "invite_code": "AR-PHN01", "phone_number": "+998935554433"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+
+        self.attacker.refresh_from_db()
+        self.client.force_authenticate(user=self.attacker)
+        res = self.client.get("/api/v1/client/dashboard/")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.json()["contracts"], [])
+        self.victim_driver.refresh_from_db()
+        self.assertIsNone(self.victim_driver.user_id)
+
+
+class SubscriptionApprovalRaceTests(TestCase):
+    def test_stale_request_object_cannot_grant_twice(self):
+        from apps.users.models import SubscriptionRequest
+        from apps.users.services import process_subscription_approval
+
+        user = User.objects.create_user(
+            username="race_aren", telegram_id=555000111, role=User.RoleChoices.ARENDATOR, phone="+998901234500"
+        )
+        req = SubscriptionRequest.objects.create(user=user, amount=100000)
+        # Two handlers loaded the same pending request before either saved it.
+        first = SubscriptionRequest.objects.get(pk=req.pk)
+        second = SubscriptionRequest.objects.get(pk=req.pk)
+
+        self.assertTrue(process_subscription_approval(first, "A"))
+        user.refresh_from_db()
+        expires_after_first = user.subscription_expires_at or user.expires_at
+
+        self.assertFalse(process_subscription_approval(second, "B"))
+        user.refresh_from_db()
+        self.assertEqual(user.subscription_expires_at or user.expires_at, expires_after_first)

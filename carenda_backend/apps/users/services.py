@@ -72,6 +72,23 @@ def grant_arendator_subscription(
     return user
 
 
+def _claim_pending_request(sub_request: SubscriptionRequest, new_status: str, admin_note: str) -> bool:
+    """
+    Atomically moves a request out of PENDING. Only one caller can win, so a double tap,
+    two admins, or the bot and the web panel acting at once cannot grant the subscription twice.
+    """
+    now = timezone.now()
+    claimed = SubscriptionRequest.objects.filter(
+        pk=sub_request.pk, status=SubscriptionRequest.Status.PENDING
+    ).update(status=new_status, reviewed_at=now, admin_note=admin_note)
+    if not claimed:
+        return False
+    sub_request.status = new_status
+    sub_request.reviewed_at = now
+    sub_request.admin_note = admin_note
+    return True
+
+
 def process_subscription_approval(
     sub_request: SubscriptionRequest,
     reviewer_label: str = "Admin",
@@ -81,13 +98,10 @@ def process_subscription_approval(
     1. Sets sub_request.status = 'approved'
     2. Grants/extends Standart subscription via grant_arendator_subscription
     """
-    if sub_request.status != SubscriptionRequest.Status.PENDING:
+    if not _claim_pending_request(
+        sub_request, SubscriptionRequest.Status.APPROVED, f"Tasdiqladi: {reviewer_label}"
+    ):
         return False
-
-    sub_request.status = SubscriptionRequest.Status.APPROVED
-    sub_request.reviewed_at = timezone.now()
-    sub_request.admin_note = f"Tasdiqladi: {reviewer_label}"
-    sub_request.save(update_fields=["status", "reviewed_at", "admin_note"])
 
     grant_arendator_subscription(
         user=sub_request.user,
@@ -106,13 +120,12 @@ def process_subscription_rejection(
     """
     Rejects a pending subscription request and notifies user.
     """
-    if sub_request.status != SubscriptionRequest.Status.PENDING:
+    if not _claim_pending_request(
+        sub_request,
+        SubscriptionRequest.Status.REJECTED,
+        f"Rad etdi: {reviewer_label}" + (f" ({reason})" if reason else ""),
+    ):
         return False
-
-    sub_request.status = SubscriptionRequest.Status.REJECTED
-    sub_request.reviewed_at = timezone.now()
-    sub_request.admin_note = f"Rad etdi: {reviewer_label}" + (f" ({reason})" if reason else "")
-    sub_request.save(update_fields=["status", "reviewed_at", "admin_note"])
 
     user = sub_request.user
     if user.telegram_id:
