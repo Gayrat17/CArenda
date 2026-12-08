@@ -23,6 +23,33 @@ SECRET_KEY = config(
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = config('DEBUG', default=True, cast=bool)
 
+# Production must never run on a default/placeholder SECRET_KEY: it signs sessions,
+# admin logins and password-reset tokens. Fail fast instead of starting insecurely.
+_PLACEHOLDER_SECRET_KEYS = {
+    'generate-a-strong-secret-key-for-production',
+    'juda-uzun-va-maxfiy-kalit-yozing-bu-yerga',
+}
+
+
+def _is_insecure_secret_key(key: str) -> bool:
+    key = (key or '').strip()
+    return (
+        key.startswith('django-insecure')
+        or key in _PLACEHOLDER_SECRET_KEYS
+        or len(key) < 40
+        or len(set(key)) < 10
+    )
+
+
+if not DEBUG and 'test' not in os.sys.argv and _is_insecure_secret_key(SECRET_KEY):
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "DEBUG=False, lekin SECRET_KEY standart yoki zaif qiymatda. Serverdagi .env faylida "
+        "kuchli kalit o'rnating, masalan: "
+        "python -c \"import secrets; print(secrets.token_urlsafe(50))\""
+    )
+
 ALLOWED_HOSTS = config(
     'ALLOWED_HOSTS',
     default='*',
@@ -284,6 +311,9 @@ DEFAULT_PAYME_URL = config('NEXT_PUBLIC_PAYME_P2P_URL', default='')
 DEFAULT_CARD_NUMBER = config('NEXT_PUBLIC_ADMIN_CARD_NUMBER', default='')
 DEFAULT_CARD_HOLDER = config('NEXT_PUBLIC_ADMIN_CARD_HOLDER', default='')
 
+# Unsigned "tma dev" / X-Dev-Telegram-Id logins; only ever honoured when DEBUG is also True.
+DEV_AUTH_ENABLED = config("DEV_AUTH_ENABLED", default=True, cast=bool)
+
 TELEGRAM_INIT_DATA_MAX_AGE = config("TELEGRAM_INIT_DATA_MAX_AGE", default=3600, cast=int)
 
 # Django Rest Framework Configuration
@@ -307,9 +337,6 @@ REST_FRAMEWORK = {
         'sensitive': '5/minute',
     },
 }
-
-# Unsigned "tma dev" / X-Dev-Telegram-Id logins; only ever honoured when DEBUG is also True.
-DEV_AUTH_ENABLED = config("DEV_AUTH_ENABLED", default=True, cast=bool)
 
 
 TEST_RUNNER = "config.test_runner.OfflineTelegramTestRunner"

@@ -60,7 +60,8 @@ nano .env.production
 
 Quyidagi o'zgaruvchilarni to'ldiring:
 ```env
-# Xavfsiz Django Secret Key
+# Xavfsiz Django Secret Key (majburiy! Standart/zaif kalit bilan backend ishga tushmaydi)
+# Yaratish: python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 SECRET_KEY=juda-uzun-va-maxfiy-kalit-yozing-bu-yerga
 
 # Database (PostgreSQL)
