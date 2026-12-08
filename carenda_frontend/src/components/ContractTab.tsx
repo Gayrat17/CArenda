@@ -3,11 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  FileText,
   Calculator,
-  User,
-  Car,
-  Calendar,
   CheckCircle2,
   AlertCircle,
   Plus,
@@ -21,11 +17,7 @@ import {
   formatUSD,
   formatPercent,
   getLocalDateString,
-  formatPlateNumber,
-  isValidPlateNumber,
   getUzbekPlateInfo,
-  formatUzbekPhone,
-  isValidUzbekPhone,
   validateUzbekPhone,
   cleanPhoneForBackend,
   formatMoneyInput,
@@ -371,7 +363,7 @@ export function ContractTab({
                   setCarName("");
                   setPlateNumber("");
                 }}
-                className="text-[11px] font-semibold text-blue-600 hover:text-blue-700"
+                className="text-[12px] font-semibold text-blue-600 hover:text-blue-700"
               >
                 Yangi mashina kiritish
               </button>
@@ -381,7 +373,7 @@ export function ContractTab({
           {/* Quick-select chips if available cars exist in the fleet */}
           {availableCars.length > 0 && (
             <div className="space-y-1.5 pb-1">
-              <span className="text-[11px] text-slate-500 font-medium block">
+              <span className="text-[12px] text-slate-500 font-medium block">
                 Parkdagi bo&apos;sh mashinalar (tezkor tanlash):
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -408,7 +400,7 @@ export function ContractTab({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              <label className="block text-[12px] font-medium text-slate-600 mb-1">
                 Mashina modeli / nomi *
               </label>
               <input
@@ -426,7 +418,7 @@ export function ContractTab({
 
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="block text-[11px] font-medium text-slate-600">
+                <label className="block text-[12px] font-medium text-slate-600">
                   Davlat raqami *
                 </label>
               </div>
@@ -442,7 +434,7 @@ export function ContractTab({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              <label className="block text-[12px] font-medium text-slate-600 mb-1">
                 Ishlab chiqarilgan yili (ixtiyoriy)
               </label>
               <input
@@ -460,7 +452,7 @@ export function ContractTab({
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              <label className="block text-[12px] font-medium text-slate-600 mb-1">
                 Alohida belgilari / Izoh (ixtiyoriy)
               </label>
               <input
@@ -508,7 +500,7 @@ export function ContractTab({
           {driverMode === "new" ? (
             <div className="grid grid-cols-1 gap-2.5">
               <div>
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                <label className="block text-[12px] font-medium text-slate-600 mb-1">
                   Haydovchi F.I.SH *
                 </label>
                 <input
@@ -523,7 +515,7 @@ export function ContractTab({
               <div className="space-y-2.5">
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="block text-[11px] font-medium text-slate-600">
+                    <label className="block text-[12px] font-medium text-slate-600">
                       Asosiy telefon raqami *
                     </label>
                   </div>
@@ -552,7 +544,7 @@ export function ContractTab({
                 ) : (
                   <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl space-y-1.5 animate-in fade-in duration-150">
                     <div className="flex items-center justify-between">
-                      <label className="block text-[11px] font-medium text-slate-700">
+                      <label className="block text-[12px] font-medium text-slate-700">
                         Qo&apos;shimcha telefon raqami (ixtiyoriy)
                       </label>
                       <button
@@ -606,7 +598,7 @@ export function ContractTab({
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              <label className="block text-[12px] font-medium text-slate-600 mb-1">
                 Mashina narxi ($) *
               </label>
               <div className="relative">
@@ -623,7 +615,7 @@ export function ContractTab({
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              <label className="block text-[12px] font-medium text-slate-600 mb-1">
                 Boshlang&apos;ich to&apos;lov ($)
               </label>
               <div className="relative">
@@ -641,7 +633,7 @@ export function ContractTab({
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              <label className="block text-[12px] font-medium text-slate-600 mb-1">
                 Yillik ustama foiz (%) *
               </label>
               <div className="relative">
@@ -660,7 +652,7 @@ export function ContractTab({
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              <label className="block text-[12px] font-medium text-slate-600 mb-1">
                 Oylik to&apos;lov kuni (1-31) *
               </label>
               <input
@@ -678,7 +670,7 @@ export function ContractTab({
           {/* Months Count & Quick Presets */}
           <div>
             <div className="flex justify-between items-center mb-1.5">
-              <label className="block text-[11px] font-medium text-slate-600">
+              <label className="block text-[12px] font-medium text-slate-600">
                 Muddat (oylarda): <span className="font-bold text-slate-900">{monthsCount} oy</span>
               </label>
             </div>
@@ -712,7 +704,7 @@ export function ContractTab({
 
           {/* Start Date */}
           <div>
-            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+            <label className="block text-[12px] font-medium text-slate-600 mb-1">
               Shartnoma boshlanish sanasi *
             </label>
             <input
@@ -746,15 +738,15 @@ export function ContractTab({
 
           <div className="grid grid-cols-2 gap-2 text-xs text-slate-300">
             <div>
-              <p className="text-[10px] text-slate-400">Qoldiq qarz (Asosiy):</p>
+              <p className="text-[12px] text-slate-400">Qoldiq qarz (Asosiy):</p>
               <p className="font-semibold text-white">{formatUSD(principalVal)}</p>
             </div>
             <div>
-              <p className="text-[10px] text-slate-400">Yillik ustama ({percentVal}%):</p>
+              <p className="text-[12px] text-slate-400">Yillik ustama ({percentVal}%):</p>
               <p className="font-semibold text-emerald-400">+{formatUSD(markupVal)}</p>
             </div>
             <div className="col-span-2 pt-1 border-t border-white/10">
-              <p className="text-[10px] text-slate-400">Jami to&apos;lanadigan summa:</p>
+              <p className="text-[12px] text-slate-400">Jami to&apos;lanadigan summa:</p>
               <p className="font-bold text-white text-sm">{formatUSD(totalVal)}</p>
             </div>
           </div>
@@ -762,7 +754,7 @@ export function ContractTab({
           {/* Prominent Monthly Amount */}
           <div className="p-3 bg-white/10 rounded-2xl flex items-center justify-between border border-white/10">
             <div>
-              <p className="text-[10px] text-blue-200 uppercase font-medium">Har oylik to&apos;lov</p>
+              <p className="text-[12px] text-blue-200 uppercase font-medium">Har oylik to&apos;lov</p>
               <p className="text-xl font-black text-white">{formatUSD(monthlyVal)}</p>
             </div>
             <span className="text-xs font-semibold text-blue-200 bg-white/10 px-2.5 py-1 rounded-full">
@@ -784,7 +776,7 @@ export function ContractTab({
 
       {/* Subscription Limit Modal */}
       {showLimitModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl p-5 max-w-sm w-full space-y-4 shadow-2xl text-center animate-in zoom-in-95 duration-200">
             <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-200/70 shadow-xs">
               <Zap className="w-7 h-7" />
@@ -809,6 +801,7 @@ export function ContractTab({
                 <span>Standart tarifga o&apos;tish</span>
               </button>
               <button
+                data-dialog-close
                 type="button"
                 onClick={() => {
                   setShowLimitModal(false);

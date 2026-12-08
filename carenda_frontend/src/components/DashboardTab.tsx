@@ -4,7 +4,6 @@ import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   TrendingUp,
-  DollarSign,
   AlertCircle,
   Clock,
   Phone,
@@ -20,7 +19,6 @@ import {
   Calendar,
   FileText,
   ChevronRight,
-  Crown,
   Zap,
 } from "lucide-react";
 import {
@@ -33,9 +31,9 @@ import {
   formatDate,
   formatUSD,
   cleanPhoneNumber,
-  initiatePhoneCall,
 } from "@/lib/utils";
 import { downloadExcelReport } from "@/lib/api";
+import { notifyError } from "@/lib/notify";
 import { resolveUserIdentity } from "@/lib/identity";
 
 interface DashboardTabProps {
@@ -75,11 +73,7 @@ export function DashboardTab({
       setDownloadingExcel(true);
       await downloadExcelReport();
     } catch (err: unknown) {
-      alert(
-        err instanceof Error
-          ? err.message
-          : "Excel hisobotini yuklab olishda xatolik."
-      );
+      notifyError(err, "Excel hisobotini yuklab olishda xatolik.");
     } finally {
       setDownloadingExcel(false);
     }
@@ -113,7 +107,7 @@ export function DashboardTab({
       <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-xs space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div className="space-y-1">
-            <span className="text-[10px] font-semibold text-blue-600 uppercase tracking-wider block">
+            <span className="text-[12px] font-semibold text-blue-600 uppercase tracking-wider block">
               Carenda Platformasi
             </span>
 
@@ -127,7 +121,7 @@ export function DashboardTab({
               </h1>
               <span
                 suppressHydrationWarning
-                className="px-2 py-0.5 text-[10px] font-bold uppercase bg-blue-100 text-blue-800 rounded-md"
+                className="px-2 py-0.5 text-[12px] font-bold uppercase bg-blue-100 text-blue-800 rounded-md"
               >
                 Arendator
               </span>
@@ -169,7 +163,7 @@ export function DashboardTab({
 
             {/* Phone */}
             {identity.phone && (
-              <div className="flex items-center gap-2 text-[11px] text-slate-400 flex-wrap pt-0.5">
+              <div className="flex items-center gap-2 text-[12px] text-slate-400 flex-wrap pt-0.5">
                 <span className="text-slate-500 font-sans font-medium">
                   📞 {identity.phone}
                 </span>
@@ -198,9 +192,9 @@ export function DashboardTab({
                   ? "Standart"
                   : "Free"}
               </span>
-              <span className="text-[10px] opacity-70 font-bold">›</span>
+              <span className="text-[12px] opacity-70 font-bold">›</span>
             </button>
-            <span className="text-[10px] text-slate-500 font-medium">
+            <span className="text-[12px] text-slate-500 font-medium">
               {(user?.plan || "free").toLowerCase() === "standard"
                 ? `${dashboard?.active_contracts_count || 0} ta (Cheksiz)`
                 : `${dashboard?.active_contracts_count || 0} / 3 shartnoma`}
@@ -272,11 +266,11 @@ export function DashboardTab({
           {/* 2. Primary Financial Hero Card (All-time Collected & Portfolio Overview) */}
           <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-blue-950 text-white p-5 rounded-3xl shadow-md border border-indigo-900/40 space-y-3.5">
             <div className="flex items-center justify-between text-xs text-indigo-200 font-medium">
-              <span className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[11px] text-blue-300">
+              <span className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[12px] text-blue-300">
                 <TrendingUp className="w-4 h-4 text-emerald-400" />
                 Jami yig&apos;ilgan tushum
               </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold text-[11px]">
+              <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold text-[12px]">
                 {overallProgress}% yig&apos;ildi
               </span>
             </div>
@@ -286,7 +280,7 @@ export function DashboardTab({
               <p className="text-3xl font-black tracking-tight text-white">
                 {formatUSD(dashboard.total_collected_usd)}
               </p>
-              <div className="flex items-center justify-between text-[11px] text-indigo-200/80 pt-1 flex-wrap gap-1">
+              <div className="flex items-center justify-between text-[12px] text-indigo-200/80 pt-1 flex-wrap gap-1">
                 <span>
                   Jami shartnoma qiymati: <strong className="text-white font-bold">{formatUSD(dashboard.total_expected_usd)}</strong>
                 </span>
@@ -309,21 +303,21 @@ export function DashboardTab({
             {/* Sub-row: Active contracts & This month's schedule info if available */}
             <div className="pt-2.5 border-t border-white/10 flex items-center justify-between text-xs text-indigo-200/90 flex-wrap gap-2">
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-indigo-300">Faol shartnomalar:</span>
+                <span className="text-[12px] text-indigo-300">Faol shartnomalar:</span>
                 <span className="font-bold text-white">
                   {dashboard.active_contracts_count || 0} ta
                 </span>
               </div>
 
               {thisMonthExpectedNum > 0 ? (
-                <div className="flex items-center gap-1.5 text-[11px]">
+                <div className="flex items-center gap-1.5 text-[12px]">
                   <span className="text-indigo-300">Bu oy kutilmoqda:</span>
                   <span className="font-bold text-emerald-300">
                     {formatUSD(dashboard.this_month_expected_usd || "0.00")}
                   </span>
                 </div>
               ) : (
-                <span className="text-[10px] text-indigo-300/80">
+                <span className="text-[12px] text-indigo-300/80">
                   Bu oyda to&apos;lov muddati yo&apos;q
                 </span>
               )}
@@ -346,7 +340,7 @@ export function DashboardTab({
               <p className="text-xl font-extrabold text-slate-900">
                 {dashboard.active_contracts_count || 0} ta
               </p>
-              <p className="text-[10px] text-slate-400 flex items-center justify-between">
+              <p className="text-[12px] text-slate-400 flex items-center justify-between">
                 <span>Jami: {totalContracts} ta</span>
                 <span className="text-blue-600 font-semibold flex items-center">
                   Ko&apos;rish <ChevronRight className="w-2.5 h-2.5" />
@@ -372,7 +366,7 @@ export function DashboardTab({
               <p className="text-xl font-extrabold text-rose-600">
                 {overdueCount} ta
               </p>
-              <p className="text-[10px] text-rose-700/80 font-medium">
+              <p className="text-[12px] text-rose-700/80 font-medium">
                 Qarz: {formatUSD(dashboard.total_overdue_usd || "0.00")}
               </p>
             </div>
@@ -395,7 +389,7 @@ export function DashboardTab({
               <p className="text-xl font-extrabold text-amber-800">
                 {upcomingCount} ta
               </p>
-              <p className="text-[10px] text-amber-700/80 font-medium">
+              <p className="text-[12px] text-amber-700/80 font-medium">
                 Kutilmoqda: {formatUSD(dashboard.total_upcoming_usd || "0.00")}
               </p>
             </div>
@@ -411,7 +405,7 @@ export function DashboardTab({
               <p className="text-xl font-extrabold text-emerald-800">
                 {dashboard.completed_contracts_count || 0} ta
               </p>
-              <p className="text-[10px] text-emerald-700/80 font-medium">
+              <p className="text-[12px] text-emerald-700/80 font-medium">
                 To&apos;liq to&apos;langan
               </p>
             </div>
@@ -463,7 +457,7 @@ export function DashboardTab({
                 <AlertCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                 <span>Muddati o&apos;tgan</span>
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                  className={`px-1.5 py-0.2 rounded-full text-[12px] ${
                     activeListTab === "overdue"
                       ? "bg-rose-100 text-rose-700 font-bold"
                       : "bg-slate-200 text-slate-600 font-semibold"
@@ -485,7 +479,7 @@ export function DashboardTab({
                 <CalendarClock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                 <span>Yaqin to&apos;lovlar</span>
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                  className={`px-1.5 py-0.2 rounded-full text-[12px] ${
                     activeListTab === "upcoming"
                       ? "bg-amber-100 text-amber-800 font-bold"
                       : "bg-slate-200 text-slate-600 font-semibold"
@@ -523,7 +517,7 @@ export function DashboardTab({
                             <span className="font-bold text-slate-900 text-sm">
                               {item.car_name}
                             </span>
-                            <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-slate-100 text-slate-700 rounded">
+                            <span className="px-1.5 py-0.5 text-[12px] font-mono font-semibold bg-slate-100 text-slate-700 rounded">
                               {item.plate_number}
                             </span>
                           </div>
@@ -536,7 +530,7 @@ export function DashboardTab({
                           <span className="text-sm font-extrabold text-rose-600">
                             {formatUSD(item.remaining_amount)}
                           </span>
-                          <span className="text-[10px] text-slate-400">
+                          <span className="text-[12px] text-slate-400">
                             kutilmoqda
                           </span>
                         </div>
@@ -546,7 +540,7 @@ export function DashboardTab({
                         <div className="flex items-start gap-2 px-3 py-2 bg-amber-50/90 border border-amber-200/80 rounded-xl text-xs text-amber-900">
                           <MessageSquare className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
                           <div className="min-w-0 flex-1">
-                            <span className="font-semibold text-[10px] text-amber-700 uppercase tracking-wide block">
+                            <span className="font-semibold text-[12px] text-amber-700 uppercase tracking-wide block">
                               Izoh:
                             </span>
                             <span className="text-xs break-words leading-tight">
@@ -641,7 +635,7 @@ export function DashboardTab({
                             <span className="font-bold text-slate-900 text-sm">
                               {item.car_name}
                             </span>
-                            <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-slate-100 text-slate-700 rounded">
+                            <span className="px-1.5 py-0.5 text-[12px] font-mono font-semibold bg-slate-100 text-slate-700 rounded">
                               {item.plate_number}
                             </span>
                           </div>
@@ -654,7 +648,7 @@ export function DashboardTab({
                           <span className="text-sm font-extrabold text-blue-600">
                             {formatUSD(item.remaining_amount)}
                           </span>
-                          <span className="text-[10px] text-slate-400">
+                          <span className="text-[12px] text-slate-400">
                             kutilmoqda
                           </span>
                         </div>
@@ -664,7 +658,7 @@ export function DashboardTab({
                         <div className="flex items-start gap-2 px-3 py-2 bg-amber-50/90 border border-amber-200/80 rounded-xl text-xs text-amber-900">
                           <MessageSquare className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
                           <div className="min-w-0 flex-1">
-                            <span className="font-semibold text-[10px] text-amber-700 uppercase tracking-wide block">
+                            <span className="font-semibold text-[12px] text-amber-700 uppercase tracking-wide block">
                               Izoh:
                             </span>
                             <span className="text-xs break-words leading-tight">

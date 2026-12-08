@@ -1,3 +1,4 @@
+import { notify } from "@/lib/notify";
 import {
   BootstrapResponse,
   CalculatePayload,
@@ -557,19 +558,10 @@ export async function downloadExcelReport(): Promise<void> {
   // Inside Telegram WebApp, mobile WebViews block blob downloads and trigger broken "open link" popups.
   // Instead, the file is delivered directly to the user's Telegram chat by the bot.
   if (isTelegram) {
-    const tg = window.Telegram?.WebApp;
-    try {
-      tg?.HapticFeedback?.notificationOccurred?.("success");
-    } catch {
-      // ignore
-    }
-    const msg =
-      "✅ Umumiy park Excel (.xlsx) hisoboti Telegram botingizga yuborildi!\n\nBot chatidan faylni ko'rishingiz yoki yuklab olishingiz mumkin.";
-    if (typeof tg?.showAlert === "function") {
-      tg.showAlert(msg);
-    } else {
-      alert(msg);
-    }
+    notify(
+      "✅ Umumiy park Excel (.xlsx) hisoboti Telegram botingizga yuborildi!\n\nBot chatidan faylni ko'rishingiz yoki yuklab olishingiz mumkin.",
+      "success"
+    );
     return;
   }
 
@@ -611,19 +603,10 @@ export async function downloadSingleContractExcel(
   // Inside Telegram WebApp, mobile WebViews block blob downloads and trigger broken "open link" popups.
   // Instead, the file is delivered directly to the user's Telegram chat by the bot.
   if (isTelegram) {
-    const tg = window.Telegram?.WebApp;
-    try {
-      tg?.HapticFeedback?.notificationOccurred?.("success");
-    } catch {
-      // ignore
-    }
-    const msg =
-      "✅ Shartnoma Excel (.xlsx) hisoboti Telegram botingizga yuborildi!\n\nBot chatidan faylni ko'rishingiz yoki yuklab olishingiz mumkin.";
-    if (typeof tg?.showAlert === "function") {
-      tg.showAlert(msg);
-    } else {
-      alert(msg);
-    }
+    notify(
+      "✅ Shartnoma Excel (.xlsx) hisoboti Telegram botingizga yuborildi!\n\nBot chatidan faylni ko'rishingiz yoki yuklab olishingiz mumkin.",
+      "success"
+    );
     return;
   }
 
@@ -674,19 +657,10 @@ export async function downloadClientContractExcel(
   }
 
   if (isTelegram) {
-    const tg = window.Telegram?.WebApp;
-    try {
-      tg?.HapticFeedback?.notificationOccurred?.("success");
-    } catch {
-      // ignore
-    }
-    const msg =
-      "✅ Shartnoma to'lov jadvali Excel (.xlsx) formati Telegram botingizga yuborildi!\n\nBot chatidan faylni ko'rishingiz yoki yuklab olishingiz mumkin.";
-    if (typeof tg?.showAlert === "function") {
-      tg.showAlert(msg);
-    } else {
-      alert(msg);
-    }
+    notify(
+      "✅ Shartnoma to'lov jadvali Excel (.xlsx) formati Telegram botingizga yuborildi!\n\nBot chatidan faylni ko'rishingiz yoki yuklab olishingiz mumkin.",
+      "success"
+    );
     return;
   }
 

@@ -78,8 +78,8 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4">
-      <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-xl max-h-[92dvh] flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom duration-200">
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4">
+      <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-xl max-h-[92dvh] pb-[var(--safe-bottom)] sm:pb-0 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom duration-200">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0">
           <div className="flex items-center gap-2">
             <div className="p-2 bg-emerald-100 text-emerald-700 rounded-full">
@@ -93,6 +93,8 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
             </div>
           </div>
           <button
+            data-dialog-close
+            aria-label="Yopish"
             onClick={onClose}
             className="p-2 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100 cursor-pointer"
           >
@@ -213,7 +215,7 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
                   </p>
                 </div>
                 {comment.trim() && (
-                  <p className="text-[11px] text-amber-800 bg-amber-100/70 border border-amber-200 rounded-lg p-2 leading-tight">
+                  <p className="text-[12px] text-amber-800 bg-amber-100/70 border border-amber-200 rounded-lg p-2 leading-tight">
                     <span className="font-semibold">Biriktiriladigan izoh:</span> {comment.trim()}
                   </p>
                 )}

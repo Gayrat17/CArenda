@@ -14,26 +14,19 @@ import {
   Shield,
   FileSpreadsheet,
   Check,
-  ChevronRight,
-  TrendingUp,
-  CreditCard,
   History,
-  FileText,
-  AlertTriangle,
   LogOut,
   ChevronDown,
 } from "lucide-react";
 import ClientProfileDrawer from "@/components/ClientProfileDrawer";
 import { getClientDashboard, downloadClientContractExcel, logout } from "@/lib/api";
+import { notify } from "@/lib/notify";
 import {
-  ClientContract,
   ClientDashboardResponse,
-  ClientPaymentScheduleItem,
 } from "@/types/fleet";
 import {
   formatUSD,
   formatDate,
-  cleanPhoneNumber,
   initiatePhoneCall,
 } from "@/lib/utils";
 
@@ -113,7 +106,7 @@ export default function ClientPortalPage() {
   const renderLogoutModal = () => {
     if (!showLogoutConfirm) return null;
     return (
-      <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+      <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
         <div className="bg-white rounded-3xl p-5 max-w-sm w-full space-y-4 shadow-xl border border-slate-100 animate-in zoom-in-95 duration-150">
           <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
             <LogOut className="w-6 h-6" />
@@ -128,6 +121,7 @@ export default function ClientPortalPage() {
           </div>
           <div className="grid grid-cols-2 gap-2 pt-2">
             <button
+              data-dialog-close
               type="button"
               disabled={loggingOut}
               onClick={() => setShowLogoutConfirm(false)}
@@ -275,7 +269,7 @@ export default function ClientPortalPage() {
         `shartnoma_${activeContract.plate_number.replace(/\s+/g, "")}.xlsx`
       );
     } catch (err: unknown) {
-      alert("Excel hisobotini yuklab olishda xatolik yuz berdi.");
+      notify("Excel hisobotini yuklab olishda xatolik yuz berdi.", "error");
     } finally {
       setDownloadingExcel(false);
     }
@@ -354,7 +348,7 @@ export default function ClientPortalPage() {
                 </h1>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 group-hover:translate-y-0.5 transition-all" />
               </div>
-              <span className="text-[10px] text-blue-600 font-bold uppercase tracking-wide block">
+              <span className="text-[12px] text-blue-600 font-bold uppercase tracking-wide block">
                 Mijoz Portali
               </span>
             </div>
@@ -404,7 +398,7 @@ export default function ClientPortalPage() {
           </div>
         </div>
 
-        <div className="text-center py-2 text-[11px] text-slate-400">
+        <div className="text-center py-2 text-[12px] text-slate-400">
           Carenda v2.0 • Mijoz Shaxsiy Kabineti
         </div>
 
@@ -430,7 +424,7 @@ export default function ClientPortalPage() {
   const client = data.client;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-16 pt-3 px-3 sm:px-4 max-w-md mx-auto space-y-3.5">
+    <div className="min-h-screen bg-slate-50 text-slate-900 pb-[calc(4rem+var(--safe-bottom))] pt-[calc(0.75rem+var(--safe-top))] px-3 sm:px-4 max-w-md mx-auto space-y-3.5">
       {/* Top Header with Interactive Profile Trigger */}
       <div className="bg-white p-4 rounded-3xl border border-slate-100 shadow-2xs space-y-3">
         <div className="flex items-center justify-between">
@@ -445,14 +439,14 @@ export default function ClientPortalPage() {
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1">
-                <span className="text-[11px] text-slate-400 font-medium">Assalomu alaykum,</span>
+                <span className="text-[12px] text-slate-400 font-medium">Assalomu alaykum,</span>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 group-hover:translate-y-0.5 transition-all" />
               </div>
               <h1 className="text-base font-black text-slate-900 truncate capitalize flex items-center gap-1">
                 <span>{client.full_name}</span>
               </h1>
               {client.phone && (
-                <span className="text-[10px] text-slate-500 font-mono font-bold block">
+                <span className="text-[12px] text-slate-500 font-mono font-bold block">
                   {client.phone}
                 </span>
               )}
@@ -485,7 +479,7 @@ export default function ClientPortalPage() {
             <div className="flex items-center gap-2 min-w-0">
               <Shield className="w-4 h-4 text-blue-600 shrink-0" />
               <div className="min-w-0">
-                <span className="text-[10px] text-slate-400 block font-medium leading-none">
+                <span className="text-[12px] text-slate-400 block font-medium leading-none">
                   Arendator (Avto egasi)
                 </span>
                 <span className="text-xs font-bold text-slate-800 truncate block mt-0.5 capitalize">
@@ -527,7 +521,7 @@ export default function ClientPortalPage() {
                 <Car className="w-3.5 h-3.5" />
                 <span>{c.car_name}</span>
                 <span
-                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                  className={`text-[12px] font-mono px-1.5 py-0.5 rounded ${
                     isSelected ? "bg-white/20 text-white" : "bg-slate-100 text-slate-700"
                   }`}
                 >
@@ -553,7 +547,7 @@ export default function ClientPortalPage() {
           {/* Status Label */}
           <div className="flex items-center justify-between">
             <span
-              className={`text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
+              className={`text-[12px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
                 nextPaymentForActive.isOverdue
                   ? "bg-rose-200/70 text-rose-800"
                   : nextPaymentForActive.isToday
@@ -663,7 +657,7 @@ export default function ClientPortalPage() {
           {/* Car Header Bar */}
           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <div className="min-w-0">
-              <span className="text-[10px] font-bold text-blue-600 uppercase tracking-wider block">
+              <span className="text-[12px] font-bold text-blue-600 uppercase tracking-wider block">
                 Mening Avtomobilim
               </span>
               <h3 className="text-base font-extrabold text-slate-900 truncate">
@@ -703,7 +697,7 @@ export default function ClientPortalPage() {
                 style={{ width: `${metrics.percentPaid}%` }}
               />
             </div>
-            <div className="flex justify-between items-center text-[11px] text-slate-400 pt-0.5">
+            <div className="flex justify-between items-center text-[12px] text-slate-400 pt-0.5">
               <span>{metrics.paidMonthsCount} oy to&apos;langan</span>
               <span>Jami {metrics.totalMonths} oy</span>
             </div>
@@ -712,19 +706,19 @@ export default function ClientPortalPage() {
           {/* Financial Breakdown (3 Columns) */}
           <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-100">
             <div className="p-2.5 bg-slate-50 rounded-2xl text-center">
-              <span className="text-[10px] text-slate-400 block font-medium">Jami</span>
+              <span className="text-[12px] text-slate-400 block font-medium">Jami</span>
               <span className="text-xs font-bold text-slate-900 font-mono mt-0.5 block truncate">
                 {formatUSD(metrics.totalAmount)}
               </span>
             </div>
             <div className="p-2.5 bg-emerald-50 rounded-2xl text-center border border-emerald-100">
-              <span className="text-[10px] text-emerald-600 block font-medium">To&apos;landi</span>
+              <span className="text-[12px] text-emerald-600 block font-medium">To&apos;landi</span>
               <span className="text-xs font-extrabold text-emerald-700 font-mono mt-0.5 block truncate">
                 {formatUSD(metrics.paidTotal)}
               </span>
             </div>
             <div className="p-2.5 bg-blue-50 rounded-2xl text-center border border-blue-100">
-              <span className="text-[10px] text-blue-600 block font-medium">Qoldiq</span>
+              <span className="text-[12px] text-blue-600 block font-medium">Qoldiq</span>
               <span className="text-xs font-extrabold text-blue-900 font-mono mt-0.5 block truncate">
                 {formatUSD(metrics.remainingTotal)}
               </span>
@@ -800,22 +794,22 @@ export default function ClientPortalPage() {
                           {formatUSD(p.expected_amount)}
                         </span>
                         {isPaid && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                          <span className="text-[12px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
                             To&apos;langan
                           </span>
                         )}
                         {isPartial && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                          <span className="text-[12px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
                             Qisman
                           </span>
                         )}
                         {isOverdue && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">
+                          <span className="text-[12px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">
                             {p.days_overdue} kun kechikkan
                           </span>
                         )}
                       </div>
-                      <span className="text-[11px] text-slate-400 block font-medium mt-0.5">
+                      <span className="text-[12px] text-slate-400 block font-medium mt-0.5">
                         Sana: {formatDate(p.due_date)}
                       </span>
                     </div>
@@ -845,7 +839,7 @@ export default function ClientPortalPage() {
               <div className="text-center py-10 text-slate-400 space-y-1">
                 <Clock className="w-8 h-8 mx-auto text-slate-300 mb-1" />
                 <p className="text-xs font-medium">Hozircha qabul qilingan to&apos;lovlar yo&apos;q</p>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[12px] text-slate-400">
                   Arendator to&apos;lov kiritganda ushbu bo&apos;limda aks etadi.
                 </p>
               </div>
@@ -863,11 +857,11 @@ export default function ClientPortalPage() {
                       <span className="text-xs font-bold text-slate-900 block truncate">
                         {p.month_number}-oy to&apos;lovi
                       </span>
-                      <span className="text-[10px] text-slate-400 block font-medium">
+                      <span className="text-[12px] text-slate-400 block font-medium">
                         {p.paid_at ? formatDate(p.paid_at) : formatDate(p.due_date)}
                       </span>
                       {p.comment && (
-                        <span className="text-[10px] text-slate-500 italic block mt-0.5 truncate">
+                        <span className="text-[12px] text-slate-500 italic block mt-0.5 truncate">
                           &quot;{p.comment}&quot;
                         </span>
                       )}
@@ -904,7 +898,7 @@ export default function ClientPortalPage() {
       )}
 
       {/* Footer Info */}
-      <div className="text-center pt-2 text-[11px] text-slate-400 font-medium">
+      <div className="text-center pt-2 text-[12px] text-slate-400 font-medium">
         Carenda v2.0 • Mijoz Shaxsiy Portali
       </div>
 

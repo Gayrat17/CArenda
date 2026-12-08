@@ -3,14 +3,11 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  User,
   Crown,
   Shield,
-  Phone,
   LogOut,
   Sparkles,
   Loader2,
-  Key,
 } from "lucide-react";
 import { getBootstrap, logout } from "@/lib/api";
 import { User as UserType } from "@/types/fleet";
@@ -117,7 +114,7 @@ export default function SuperadminProfilePage() {
               <h2 className="text-base font-extrabold text-white capitalize">
                 {user?.full_name || user?.username || "Super Admin"}
               </h2>
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded">
+              <span className="text-[12px] font-bold uppercase tracking-wider px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded">
                 Super Admin
               </span>
             </div>
@@ -132,28 +129,28 @@ export default function SuperadminProfilePage() {
         {/* Detailed Account Badges */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
           <div className="p-3 bg-slate-950 rounded-2xl border border-slate-800/80 space-y-1">
-            <span className="text-[10px] text-slate-500 block font-medium">Telegram ID</span>
+            <span className="text-[12px] text-slate-500 block font-medium">Telegram ID</span>
             <span className="font-mono font-bold text-slate-200">
               {user?.telegram_id || "Belgilanmagan"}
             </span>
           </div>
 
           <div className="p-3 bg-slate-950 rounded-2xl border border-slate-800/80 space-y-1">
-            <span className="text-[10px] text-slate-500 block font-medium">Username</span>
+            <span className="text-[12px] text-slate-500 block font-medium">Username</span>
             <span className="font-mono font-bold text-slate-200">
               {user?.username ? `@${user.username}` : "Belgilanmagan"}
             </span>
           </div>
 
           <div className="p-3 bg-slate-950 rounded-2xl border border-slate-800/80 space-y-1">
-            <span className="text-[10px] text-slate-500 block font-medium">Tizimdagi Roli</span>
+            <span className="text-[12px] text-slate-500 block font-medium">Tizimdagi Roli</span>
             <span className="font-bold text-amber-400">
               {user?.is_superuser ? "Asosiy Superuser (Root)" : "Superadmin"}
             </span>
           </div>
 
           <div className="p-3 bg-slate-950 rounded-2xl border border-slate-800/80 space-y-1">
-            <span className="text-[10px] text-slate-500 block font-medium">Xavfsizlik darajasi</span>
+            <span className="text-[12px] text-slate-500 block font-medium">Xavfsizlik darajasi</span>
             <span className="font-bold text-emerald-400 flex items-center gap-1">
               <Shield className="w-3.5 h-3.5" />
               <span>To&apos;liq boshqaruv (Full Access)</span>
@@ -167,7 +164,7 @@ export default function SuperadminProfilePage() {
             <Sparkles className="w-3.5 h-3.5" />
             <span>Alohida Superadmin Muhiti:</span>
           </div>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[12px] text-slate-400">
             Superadmin paneli arendatorlar va ijarachilar interfeysidan butunlay ajratilgan.
             Barcha platforma sozlamalari va arendatorlar boshqaruvi ushbu panel orqali amalga oshiriladi.
           </p>
@@ -188,8 +185,10 @@ export default function SuperadminProfilePage() {
 
       {/* Logout Confirmation Modal */}
       {showLogoutConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
+            aria-hidden="true"
+            data-dialog-close
             className="fixed inset-0 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={() => setShowLogoutConfirm(false)}
           />

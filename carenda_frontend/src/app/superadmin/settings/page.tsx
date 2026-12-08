@@ -4,11 +4,8 @@ import React, { useEffect, useState, useCallback } from "react";
 import {
   Settings,
   CreditCard,
-  QrCode,
   Upload,
   Save,
-  Check,
-  AlertCircle,
   Loader2,
   RefreshCw,
   Clock,
@@ -134,6 +131,7 @@ export default function SuperadminSettingsPage() {
         </div>
 
         <button
+          aria-label="Yangilash"
           type="button"
           onClick={loadSettings}
           className="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 transition active:scale-95 cursor-pointer"
@@ -167,7 +165,7 @@ export default function SuperadminSettingsPage() {
                 placeholder="150000"
                 className="w-full px-3.5 py-2.5 text-xs font-mono font-bold bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-hidden focus:border-amber-500/60 transition"
               />
-              <span className="text-[10px] text-slate-500 block mt-1">
+              <span className="text-[12px] text-slate-500 block mt-1">
                 Arendatorlar har oy ushbu summani to&apos;lab cheksiz mashina va shartnomalar qo&apos;shadilar.
               </span>
             </div>
@@ -189,7 +187,7 @@ export default function SuperadminSettingsPage() {
                   placeholder="60"
                   className="w-full px-3.5 py-2.5 text-xs font-mono font-bold bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-hidden focus:border-amber-500/60 transition"
                 />
-                <span className="text-[10px] text-slate-500 block mt-1">
+                <span className="text-[12px] text-slate-500 block mt-1">
                   Yangi ro&apos;yxatdan o&apos;tgan arendatorga beriladigan bepul kunlar (standart: 60 kun / 2 oy).
                 </span>
               </div>
@@ -209,7 +207,7 @@ export default function SuperadminSettingsPage() {
                   placeholder="3"
                   className="w-full px-3.5 py-2.5 text-xs font-mono font-bold bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-hidden focus:border-amber-500/60 transition"
                 />
-                <span className="text-[10px] text-slate-500 block mt-1">
+                <span className="text-[12px] text-slate-500 block mt-1">
                   Free sinovdagi arendator qo&apos;sha oladigan maksimal avtomobillar soni (standart: 3 ta).
                 </span>
               </div>
@@ -237,7 +235,7 @@ export default function SuperadminSettingsPage() {
                 placeholder="https://paynet.uz/p2p/..."
                 className="w-full px-3.5 py-2.5 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-hidden focus:border-emerald-500/60 transition"
               />
-              <span className="text-[10px] text-slate-500 block mt-1">
+              <span className="text-[12px] text-slate-500 block mt-1">
                 Arendator obuna to&apos;lash tugmasini bosganda ushbu havola orqali to&apos;lov qiladi.
               </span>
             </div>

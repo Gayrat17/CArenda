@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Clock,
   Snowflake,
-  AlertCircle,
   Car,
   FileText,
   UserCheck,
@@ -27,7 +26,7 @@ import {
   triggerNotifications,
 } from "@/lib/api";
 import { SuperadminKpi, SubscriptionRequest } from "@/types/subscription";
-import { formatUSD, formatDateTime, formatUzbekPhone } from "@/lib/utils";
+import { formatDateTime, formatUzbekPhone } from "@/lib/utils";
 
 export default function SuperadminDashboardPage() {
   const [kpi, setKpi] = useState<SuperadminKpi>({
@@ -195,43 +194,43 @@ export default function SuperadminDashboardPage() {
         {/* Total Lessors */}
         <div className="bg-slate-900/90 border border-slate-800/90 p-4 rounded-2xl space-y-1">
           <div className="flex items-center justify-between text-slate-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Jami Arendatorlar</span>
+            <span className="text-[12px] font-bold uppercase tracking-wider">Jami Arendatorlar</span>
             <Users className="w-4 h-4 text-blue-400" />
           </div>
           <div className="text-2xl font-black text-white font-mono">{kpi.total}</div>
-          <span className="text-[10px] text-slate-500 block">Ro&apos;yxatdan o&apos;tganlar</span>
+          <span className="text-[12px] text-slate-500 block">Ro&apos;yxatdan o&apos;tganlar</span>
         </div>
 
         {/* Standard Plans */}
         <div className="bg-slate-900/90 border border-emerald-900/40 p-4 rounded-2xl space-y-1">
           <div className="flex items-center justify-between text-emerald-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Standart Obunalar</span>
+            <span className="text-[12px] font-bold uppercase tracking-wider">Standart Obunalar</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="text-2xl font-black text-emerald-400 font-mono">{kpi.standard}</div>
-          <span className="text-[10px] text-emerald-600/80 block">Faol pullik tarifda</span>
+          <span className="text-[12px] text-emerald-600/80 block">Faol pullik tarifda</span>
         </div>
 
         {/* Free Trial */}
         <div className="bg-slate-900/90 border border-blue-900/40 p-4 rounded-2xl space-y-1">
           <div className="flex items-center justify-between text-blue-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Free (Sinov)</span>
+            <span className="text-[12px] font-bold uppercase tracking-wider">Free (Sinov)</span>
             <Clock className="w-4 h-4 text-blue-400" />
           </div>
           <div className="text-2xl font-black text-blue-400 font-mono">{kpi.free}</div>
-          <span className="text-[10px] text-blue-500/80 block">Bepul sinov davrida</span>
+          <span className="text-[12px] text-blue-500/80 block">Bepul sinov davrida</span>
         </div>
 
         {/* Expired / Frozen */}
         <div className="bg-slate-900/90 border border-amber-900/40 p-4 rounded-2xl space-y-1">
           <div className="flex items-center justify-between text-amber-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Muddati tugagan / Muzlatilgan</span>
+            <span className="text-[12px] font-bold uppercase tracking-wider">Muddati tugagan / Muzlatilgan</span>
             <Snowflake className="w-4 h-4 text-amber-400" />
           </div>
           <div className="text-2xl font-black text-amber-400 font-mono">
             {kpi.expired + kpi.frozen}
           </div>
-          <span className="text-[10px] text-slate-500 block">
+          <span className="text-[12px] text-slate-500 block">
             {kpi.expired} tugagan • {kpi.frozen} muzlatilgan
           </span>
         </div>
@@ -239,46 +238,46 @@ export default function SuperadminDashboardPage() {
         {/* Total Cars */}
         <div className="bg-slate-900/90 border border-slate-800/90 p-4 rounded-2xl space-y-1">
           <div className="flex items-center justify-between text-slate-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Jami Avtomobillar</span>
+            <span className="text-[12px] font-bold uppercase tracking-wider">Jami Avtomobillar</span>
             <Car className="w-4 h-4 text-indigo-400" />
           </div>
           <div className="text-2xl font-black text-white font-mono">{kpi.total_cars || 0}</div>
-          <span className="text-[10px] text-slate-500 block">Kiritilgan mashinalar</span>
+          <span className="text-[12px] text-slate-500 block">Kiritilgan mashinalar</span>
         </div>
 
         {/* Total Contracts */}
         <div className="bg-slate-900/90 border border-slate-800/90 p-4 rounded-2xl space-y-1">
           <div className="flex items-center justify-between text-slate-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Shartnomalar</span>
+            <span className="text-[12px] font-bold uppercase tracking-wider">Shartnomalar</span>
             <FileText className="w-4 h-4 text-teal-400" />
           </div>
           <div className="text-2xl font-black text-white font-mono">
             {kpi.active_contracts || 0}
             <span className="text-xs font-normal text-slate-500 ml-1">/ {kpi.total_contracts || 0}</span>
           </div>
-          <span className="text-[10px] text-slate-500 block">Faol / Jami</span>
+          <span className="text-[12px] text-slate-500 block">Faol / Jami</span>
         </div>
 
         {/* Total Drivers / Renters */}
         <div className="bg-slate-900/90 border border-slate-800/90 p-4 rounded-2xl space-y-1">
           <div className="flex items-center justify-between text-slate-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Mijozlar (Haydovchilar)</span>
+            <span className="text-[12px] font-bold uppercase tracking-wider">Mijozlar (Haydovchilar)</span>
             <UserCheck className="w-4 h-4 text-purple-400" />
           </div>
           <div className="text-2xl font-black text-white font-mono">{kpi.total_drivers || 0}</div>
-          <span className="text-[10px] text-slate-500 block">Biriktirilgan mijozlar</span>
+          <span className="text-[12px] text-slate-500 block">Biriktirilgan mijozlar</span>
         </div>
 
         {/* Pending Requests */}
         <div className="bg-slate-900/90 border border-amber-500/40 p-4 rounded-2xl space-y-1">
           <div className="flex items-center justify-between text-amber-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Obuna So&apos;rovlari</span>
+            <span className="text-[12px] font-bold uppercase tracking-wider">Obuna So&apos;rovlari</span>
             <CreditCard className="w-4 h-4 text-amber-400" />
           </div>
           <div className="text-2xl font-black text-amber-400 font-mono">
             {kpi.pending_requests}
           </div>
-          <span className="text-[10px] text-amber-500/80 block">Tasdiqlash kutilmoqda</span>
+          <span className="text-[12px] text-amber-500/80 block">Tasdiqlash kutilmoqda</span>
         </div>
       </div>
 
@@ -335,7 +334,7 @@ export default function SuperadminDashboardPage() {
             </h2>
           </div>
           {pendingRequests.length > 0 && (
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-400">
+            <span className="px-2 py-0.5 rounded-full text-[12px] font-bold bg-amber-500/20 text-amber-400">
               Kutilmoqda
             </span>
           )}
@@ -345,7 +344,7 @@ export default function SuperadminDashboardPage() {
           <div className="text-center py-8 text-slate-500 space-y-1">
             <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-500/50 mb-1" />
             <p className="text-xs font-medium">Barcha to&apos;lov so&apos;rovlari ko&apos;rib chiqilgan</p>
-            <p className="text-[11px] text-slate-600">
+            <p className="text-[12px] text-slate-600">
               Yangi to&apos;lov cheki kelganda ushbu bo&apos;limda ko&apos;rinadi
             </p>
           </div>
@@ -361,7 +360,7 @@ export default function SuperadminDashboardPage() {
                     <span className="font-extrabold text-sm text-white">
                       {req.user_name}
                     </span>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">
+                    <span className="text-[12px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">
                       Standart Obuna (+30 kun)
                     </span>
                     {req.amount && (
@@ -373,7 +372,7 @@ export default function SuperadminDashboardPage() {
                   <div className="flex items-center gap-3 text-xs text-slate-400">
                     <span>📞 {req.user_phone ? formatUzbekPhone(req.user_phone, false) : "Raqam yo'q"}</span>
                     <span>•</span>
-                    <span className="text-[11px] text-slate-500">{formatDateTime(req.created_at)}</span>
+                    <span className="text-[12px] text-slate-500">{formatDateTime(req.created_at)}</span>
                   </div>
                   {req.note && (
                     <p className="text-xs text-slate-400 italic bg-slate-900/60 p-2 rounded-lg mt-1">

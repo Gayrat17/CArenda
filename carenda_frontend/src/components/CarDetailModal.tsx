@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { notify, notifyError } from "@/lib/notify";
 import {
   X,
   Phone,
@@ -29,8 +30,6 @@ import {
   getContractStatusInfo,
   getPaymentStatusInfo,
   cleanPhoneNumber,
-  initiatePhoneCall,
-  formatUzbekPhone,
   validateUzbekPhone,
   cleanPhoneForBackend,
 } from "@/lib/utils";
@@ -75,12 +74,12 @@ export function CarDetailModal({
       if (national.length > 0) {
         const phoneInfo = validateUzbekPhone(secondaryPhoneInput);
         if (phoneInfo.hasOperator && !phoneInfo.isValidOperator) {
-          alert("Qo'shimcha telefon raqamida noto'g'ri operator kodi kiritildi.");
+          notify("Qo'shimcha telefon raqamida noto'g'ri operator kodi kiritildi.", "error");
           setSavingSecondaryPhone(false);
           return;
         }
         if (!phoneInfo.isValid) {
-          alert("Qo'shimcha telefon raqami to'liq kiritilishi shart (+998 (XX) XXX-XX-XX) yoki bo'sh qoldiring.");
+          notify("Qo'shimcha telefon raqami to'liq kiritilishi shart (+998 (XX) XXX-XX-XX) yoki bo'sh qoldiring.", "error");
           setSavingSecondaryPhone(false);
           return;
         }
@@ -92,7 +91,7 @@ export function CarDetailModal({
       setEditingSecondaryPhone(false);
       onRefreshParent();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Qo'shimcha raqamni saqlashda xatolik yuz berdi.");
+      notifyError(err, "Qo'shimcha raqamni saqlashda xatolik yuz berdi.");
     } finally {
       setSavingSecondaryPhone(false);
     }
@@ -141,7 +140,7 @@ export function CarDetailModal({
       await fetchDetail();
       onRefreshParent();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Holatni o'zgartirishda xatolik yuz berdi.");
+      notifyError(err, "Holatni o'zgartirishda xatolik yuz berdi.");
     }
   };
 
@@ -157,7 +156,7 @@ export function CarDetailModal({
         : `shartnoma_${activeContract.id}.xlsx`;
       await downloadSingleContractExcel(activeContract.id, suggestedName);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Excel hisobotini yuklab olishda xatolik yuz berdi.");
+      notifyError(err, "Excel hisobotini yuklab olishda xatolik yuz berdi.");
     } finally {
       setDownloadingExcel(false);
     }
@@ -182,7 +181,7 @@ export function CarDetailModal({
     : null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-50 flex flex-col overflow-hidden animate-in fade-in duration-150">
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-slate-50 flex flex-col overflow-hidden animate-in fade-in duration-150">
       <div className="w-full max-w-md mx-auto h-full flex flex-col bg-slate-50 relative">
         {/* Full-width sticky header with Back button */}
         <div className="flex items-center justify-between px-3.5 py-3 border-b border-slate-200/80 bg-white sticky top-0 z-10 shrink-0 shadow-2xs">
@@ -205,7 +204,7 @@ export function CarDetailModal({
                 </span>
                 {statusInfo && (
                   <span
-                    className={`text-[11px] px-2 py-0.5 rounded-full font-semibold border ${statusInfo.bg} ${statusInfo.text} ${statusInfo.border}`}
+                    className={`text-[12px] px-2 py-0.5 rounded-full font-semibold border ${statusInfo.bg} ${statusInfo.text} ${statusInfo.border}`}
                   >
                     {statusInfo.label}
                   </span>
@@ -214,6 +213,7 @@ export function CarDetailModal({
             </div>
           </div>
           <button
+            data-dialog-close
             onClick={onClose}
             className="p-2 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100 transition cursor-pointer"
             title="Yopish"
@@ -252,7 +252,7 @@ export function CarDetailModal({
                   )}
                   {car.notes && (
                     <div className={car.year ? "pt-1.5 border-t border-slate-100" : ""}>
-                      <span className="text-slate-500 block text-[11px]">Alohida belgilari / Izoh:</span>
+                      <span className="text-slate-500 block text-[12px]">Alohida belgilari / Izoh:</span>
                       <p className="text-slate-800 font-medium mt-0.5 whitespace-pre-wrap">{car.notes}</p>
                     </div>
                   )}
@@ -312,7 +312,7 @@ export function CarDetailModal({
                   <div className="p-4 bg-blue-50/70 border border-blue-100 rounded-2xl space-y-2.5 shadow-2xs">
                     <div className="flex items-center justify-between">
                       <div>
-                        <p className="text-[11px] font-semibold text-blue-600 uppercase tracking-wide">
+                        <p className="text-[12px] font-semibold text-blue-600 uppercase tracking-wide">
                           Mijoz / Haydovchi
                         </p>
                         <h4 className="font-bold text-slate-900 text-base mt-0.5 capitalize">
@@ -331,7 +331,7 @@ export function CarDetailModal({
                         className="flex items-center justify-between bg-white px-3 py-2.5 rounded-xl border border-blue-100/80 shadow-2xs hover:border-blue-300 transition cursor-pointer active:scale-98"
                       >
                         <div>
-                          <span className="text-[10px] text-slate-400 block font-medium">Asosiy raqam</span>
+                          <span className="text-[12px] text-slate-400 block font-medium">Asosiy raqam</span>
                           <span className="text-xs text-slate-800 font-mono font-bold">
                             {activeContract.driver_phone}
                           </span>
@@ -352,7 +352,7 @@ export function CarDetailModal({
                             className="flex-1 flex items-center justify-between bg-white px-3 py-2.5 rounded-xl border border-blue-100/80 shadow-2xs hover:border-blue-300 transition cursor-pointer active:scale-98"
                           >
                             <div>
-                              <span className="text-[10px] text-slate-400 block font-medium">Qo&apos;shimcha raqam</span>
+                              <span className="text-[12px] text-slate-400 block font-medium">Qo&apos;shimcha raqam</span>
                               <span className="text-xs text-slate-800 font-mono font-bold">
                                 {activeContract.driver_secondary_phone}
                               </span>
@@ -394,10 +394,10 @@ export function CarDetailModal({
                       {editingSecondaryPhone && (
                         <div className="p-3 bg-white border border-blue-200 rounded-xl space-y-2 shadow-2xs animate-in fade-in duration-150">
                           <div className="flex items-center justify-between">
-                            <label className="block text-[11px] font-semibold text-slate-700">
+                            <label className="block text-[12px] font-semibold text-slate-700">
                               Qo&apos;shimcha telefon raqami
                             </label>
-                            <span className="text-[10px] text-slate-400 font-normal">
+                            <span className="text-[12px] text-slate-400 font-normal">
                               ixtiyoriy
                             </span>
                           </div>
@@ -413,7 +413,7 @@ export function CarDetailModal({
                                 onClick={() => {
                                   setSecondaryPhoneInput("");
                                 }}
-                                className="text-[11px] text-rose-600 hover:text-rose-700 font-medium cursor-pointer"
+                                className="text-[12px] text-rose-600 hover:text-rose-700 font-medium cursor-pointer"
                               >
                                 Raqamni o&apos;chirish
                               </button>
@@ -446,7 +446,7 @@ export function CarDetailModal({
                           <div className="flex items-center gap-2 min-w-0">
                             <Key className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                             <div className="min-w-0">
-                              <span className="text-[10px] text-slate-400 block font-medium">Mijoz uchun maxsus kod</span>
+                              <span className="text-[12px] text-slate-400 block font-medium">Mijoz uchun maxsus kod</span>
                               <span className="text-xs font-mono font-extrabold text-blue-700 tracking-wider">
                                 {activeContract.invite_code}
                               </span>
@@ -461,7 +461,7 @@ export function CarDetailModal({
                                 setTimeout(() => setCopiedInviteCode(false), 2000);
                               }
                             }}
-                            className="flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-semibold rounded-lg transition active:scale-95 cursor-pointer shrink-0"
+                            className="flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[12px] font-semibold rounded-lg transition active:scale-95 cursor-pointer shrink-0"
                           >
                             {copiedInviteCode ? (
                               <>
@@ -567,21 +567,21 @@ export function CarDetailModal({
                                   <span>{p.month_number}&#8209;oy</span>
                                 </span>
                                 <span
-                                  className={`text-[10px] px-2 py-0.5 rounded-full font-semibold whitespace-nowrap shrink-0 ${pInfo.bg} ${pInfo.text}`}
+                                  className={`text-[12px] px-2 py-0.5 rounded-full font-semibold whitespace-nowrap shrink-0 ${pInfo.bg} ${pInfo.text}`}
                                 >
                                   {pInfo.label}
                                 </span>
                                 {isLocked && (
-                                  <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-amber-50 text-amber-700 border border-amber-200/70 whitespace-nowrap flex items-center gap-1 shrink-0">
+                                  <span className="text-[12px] px-2 py-0.5 rounded-full font-medium bg-amber-50 text-amber-700 border border-amber-200/70 whitespace-nowrap flex items-center gap-1 shrink-0">
                                     Oldingi oy to&apos;lanmagan
                                   </span>
                                 )}
                               </div>
-                              <p className="text-[11px] text-slate-500 flex items-center gap-1 whitespace-nowrap">
+                              <p className="text-[12px] text-slate-500 flex items-center gap-1 whitespace-nowrap">
                                 <Clock className="w-3 h-3 text-slate-400 shrink-0" />
                                 {formatDate(p.due_date)}
                               </p>
-                              <div className="text-[11px] text-slate-600 whitespace-nowrap">
+                              <div className="text-[12px] text-slate-600 whitespace-nowrap">
                                 To&apos;langan:{" "}
                                 <span className="text-emerald-600 font-semibold">
                                   {formatUSD(p.paid_amount)}
@@ -592,7 +592,7 @@ export function CarDetailModal({
                                 </span>
                               </div>
                               {p.comment && (
-                                <div className="flex items-start gap-1.5 text-[11px] text-amber-900 bg-amber-50/90 border border-amber-200/70 rounded-lg px-2 py-1 mt-1 font-medium max-w-[260px]">
+                                <div className="flex items-start gap-1.5 text-[12px] text-amber-900 bg-amber-50/90 border border-amber-200/70 rounded-lg px-2 py-1 mt-1 font-medium max-w-[260px]">
                                   <MessageSquare className="w-3 h-3 text-amber-600 shrink-0 mt-0.5" />
                                   <span className="break-words leading-tight">{p.comment}</span>
                                 </div>
@@ -656,11 +656,11 @@ export function CarDetailModal({
                       >
                         <div className="flex justify-between font-semibold text-slate-800">
                           <span className="capitalize">{past.driver_name}</span>
-                          <span className="text-slate-500 text-[11px]">
+                          <span className="text-slate-500 text-[12px]">
                             {formatDate(past.start_date)} - {formatDate(past.closed_at)}
                           </span>
                         </div>
-                        <div className="flex justify-between text-[11px] text-slate-500">
+                        <div className="flex justify-between text-[12px] text-slate-500">
                           <span>
                             {formatUSD(past.monthly_amount)} / oy ({past.months_count} oy)
                           </span>

@@ -10,12 +10,10 @@ import {
   AlertCircle,
   RefreshCw,
   User as UserIcon,
-  ShieldCheck,
-  DollarSign,
 } from "lucide-react";
 import { User, UserScheduleContract } from "@/types/fleet";
 import { getUserSchedule } from "@/lib/api";
-import { formatUSD, formatDate, cleanPhoneNumber, initiatePhoneCall } from "@/lib/utils";
+import { formatUSD, formatDate, cleanPhoneNumber } from "@/lib/utils";
 import { resolveUserIdentity } from "@/lib/identity";
 
 interface UserScheduleViewProps {
@@ -97,7 +95,7 @@ export function UserScheduleView({ user, initialContracts, onRefreshUser }: User
               <h2 className="text-base font-extrabold text-slate-900 leading-tight">
                 {identity.fullName}
               </h2>
-              <span className="px-2 py-0.5 text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 rounded-md">
+              <span className="px-2 py-0.5 text-[12px] font-bold uppercase bg-emerald-100 text-emerald-800 rounded-md">
                 Ijarachi
               </span>
             </div>
@@ -122,7 +120,7 @@ export function UserScheduleView({ user, initialContracts, onRefreshUser }: User
             </div>
 
             {/* Line 3 (Directly underneath username): Subtle monospace ID badge + Phone */}
-            <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400 flex-wrap pt-0.5">
+            <div className="flex items-center gap-2 text-[12px] font-mono text-slate-400 flex-wrap pt-0.5">
               {identity.telegramId && (
                 <span className="bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md font-semibold">
                   ID: {identity.telegramId}
@@ -138,6 +136,7 @@ export function UserScheduleView({ user, initialContracts, onRefreshUser }: User
         </div>
 
         <button
+          aria-label="Yangilash"
           type="button"
           onClick={handleManualRefresh}
           disabled={refreshing}
@@ -187,7 +186,7 @@ export function UserScheduleView({ user, initialContracts, onRefreshUser }: User
           <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white p-5 rounded-3xl shadow-sm space-y-4">
             <div className="flex items-start justify-between">
               <div>
-                <span className="text-[10px] uppercase font-bold tracking-wider text-indigo-300">
+                <span className="text-[12px] uppercase font-bold tracking-wider text-indigo-300">
                   Biriktirilgan avtomobil
                 </span>
                 <h3 className="text-lg font-extrabold text-white leading-tight mt-0.5">
@@ -200,7 +199,7 @@ export function UserScheduleView({ user, initialContracts, onRefreshUser }: User
 
               {/* Arendator Contact (tel: link) */}
               <div className="text-right">
-                <span className="text-[10px] text-slate-400">Arendator:</span>
+                <span className="text-[12px] text-slate-400">Arendator:</span>
                 <p className="text-xs font-bold text-slate-200">
                   {activeContract.owner_name}
                 </p>
@@ -220,13 +219,13 @@ export function UserScheduleView({ user, initialContracts, onRefreshUser }: User
             {/* Contract Dates & Period */}
             <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10 text-xs">
               <div>
-                <p className="text-[10px] text-slate-400">Boshlanish sanasi:</p>
+                <p className="text-[12px] text-slate-400">Boshlanish sanasi:</p>
                 <p className="font-semibold text-slate-200 mt-0.5">
                   {formatDate(activeContract.start_date)}
                 </p>
               </div>
               <div>
-                <p className="text-[10px] text-slate-400">Ijara muddati:</p>
+                <p className="text-[12px] text-slate-400">Ijara muddati:</p>
                 <p className="font-semibold text-slate-200 mt-0.5">
                   {activeContract.months_count} oy ({activeContract.payment_day}-sana)
                 </p>
@@ -236,13 +235,13 @@ export function UserScheduleView({ user, initialContracts, onRefreshUser }: User
             {/* Financial Overview Grid */}
             <div className="grid grid-cols-2 gap-2 pt-3 border-t border-white/10 text-xs">
               <div className="p-3 bg-white/5 rounded-2xl">
-                <p className="text-[10px] text-slate-400">To&apos;langan summa</p>
+                <p className="text-[12px] text-slate-400">To&apos;langan summa</p>
                 <p className="text-base font-bold text-emerald-400 mt-0.5">
                   {formatUSD(activeContract.paid_total_usd)}
                 </p>
               </div>
               <div className="p-3 bg-white/5 rounded-2xl">
-                <p className="text-[10px] text-slate-400">Qolgan qarz</p>
+                <p className="text-[12px] text-slate-400">Qolgan qarz</p>
                 <p className="text-base font-bold text-rose-300 mt-0.5">
                   {formatUSD(activeContract.remaining_total_usd)}
                 </p>
@@ -255,14 +254,14 @@ export function UserScheduleView({ user, initialContracts, onRefreshUser }: User
                 <div className="flex items-center gap-2.5">
                   <Calendar className="w-4 h-4 text-emerald-400 shrink-0" />
                   <div>
-                    <p className="text-[10px] text-emerald-200">Keyingi to&apos;lov sanasi:</p>
+                    <p className="text-[12px] text-emerald-200">Keyingi to&apos;lov sanasi:</p>
                     <p className="font-bold text-white text-xs">
                       {formatDate(activeContract.next_due_date)}
                     </p>
                   </div>
                 </div>
                 <div className="text-right">
-                  <p className="text-[10px] text-emerald-200">Kutilayotgan summa:</p>
+                  <p className="text-[12px] text-emerald-200">Kutilayotgan summa:</p>
                   <p className="font-bold text-emerald-300 text-sm">
                     {formatUSD(activeContract.next_due_amount || activeContract.monthly_amount)}
                   </p>
@@ -276,7 +275,7 @@ export function UserScheduleView({ user, initialContracts, onRefreshUser }: User
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">To&apos;lovlar Jadvali</h3>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[12px] text-slate-500">
                   Oylik to&apos;lovlar va qarz holati
                 </p>
               </div>
@@ -309,42 +308,42 @@ export function UserScheduleView({ user, initialContracts, onRefreshUser }: User
                         <span className="font-bold text-xs text-slate-900">
                           {p.month_number}-oy
                         </span>
-                        <span className="text-[11px] text-slate-400 font-mono">
+                        <span className="text-[12px] text-slate-400 font-mono">
                           {formatDate(p.due_date)}
                         </span>
                       </div>
 
                       {/* Status Badges */}
                       {isPaid ? (
-                        <span className="flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-100/80 px-2.5 py-0.5 rounded-full">
+                        <span className="flex items-center gap-1 text-[12px] font-bold text-emerald-700 bg-emerald-100/80 px-2.5 py-0.5 rounded-full">
                           <CheckCircle2 className="w-3 h-3" /> To&apos;langan
                         </span>
                       ) : isOverdue ? (
-                        <span className="flex items-center gap-1 text-[11px] font-bold text-rose-700 bg-rose-100 px-2.5 py-0.5 rounded-full">
+                        <span className="flex items-center gap-1 text-[12px] font-bold text-rose-700 bg-rose-100 px-2.5 py-0.5 rounded-full">
                           <AlertCircle className="w-3 h-3" /> {p.days_overdue} kun kechikkan
                         </span>
                       ) : isPartial ? (
-                        <span className="flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-100 px-2.5 py-0.5 rounded-full">
+                        <span className="flex items-center gap-1 text-[12px] font-bold text-amber-700 bg-amber-100 px-2.5 py-0.5 rounded-full">
                           <Clock className="w-3 h-3" /> Qisman
                         </span>
                       ) : (
-                        <span className="text-[11px] font-medium text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                        <span className="text-[12px] font-medium text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
                           Kutilmoqda
                         </span>
                       )}
                     </div>
 
-                    <div className="grid grid-cols-3 gap-1 pt-2 border-t border-slate-100 text-[11px]">
+                    <div className="grid grid-cols-3 gap-1 pt-2 border-t border-slate-100 text-[12px]">
                       <div>
-                        <p className="text-[10px] text-slate-400">Kutilgan:</p>
+                        <p className="text-[12px] text-slate-400">Kutilgan:</p>
                         <p className="font-semibold text-slate-700">{formatUSD(p.expected_amount)}</p>
                       </div>
                       <div>
-                        <p className="text-[10px] text-slate-400">To&apos;langan:</p>
+                        <p className="text-[12px] text-slate-400">To&apos;langan:</p>
                         <p className="font-semibold text-emerald-600">{formatUSD(p.paid_amount)}</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-[10px] text-slate-400">Qolgan:</p>
+                        <p className="text-[12px] text-slate-400">Qolgan:</p>
                         <p className="font-bold text-rose-600">{formatUSD(p.remaining_amount)}</p>
                       </div>
                     </div>

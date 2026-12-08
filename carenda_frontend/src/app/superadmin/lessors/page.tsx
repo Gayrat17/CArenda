@@ -5,13 +5,10 @@ import {
   Users,
   Search,
   CheckCircle2,
-  Clock,
   Snowflake,
-  AlertCircle,
   Phone,
   Play,
   Plus,
-  Shield,
   Loader2,
   RefreshCw,
   Eye,
@@ -217,7 +214,7 @@ export default function SuperadminLessorsPage() {
             >
               <span>{tab.label}</span>
               <span
-                className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                className={`text-[12px] px-1.5 py-0.2 rounded-full ${
                   isActive ? "bg-amber-500/20 text-amber-300" : "bg-slate-800 text-slate-400"
                 }`}
               >
@@ -269,12 +266,12 @@ export default function SuperadminLessorsPage() {
                         {a.full_name || a.username || "Arendator"}
                       </h3>
                       {a.tenant_code && (
-                        <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-amber-400 border border-slate-700">
+                        <span className="font-mono text-[12px] font-bold px-2 py-0.5 rounded bg-slate-800 text-amber-400 border border-slate-700">
                           {a.tenant_code}
                         </span>
                       )}
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        className={`text-[12px] font-bold px-2 py-0.5 rounded-full ${
                           a.is_frozen
                             ? "bg-rose-500/20 text-rose-300"
                             : a.is_subscription_active
@@ -337,7 +334,7 @@ export default function SuperadminLessorsPage() {
                       {a.expires_date || "Belgilanmagan"}
                     </b>
                     {a.days_delta !== undefined && a.is_subscription_active && (
-                      <span className="text-[11px] text-emerald-400 ml-1.5">
+                      <span className="text-[12px] text-emerald-400 ml-1.5">
                         ({a.days_delta} kun qoldi)
                       </span>
                     )}
@@ -345,9 +342,9 @@ export default function SuperadminLessorsPage() {
 
                   {/* Monitoring status indicator */}
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-slate-400">Mijozlar monitoringi:</span>
+                    <span className="text-[12px] text-slate-400">Mijozlar monitoringi:</span>
                     <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                      className={`text-[12px] font-bold px-2 py-0.5 rounded ${
                         canMonitor
                           ? "bg-emerald-500/15 text-emerald-300"
                           : "bg-rose-500/15 text-rose-300"
@@ -425,8 +422,10 @@ export default function SuperadminLessorsPage() {
 
       {/* Extend Modal */}
       {selectedLessorForExtend && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
+            aria-hidden="true"
+            data-dialog-close
             className="fixed inset-0 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={() => setSelectedLessorForExtend(null)}
           />

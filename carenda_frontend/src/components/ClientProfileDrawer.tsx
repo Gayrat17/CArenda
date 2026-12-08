@@ -16,11 +16,7 @@ import {
   Phone,
   Shield,
   CreditCard,
-  AlertCircle,
   Loader2,
-  Calendar,
-  DollarSign,
-  Sparkles,
   Info,
 } from "lucide-react";
 import { ClientContract, ClientDashboardResponse } from "@/types/fleet";
@@ -235,9 +231,11 @@ export default function ClientProfileDrawer({
     <>
       {/* 1. MAIN BOTTOM SHEET / DRAWER */}
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex flex-col justify-end">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex flex-col justify-end">
           {/* Backdrop */}
           <div
+            aria-hidden="true"
+            data-dialog-close
             className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
             onClick={onClose}
           />
@@ -265,7 +263,7 @@ export default function ClientProfileDrawer({
                         {client.phone}
                       </span>
                     )}
-                    <span className="text-[10px] font-mono font-bold bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded border border-blue-100">
+                    <span className="text-[12px] font-mono font-bold bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded border border-blue-100">
                       {renterCode}
                     </span>
                   </div>
@@ -273,6 +271,8 @@ export default function ClientProfileDrawer({
               </div>
 
               <button
+                data-dialog-close
+                aria-label="Yopish"
                 type="button"
                 onClick={onClose}
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition active:scale-95 cursor-pointer shrink-0"
@@ -297,7 +297,7 @@ export default function ClientProfileDrawer({
                     <span className="text-sm font-bold text-slate-800 block">
                       Mening ma&apos;lumotlarim
                     </span>
-                    <span className="text-[11px] text-slate-400 block">
+                    <span className="text-[12px] text-slate-400 block">
                       Ism, telefon, maxsus kod va arendator
                     </span>
                   </div>
@@ -320,11 +320,11 @@ export default function ClientProfileDrawer({
                       <span className="text-sm font-bold text-slate-800">
                         Mening mashinalarim
                       </span>
-                      <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-indigo-100 text-indigo-700">
+                      <span className="text-[12px] font-bold px-1.5 py-0.2 rounded-full bg-indigo-100 text-indigo-700">
                         {contracts.length}
                       </span>
                     </div>
-                    <span className="text-[11px] text-slate-400 block">
+                    <span className="text-[12px] text-slate-400 block">
                       {activeContract
                         ? `${activeContract.car_name} (${activeContract.plate_number})`
                         : "Mashinalar va shartnomalar"}
@@ -348,7 +348,7 @@ export default function ClientProfileDrawer({
                     <span className="text-sm font-bold text-slate-800 block">
                       Oldindan to&apos;lov (Prepayment)
                     </span>
-                    <span className="text-[11px] text-slate-400 block">
+                    <span className="text-[12px] text-slate-400 block">
                       Navbatdagi oylar uchun to&apos;lov va rekvizitlar
                     </span>
                   </div>
@@ -370,7 +370,7 @@ export default function ClientProfileDrawer({
                     <span className="text-sm font-bold text-slate-800 block">
                       Shartnomani to&apos;liq yopish
                     </span>
-                    <span className="text-[11px] text-slate-400 block">
+                    <span className="text-[12px] text-slate-400 block">
                       Muddatidan oldin butunlay yopish va qarz qoldig&apos;i
                     </span>
                   </div>
@@ -392,7 +392,7 @@ export default function ClientProfileDrawer({
                     <span className="text-sm font-bold text-slate-800 block">
                       To&apos;lovlar tarixi va Excel
                     </span>
-                    <span className="text-[11px] text-slate-400 block">
+                    <span className="text-[12px] text-slate-400 block">
                       To&apos;lovlar ro&apos;yxati va .xlsx yuklab olish
                     </span>
                   </div>
@@ -414,7 +414,7 @@ export default function ClientProfileDrawer({
                     <span className="text-sm font-bold text-slate-800 block">
                       Faol qurilma (Device Info)
                     </span>
-                    <span className="text-[11px] text-slate-400 block">
+                    <span className="text-[12px] text-slate-400 block">
                       {deviceInfo.device} • Xavfsizlik
                     </span>
                   </div>
@@ -437,7 +437,7 @@ export default function ClientProfileDrawer({
                       <span className="text-sm font-bold block">
                         Hisobdan chiqish
                       </span>
-                      <span className="text-[11px] text-rose-400 block">
+                      <span className="text-[12px] text-rose-400 block">
                         Sessiyani yakunlash va login sahifasiga qaytish
                       </span>
                     </div>
@@ -447,7 +447,7 @@ export default function ClientProfileDrawer({
               </div>
             </div>
 
-            <div className="p-3 bg-slate-50 text-center text-[11px] text-slate-400 font-medium border-t border-slate-100">
+            <div className="p-3 bg-slate-50 text-center text-[12px] text-slate-400 font-medium border-t border-slate-100">
               Carenda v2.0 • Mijoz Profil Menyusi
             </div>
           </div>
@@ -456,8 +456,10 @@ export default function ClientProfileDrawer({
 
       {/* 2. MODAL 1: MENING MA'LUMOTLARIM (INFO) */}
       {activeModal === "info" && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
+            aria-hidden="true"
+            data-dialog-close
             className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={closeModal}
           />
@@ -471,12 +473,14 @@ export default function ClientProfileDrawer({
                   <h3 className="font-extrabold text-base text-slate-900">
                     Mening ma&apos;lumotlarim
                   </h3>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[12px] text-slate-400">
                     Shaxsiy hisob identifikatsiyasi
                   </span>
                 </div>
               </div>
               <button
+                data-dialog-close
+                aria-label="Yopish"
                 type="button"
                 onClick={closeModal}
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer transition active:scale-95"
@@ -488,7 +492,7 @@ export default function ClientProfileDrawer({
             <div className="space-y-3">
               {/* Ism-familiya */}
               <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 space-y-1">
-                <span className="text-[11px] text-slate-400 block font-medium">
+                <span className="text-[12px] text-slate-400 block font-medium">
                   Ism va Familiya
                 </span>
                 <p className="font-extrabold text-slate-900 text-sm capitalize">
@@ -498,7 +502,7 @@ export default function ClientProfileDrawer({
 
               {/* Telefon raqam */}
               <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 space-y-1">
-                <span className="text-[11px] text-slate-400 block font-medium">
+                <span className="text-[12px] text-slate-400 block font-medium">
                   Telefon raqami
                 </span>
                 <p className="font-mono font-bold text-slate-900 text-sm">
@@ -510,10 +514,10 @@ export default function ClientProfileDrawer({
               <div className="p-3.5 bg-blue-50/70 border border-blue-100 rounded-2xl space-y-2">
                 <div className="flex items-center justify-between">
                   <div>
-                    <span className="text-[11px] font-bold text-blue-700 block">
+                    <span className="text-[12px] font-bold text-blue-700 block">
                       Mijoz / Renter kodi
                     </span>
-                    <span className="text-[10px] text-slate-500 block">
+                    <span className="text-[12px] text-slate-500 block">
                       Arendator biriktirgan maxsus shartnoma kodingiz
                     </span>
                   </div>
@@ -588,8 +592,10 @@ export default function ClientProfileDrawer({
 
       {/* 3. MODAL 2: MENING MASHINALARIM (MY CARS) */}
       {activeModal === "myCars" && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
+            aria-hidden="true"
+            data-dialog-close
             className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={closeModal}
           />
@@ -603,12 +609,14 @@ export default function ClientProfileDrawer({
                   <h3 className="font-extrabold text-base text-slate-900">
                     Mening mashinalarim ({contracts.length})
                   </h3>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[12px] text-slate-400">
                     Sizga biriktirilgan avtomobillar
                   </span>
                 </div>
               </div>
               <button
+                data-dialog-close
+                aria-label="Yopish"
                 type="button"
                 onClick={closeModal}
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer transition active:scale-95"
@@ -641,13 +649,13 @@ export default function ClientProfileDrawer({
                             </span>
                           )}
                         </div>
-                        <span className="text-[10px] text-slate-500 block">
+                        <span className="text-[12px] text-slate-500 block">
                           Arendator: {c.owner_name}
                         </span>
                       </div>
 
                       {/* License plate */}
-                      <div className="flex items-center border border-slate-800 rounded-md overflow-hidden bg-white font-mono font-bold text-[11px] shrink-0">
+                      <div className="flex items-center border border-slate-800 rounded-md overflow-hidden bg-white font-mono font-bold text-[12px] shrink-0">
                         <div className="bg-slate-100 px-1 text-slate-700 border-r border-slate-300">
                           UZ
                         </div>
@@ -659,7 +667,7 @@ export default function ClientProfileDrawer({
 
                     <div className="grid grid-cols-2 gap-2 text-xs pt-1">
                       <div className="p-2 bg-white rounded-xl border border-slate-100">
-                        <span className="text-[10px] text-slate-400 block">
+                        <span className="text-[12px] text-slate-400 block">
                           Oylik to&apos;lov
                         </span>
                         <span className="font-mono font-bold text-slate-800">
@@ -667,7 +675,7 @@ export default function ClientProfileDrawer({
                         </span>
                       </div>
                       <div className="p-2 bg-white rounded-xl border border-slate-100">
-                        <span className="text-[10px] text-slate-400 block">
+                        <span className="text-[12px] text-slate-400 block">
                           Qoldiq qarz
                         </span>
                         <span className="font-mono font-bold text-blue-700">
@@ -716,8 +724,10 @@ export default function ClientProfileDrawer({
 
       {/* 4. MODAL 3: OLDINDAN TO'LOV (PREPAYMENT) */}
       {activeModal === "prepayment" && activeContract && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
+            aria-hidden="true"
+            data-dialog-close
             className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={closeModal}
           />
@@ -731,12 +741,14 @@ export default function ClientProfileDrawer({
                   <h3 className="font-extrabold text-base text-slate-900">
                     Oldindan to&apos;lov
                   </h3>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[12px] text-slate-400">
                     Bir necha oy uchun to&apos;lov
                   </span>
                 </div>
               </div>
               <button
+                data-dialog-close
+                aria-label="Yopish"
                 type="button"
                 onClick={closeModal}
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer transition active:scale-95"
@@ -749,7 +761,7 @@ export default function ClientProfileDrawer({
               {/* Active Car info */}
               <div className="p-3 bg-slate-50 border border-slate-100 rounded-2xl flex items-center justify-between">
                 <div>
-                  <span className="text-[10px] text-slate-400 block font-medium">
+                  <span className="text-[12px] text-slate-400 block font-medium">
                     Avtomobil
                   </span>
                   <span className="text-xs font-bold text-slate-900">
@@ -767,7 +779,7 @@ export default function ClientProfileDrawer({
                   <span className="font-bold text-slate-700">
                     Necha oylik to&apos;lov qilmoqchisiz?
                   </span>
-                  <span className="text-[11px] text-slate-400 font-mono">
+                  <span className="text-[12px] text-slate-400 font-mono">
                     1 oy = {formatUSD(monthlyAmount)}
                   </span>
                 </div>
@@ -798,7 +810,7 @@ export default function ClientProfileDrawer({
                 <div className="text-3xl font-black font-mono tracking-tight">
                   {formatUSD(prepayTotal)}
                 </div>
-                <span className="text-[11px] text-emerald-200 block pt-1">
+                <span className="text-[12px] text-emerald-200 block pt-1">
                   Keyingi {prepayMonths} oylik grafik yopiladi
                 </span>
               </div>
@@ -814,13 +826,13 @@ export default function ClientProfileDrawer({
 
                 <div className="p-2.5 bg-white border border-slate-200 rounded-xl space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] text-slate-400 block font-medium">
+                    <span className="text-[12px] text-slate-400 block font-medium">
                       Arendator telefon raqami (Paynet / Karta)
                     </span>
                     <button
                       type="button"
                       onClick={() => handleCopyCard(activeContract.owner_phone || "")}
-                      className="text-[10px] text-blue-600 font-bold hover:underline cursor-pointer flex items-center gap-1"
+                      className="text-[12px] text-blue-600 font-bold hover:underline cursor-pointer flex items-center gap-1"
                     >
                       {copiedCard ? "Nusxalandi!" : "Nusxalash"}
                     </button>
@@ -835,7 +847,7 @@ export default function ClientProfileDrawer({
                     <Info className="w-3.5 h-3.5 text-amber-700 shrink-0" />
                     <span>Chek yuborish bo&apos;yicha:</span>
                   </div>
-                  <p className="text-[11px]">
+                  <p className="text-[12px]">
                     To&apos;lovni amalga oshirgach, chek skrinshotini arendatoringizga
                     Telegram orqali yuboring. Arendator tasdiqlagach, to&apos;lov
                     tizimda avtomatik aks etadi.
@@ -870,8 +882,10 @@ export default function ClientProfileDrawer({
 
       {/* 5. MODAL 4: SHARTNOMANI TO'LIQ YOPISH (FULL PAYOFF) */}
       {activeModal === "fullPayoff" && activeContract && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
+            aria-hidden="true"
+            data-dialog-close
             className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={closeModal}
           />
@@ -885,12 +899,14 @@ export default function ClientProfileDrawer({
                   <h3 className="font-extrabold text-base text-slate-900">
                     Shartnomani to&apos;liq yopish
                   </h3>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[12px] text-slate-400">
                     Muddatidan oldin butunlay sotib olish
                   </span>
                 </div>
               </div>
               <button
+                data-dialog-close
+                aria-label="Yopish"
                 type="button"
                 onClick={closeModal}
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer transition active:scale-95"
@@ -908,7 +924,7 @@ export default function ClientProfileDrawer({
                 <div className="text-3xl font-black font-mono tracking-tight">
                   {formatUSD(payoffMetrics.remainingTotal)}
                 </div>
-                <span className="text-[11px] text-amber-200 block pt-1">
+                <span className="text-[12px] text-amber-200 block pt-1">
                   Qolgan {payoffMetrics.remainingMonths} oylik shartnoma muddatidan oldin yopiladi
                 </span>
               </div>
@@ -952,7 +968,7 @@ export default function ClientProfileDrawer({
                 <span className="font-bold block">
                   📄 Notarial rasmiylashtirish:
                 </span>
-                <p className="text-[11px] text-slate-600">
+                <p className="text-[12px] text-slate-600">
                   Qarz summasini to&apos;liq yopganingizdan so&apos;ng, avtomobil
                   notarial tartibda to&apos;liq sizning nomingizga rasmiylashtirib
                   beriladi. Arendator bilan bog&apos;lanib yakuniy hisob-kitobni
@@ -987,8 +1003,10 @@ export default function ClientProfileDrawer({
 
       {/* 6. MODAL 5: TO'LOVLAR TARIXI VA EXCEL */}
       {activeModal === "historyExcel" && activeContract && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
+            aria-hidden="true"
+            data-dialog-close
             className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={closeModal}
           />
@@ -1002,12 +1020,14 @@ export default function ClientProfileDrawer({
                   <h3 className="font-extrabold text-base text-slate-900">
                     To&apos;lovlar tarixi va Excel
                   </h3>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[12px] text-slate-400">
                     {paymentHistory.length} ta to&apos;lov amalga oshirilgan
                   </span>
                 </div>
               </div>
               <button
+                data-dialog-close
+                aria-label="Yopish"
                 type="button"
                 onClick={closeModal}
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer transition active:scale-95"
@@ -1054,14 +1074,14 @@ export default function ClientProfileDrawer({
                       className="p-3 bg-slate-50 border border-slate-100 rounded-2xl flex items-center justify-between gap-3 text-xs"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-[11px] shrink-0">
+                        <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-[12px] shrink-0">
                           {p.month_number}
                         </div>
                         <div className="min-w-0">
                           <span className="font-bold text-slate-900 block truncate">
                             {p.month_number}-oy to&apos;lovi
                           </span>
-                          <span className="text-[10px] text-slate-400 block">
+                          <span className="text-[12px] text-slate-400 block">
                             {p.paid_at ? formatDate(p.paid_at) : formatDate(p.due_date)}
                           </span>
                         </div>
@@ -1071,7 +1091,7 @@ export default function ClientProfileDrawer({
                         <span className="font-mono font-black text-emerald-600 block">
                           +{formatUSD(p.paid_amount)}
                         </span>
-                        <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1 py-0.5 rounded">
+                        <span className="text-[12px] font-bold text-emerald-700 bg-emerald-50 px-1 py-0.5 rounded">
                           To&apos;langan
                         </span>
                       </div>
@@ -1096,8 +1116,10 @@ export default function ClientProfileDrawer({
 
       {/* 7. MODAL 6: FAOL QURILMA (DEVICE INFO) */}
       {activeModal === "deviceInfo" && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
+            aria-hidden="true"
+            data-dialog-close
             className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={closeModal}
           />
@@ -1111,12 +1133,14 @@ export default function ClientProfileDrawer({
                   <h3 className="font-extrabold text-base text-slate-900">
                     Faol qurilma va xavfsizlik
                   </h3>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[12px] text-slate-400">
                     Sessiya xavfsizligi ma&apos;lumotlari
                   </span>
                 </div>
               </div>
               <button
+                data-dialog-close
+                aria-label="Yopish"
                 type="button"
                 onClick={closeModal}
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer transition active:scale-95"
@@ -1129,10 +1153,10 @@ export default function ClientProfileDrawer({
               {/* Device badge card */}
               <div className="p-4 bg-purple-50/70 border border-purple-100 rounded-2xl space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold text-purple-700">
+                  <span className="text-[12px] font-bold text-purple-700">
                     Hozirgi faol qurilma
                   </span>
-                  <span className="flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+                  <span className="flex items-center gap-1 text-[12px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                     <span>Faol</span>
                   </span>
@@ -1163,7 +1187,7 @@ export default function ClientProfileDrawer({
                   <Shield className="w-4 h-4 text-emerald-600" />
                   <span>Xavfsiz ulanish (HTTPS / SSL)</span>
                 </div>
-                <p className="text-[11px] text-slate-500 leading-relaxed">
+                <p className="text-[12px] text-slate-500 leading-relaxed">
                   Hisobingiz ma&apos;lumotlari shifrlangan kanal orqali uzatiladi.
                   Agar ushbu qurilma sizga tegishli bo&apos;lmasa, hisobingiz
                   xavfsizligi uchun quyidagi tugma orqali sessiyadan chiqing.
@@ -1198,8 +1222,10 @@ export default function ClientProfileDrawer({
 
       {/* 8. MODAL 7: LOG OUT CONFIRMATION */}
       {activeModal === "logoutConfirm" && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
+            aria-hidden="true"
+            data-dialog-close
             className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={closeModal}
           />

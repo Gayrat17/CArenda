@@ -88,7 +88,7 @@ export function CarsTab({
           }`}
         >
           <span className="truncate">Barchasi</span>
-          <span className="text-[10px] opacity-75 font-bold">({counts.all})</span>
+          <span className="text-[12px] opacity-75 font-bold">({counts.all})</span>
         </button>
         <button
           type="button"
@@ -100,7 +100,7 @@ export function CarsTab({
           }`}
         >
           <span className="truncate">Faol</span>
-          <span className="text-[10px] opacity-75 font-bold">({counts.active})</span>
+          <span className="text-[12px] opacity-75 font-bold">({counts.active})</span>
         </button>
         <button
           type="button"
@@ -112,7 +112,7 @@ export function CarsTab({
           }`}
         >
           <span className="truncate">Qarzdor</span>
-          <span className="text-[10px] opacity-75 font-bold">({counts.overdue})</span>
+          <span className="text-[12px] opacity-75 font-bold">({counts.overdue})</span>
         </button>
         <button
           type="button"
@@ -124,7 +124,7 @@ export function CarsTab({
           }`}
         >
           <span className="truncate">Yopilgan</span>
-          <span className="text-[10px] opacity-75 font-bold">({counts.closed})</span>
+          <span className="text-[12px] opacity-75 font-bold">({counts.closed})</span>
         </button>
       </div>
 
@@ -200,7 +200,7 @@ export function CarsTab({
                     {car.plate_number}
                   </span>
                   {car.notes && (
-                    <span className="text-[11px] text-slate-500 bg-slate-50 border border-slate-100 px-2 py-0.5 rounded-full truncate max-w-[140px]">
+                    <span className="text-[12px] text-slate-500 bg-slate-50 border border-slate-100 px-2 py-0.5 rounded-full truncate max-w-[140px]">
                       {car.notes}
                     </span>
                   )}

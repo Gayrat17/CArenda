@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback, useMemo } from "react";
+import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { getBootstrap, getCachedBootstrapSync, getDrivers } from "@/lib/api";
 import {
@@ -21,9 +21,8 @@ import { ContractTab } from "@/components/ContractTab";
 import { SettingsTab } from "@/components/SettingsTab";
 import { PaymentModal } from "@/components/PaymentModal";
 import { CarDetailModal } from "@/components/CarDetailModal";
-import { UserScheduleView } from "@/components/UserScheduleView";
 import { CarendaSkeleton } from "@/components/CarendaSkeleton";
-import { Phone } from "lucide-react";
+import { RefreshCw, WifiOff } from "lucide-react";
 
 export function CarendaApp() {
   const router = useRouter();
@@ -50,6 +49,12 @@ export function CarendaApp() {
   );
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [loading, setLoading] = useState<boolean>(() => !cachedBoot?.me?.is_onboarded);
+  // Bootstrap yuklanmadi va ko'rsatish uchun keshdagi ma'lumot ham yo'q
+  const [loadFailed, setLoadFailed] = useState(false);
+  const userRef = useRef(user);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   // Modals & Navigation Selection State
   const [selectedCarForDetailId, setSelectedCarForDetailId] = useState<number | null>(null);
@@ -79,6 +84,7 @@ export function CarendaApp() {
       }
 
       const boot = await getBootstrap({ forceRefresh });
+      setLoadFailed(false);
       if (boot?.me) {
         setUser(boot.me);
         if (!boot.me.is_onboarded) {
@@ -110,6 +116,9 @@ export function CarendaApp() {
       getDrivers({ forceRefresh }).then(setDrivers).catch(() => {});
     } catch (err) {
       console.error("Failed to load platform data via bootstrap:", err);
+      // Keshdagi foydalanuvchi bo'lsa, eski ma'lumot ko'rsatilaveradi; aks holda
+      // skeleton abadiy aylanib qolmasligi uchun xato ekrani chiqadi.
+      if (!userRef.current) setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -126,25 +135,10 @@ export function CarendaApp() {
         // ignore if not supported in current client
       }
     }
+    // Pinch-zoom ataylab bloklanmaydi: ko'rishi past foydalanuvchilar uchun kerak.
+    // Input fokusida iOS avto-zoom globals.css dagi 16px qoidasi bilan oldi olingan,
+    // double-tap zoom esa `touch-action: manipulation` bilan.
     loadData(true);
-
-    // Prevent multi-touch pinch-to-zoom and gesture zooming across mobile browsers
-    const handleTouchMove = (e: TouchEvent) => {
-      if (e.touches.length > 1) {
-        e.preventDefault();
-      }
-    };
-    const handleGesture = (e: Event) => {
-      e.preventDefault();
-    };
-
-    document.addEventListener("touchmove", handleTouchMove, { passive: false });
-    document.addEventListener("gesturestart", handleGesture);
-
-    return () => {
-      document.removeEventListener("touchmove", handleTouchMove);
-      document.removeEventListener("gesturestart", handleGesture);
-    };
   }, [loadData]);
 
   const [detailRefreshTrigger, setDetailRefreshTrigger] = useState(0);
@@ -221,6 +215,34 @@ export function CarendaApp() {
     }
   }, [user, router]);
 
+  if (loadFailed && !user) {
+    return (
+      <main className="min-h-screen flex flex-col items-center justify-center gap-4 px-6 text-center bg-slate-50 text-slate-900">
+        <div className="w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
+          <WifiOff className="w-7 h-7" aria-hidden="true" />
+        </div>
+        <div className="space-y-1">
+          <h1 className="text-base font-bold">Ma&apos;lumotlarni yuklab bo&apos;lmadi</h1>
+          <p className="text-sm text-slate-500">
+            Internet aloqasini tekshirib, qaytadan urinib ko&apos;ring.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setLoadFailed(false);
+            setLoading(true);
+            loadData(true);
+          }}
+          className="inline-flex items-center gap-2 py-3 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm transition active:scale-95"
+        >
+          <RefreshCw className="w-4 h-4" aria-hidden="true" />
+          Qayta urinish
+        </button>
+      </main>
+    );
+  }
+
   // Block rendering Arendator UI unless strictly verified as onboarded Arendator
   if (
     loading ||
@@ -233,7 +255,7 @@ export function CarendaApp() {
   }
 
   return (
-    <main className="w-full max-w-md mx-auto min-h-screen bg-slate-50 text-slate-900 pb-24 px-4 pt-4 relative overflow-x-hidden">
+    <main className="w-full max-w-md mx-auto min-h-screen bg-slate-50 text-slate-900 pb-[calc(6rem+var(--safe-bottom))] px-4 pt-[calc(1rem+var(--safe-top))] relative overflow-x-hidden">
       {/* Active Tab View */}
       {activeTab === "dashboard" && (
         <DashboardTab

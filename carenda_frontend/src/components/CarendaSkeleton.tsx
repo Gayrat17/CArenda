@@ -50,7 +50,7 @@ export function CarendaSkeleton() {
       </div>
 
       {/* Sticky Bottom Navigation Bar Skeleton */}
-      <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/80 px-4 py-2">
+      <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/80 px-4 pt-2 pb-[calc(0.5rem+var(--safe-bottom))]">
         <div className="max-w-md mx-auto flex items-center justify-around">
           {[1, 2, 3, 4].map((i) => (
             <div key={i} className="flex flex-col items-center gap-1 py-1">

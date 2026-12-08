@@ -133,7 +133,7 @@ export interface ClientDashboardResponse {
 export type UserScheduleContract = ClientContract;
 export type UserScheduleItem = ClientPaymentScheduleItem;
 
-export interface MeResponse extends User {}
+export type MeResponse = User;
 
 export interface BootstrapResponse {
   me: MeResponse;

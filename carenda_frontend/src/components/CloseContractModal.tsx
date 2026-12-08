@@ -41,8 +41,8 @@ export function CloseContractModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4">
-      <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-xl overflow-hidden animate-in fade-in slide-in-from-bottom duration-200">
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4">
+      <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-xl overflow-hidden pb-[var(--safe-bottom)] sm:pb-0 animate-in fade-in slide-in-from-bottom duration-200">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
           <div className="flex items-center gap-2">
             <div className="p-2 bg-rose-100 text-rose-700 rounded-full">
@@ -54,6 +54,8 @@ export function CloseContractModal({
             </div>
           </div>
           <button
+            data-dialog-close
+            aria-label="Yopish"
             onClick={onClose}
             className="p-2 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100"
           >
@@ -65,8 +67,8 @@ export function CloseContractModal({
           <div className="p-3.5 bg-rose-50 border border-rose-100 rounded-xl text-xs text-rose-800 space-y-1">
             <p className="font-semibold">Diqqat!</p>
             <p>
-              Ushbu shartnoma yopilgach, <b>{carName}</b> avtomobili bo'sh holatga qaytadi va to'lanmagan
-              qolgan to'lovlar bekor qilinadi.
+              Ushbu shartnoma yopilgach, <b>{carName}</b> avtomobili bo&apos;sh holatga qaytadi va to&apos;lanmagan
+              qolgan to&apos;lovlar bekor qilinadi.
             </p>
             <p className="text-slate-600 pt-1">
               Haydovchi: <span className="font-medium text-slate-900">{driverName}</span>

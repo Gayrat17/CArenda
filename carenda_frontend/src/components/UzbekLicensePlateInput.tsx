@@ -98,7 +98,7 @@ export function UzbekLicensePlateInput({
           </svg>
 
           {/* UZ Country code */}
-          <span className="text-[10px] font-black text-slate-900 tracking-tight leading-none">
+          <span className="text-[12px] font-black text-slate-900 tracking-tight leading-none">
             UZ
           </span>
         </div>
@@ -120,7 +120,7 @@ export function UzbekLicensePlateInput({
           )}
 
           {plateInfo.isValid && (
-            <span className="text-[11px] font-semibold text-emerald-600">
+            <span className="text-[12px] font-semibold text-emerald-600">
               ✓ {plateInfo.plateType === "individual" ? "Jismoniy shaxs" : "Yuridik shaxs"}
             </span>
           )}

@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import { TelegramChrome } from "@/components/TelegramChrome";
+import { DialogA11y } from "@/components/DialogA11y";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -23,10 +25,10 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
+  themeColor: "#f8fafc",
+  colorScheme: "light",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: "cover",
 };
 
@@ -48,6 +50,8 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-full flex flex-col" suppressHydrationWarning>
+        <TelegramChrome />
+        <DialogA11y />
         {children}
       </body>
     </html>
