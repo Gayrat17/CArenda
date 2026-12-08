@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Car,
   Phone,
@@ -30,40 +30,48 @@ export function UserScheduleView({ user, initialContracts, onRefreshUser }: User
   const [loading, setLoading] = useState(() => !initialContracts);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Sync when initialContracts updates from bootstrap
-  useEffect(() => {
+  // Sync when initialContracts updates from bootstrap (adjusted during render). The old
+  // effect also depended on selectedContractId, so picking a contract overwrote freshly
+  // refreshed data with the stale bootstrap list.
+  const [prevInitialContracts, setPrevInitialContracts] = useState(initialContracts);
+  if (initialContracts !== prevInitialContracts) {
+    setPrevInitialContracts(initialContracts);
     if (initialContracts && initialContracts.length > 0) {
       setContracts(initialContracts);
-      if (!selectedContractId) {
-        setSelectedContractId(initialContracts[0].id);
-      }
+      setSelectedContractId((current) => current ?? initialContracts[0].id);
       setLoading(false);
     }
-  }, [initialContracts, selectedContractId]);
+  }
 
-  const fetchSchedule = async () => {
-    try {
-      setRefreshing(true);
-      const data = await getUserSchedule();
-      setContracts(data);
-      if (data.length > 0 && !selectedContractId) {
-        setSelectedContractId(data[0].id);
-      }
-    } catch (err) {
-      console.error("To'lov jadvalini yuklashda xatolik:", err);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+  // Promise chain (not async/await) so every setState runs in a callback; refresh
+  // callers set `refreshing` themselves.
+  const fetchSchedule = useCallback(
+    () =>
+      getUserSchedule()
+        .then((data) => {
+          setContracts(data);
+          if (data.length > 0) {
+            setSelectedContractId((current) => current ?? data[0].id);
+          }
+        })
+        .catch((err) => {
+          console.error("To'lov jadvalini yuklashda xatolik:", err);
+        })
+        .finally(() => {
+          setLoading(false);
+          setRefreshing(false);
+        }),
+    []
+  );
 
   useEffect(() => {
     if (!initialContracts) {
       fetchSchedule();
     }
-  }, [initialContracts]);
+  }, [initialContracts, fetchSchedule]);
 
   const handleManualRefresh = () => {
+    setRefreshing(true);
     fetchSchedule();
     onRefreshUser();
   };

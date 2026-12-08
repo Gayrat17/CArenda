@@ -53,31 +53,36 @@ export default function SuperadminDashboardPage() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const loadDashboardData = useCallback(async (isRefresh = false) => {
-    try {
-      if (isRefresh) setRefreshing(true);
-      else setLoading(true);
-
-      const [arenRes, reqs] = await Promise.all([
+  // Promise chain (not async/await) so every setState runs in a callback; the initial
+  // load relies on loading=true from useState, refreshDashboard() sets `refreshing`.
+  const loadDashboardData = useCallback(
+    (isRefresh = false) =>
+      Promise.all([
         getSuperadminArendators({ forceRefresh: isRefresh }),
         getSuperadminRequests("pending"),
-      ]);
-
-      if (arenRes?.kpi) {
-        setKpi(arenRes.kpi);
-      }
-      setPendingRequests(reqs || []);
-    } catch (err: unknown) {
-      showToast("error", "Ma'lumotlarni yuklashda xatolik yuz berdi.");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+      ])
+        .then(([arenRes, reqs]) => {
+          if (arenRes?.kpi) setKpi(arenRes.kpi);
+          setPendingRequests(reqs || []);
+        })
+        .catch(() => {
+          showToast("error", "Ma'lumotlarni yuklashda xatolik yuz berdi.");
+        })
+        .finally(() => {
+          setLoading(false);
+          setRefreshing(false);
+        }),
+    []
+  );
 
   useEffect(() => {
     loadDashboardData();
   }, [loadDashboardData]);
+
+  const refreshDashboard = () => {
+    setRefreshing(true);
+    loadDashboardData(true);
+  };
 
   // Handle Approve
   const handleApprove = async (id: number) => {
@@ -85,7 +90,7 @@ export default function SuperadminDashboardPage() {
       setActionBusyId(id);
       await approveSuperadminRequest(id);
       showToast("success", "Obuna so'rovi muvaffaqiyatli tasdiqlandi!");
-      loadDashboardData(true);
+      refreshDashboard();
     } catch (err: unknown) {
       showToast("error", err instanceof Error ? err.message : "Tasdiqlashda xatolik yuz berdi.");
     } finally {
@@ -100,7 +105,7 @@ export default function SuperadminDashboardPage() {
       setActionBusyId(id);
       await rejectSuperadminRequest(id, reason);
       showToast("success", "Obuna so'rovi rad etildi.");
-      loadDashboardData(true);
+      refreshDashboard();
     } catch (err: unknown) {
       showToast("error", err instanceof Error ? err.message : "Rad etishda xatolik yuz berdi.");
     } finally {
@@ -114,7 +119,7 @@ export default function SuperadminDashboardPage() {
       setTriggeringNotifs(true);
       const res = await triggerNotifications();
       showToast("success", res.detail || "Bildirishnomalar muvaffaqiyatli yuborildi!");
-    } catch (err: unknown) {
+    } catch {
       showToast("error", "Bildirishnomalarni yuborishda xatolik yuz berdi.");
     } finally {
       setTriggeringNotifs(false);
@@ -168,7 +173,7 @@ export default function SuperadminDashboardPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => loadDashboardData(true)}
+            onClick={() => refreshDashboard()}
             disabled={refreshing}
             className="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 transition active:scale-95 cursor-pointer disabled:opacity-50"
             title="Yangilash"

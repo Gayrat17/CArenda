@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Calculator,
@@ -45,9 +45,6 @@ export function ContractTab({
   const availableCars = cars.filter((c) => c.status === "available");
 
   // Subscription Limit Protection
-  const [showLimitModal, setShowLimitModal] = useState(false);
-  const [limitModalReason, setLimitModalReason] = useState("");
-
   const isFreePlan = (user?.plan || "free").toLowerCase() === "free" || (user?.plan || "free").toLowerCase() === "trial";
   const activeContractsCount = cars.filter((c) => Boolean(c.active_contract_summary)).length;
   const isLimitHit =
@@ -56,24 +53,28 @@ export function ContractTab({
     user?.is_frozen ||
     user?.is_subscription_active === false;
 
-  useEffect(() => {
-    if (isLimitHit) {
-      if (user?.is_frozen) {
-        setLimitModalReason(
-          "Hisobingiz muzlatilgan. Iltimos, administrator bilan bog'laning yoki to'lovni amalga oshiring."
-        );
-      } else if (user?.is_subscription_active === false) {
-        setLimitModalReason(
-          "Obuna muddatingiz tugagan. Yangi shartnoma tuzish uchun Standart tarifga o'ting."
-        );
-      } else if (isFreePlan && activeContractsCount >= 3) {
-        setLimitModalReason(
-          "Free tarif limiti tugadi (maksimum 3 ta shartnoma yoki 2 oylik muddat). Davom etish uchun Standart tarifga o'ting."
-        );
-      }
+  const autoLimitReason = user?.is_frozen
+    ? "Hisobingiz muzlatilgan. Iltimos, administrator bilan bog'laning yoki to'lovni amalga oshiring."
+    : user?.is_subscription_active === false
+      ? "Obuna muddatingiz tugagan. Yangi shartnoma tuzish uchun Standart tarifga o'ting."
+      : isFreePlan && activeContractsCount >= 3
+        ? "Free tarif limiti tugadi (maksimum 3 ta shartnoma yoki 2 oylik muddat). Davom etish uchun Standart tarifga o'ting."
+        : "";
+  // Changes whenever the limit is (re)hit for a different reason; "" when not hit.
+  const limitKey = isLimitHit ? autoLimitReason || "limit" : "";
+
+  const [showLimitModal, setShowLimitModal] = useState(Boolean(limitKey));
+  const [limitModalReason, setLimitModalReason] = useState(autoLimitReason);
+  // Open the modal when the limit is hit, adjusting state during render instead of in
+  // an effect (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes).
+  const [prevLimitKey, setPrevLimitKey] = useState(limitKey);
+  if (limitKey !== prevLimitKey) {
+    setPrevLimitKey(limitKey);
+    if (limitKey) {
+      if (autoLimitReason) setLimitModalReason(autoLimitReason);
       setShowLimitModal(true);
     }
-  }, [isLimitHit, isFreePlan, activeContractsCount, user?.is_frozen, user?.is_subscription_active]);
+  }
 
   // Form State: Car Details
   const [carId, setCarId] = useState<number | "">(
@@ -101,7 +102,12 @@ export function ContractTab({
   const [showSecondaryPhone, setShowSecondaryPhone] = useState(false);
 
   // Financials - blank by default as requested
-  const [carPrice, setCarPrice] = useState("");
+  // Prefilled from a preselected car (previously done by a mount-time effect)
+  const [carPrice, setCarPrice] = useState(() =>
+    selectedCarForRent?.default_price && parseFloat(selectedCarForRent.default_price) > 0
+      ? formatMoneyInput(selectedCarForRent.default_price)
+      : ""
+  );
   const [initialPayment, setInitialPayment] = useState("");
   const [annualPercent, setAnnualPercent] = useState(() =>
     formatPercent(user?.default_annual_percent) || "20"
@@ -115,8 +121,10 @@ export function ContractTab({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Sync when selectedCarForRent changes
-  useEffect(() => {
+  // Sync form when selectedCarForRent changes (adjusted during render, not in an effect)
+  const [prevCarForRent, setPrevCarForRent] = useState(selectedCarForRent);
+  if (selectedCarForRent !== prevCarForRent) {
+    setPrevCarForRent(selectedCarForRent);
     if (selectedCarForRent) {
       setCarId(selectedCarForRent.id);
       setCarName(selectedCarForRent.name);
@@ -127,14 +135,17 @@ export function ContractTab({
         setCarPrice(formatMoneyInput(selectedCarForRent.default_price));
       }
     }
-  }, [selectedCarForRent]);
+  }
 
-  // Sync user default annual percent immediately whenever settings update
-  useEffect(() => {
-    if (user?.default_annual_percent !== undefined && user?.default_annual_percent !== null) {
-      setAnnualPercent(formatPercent(user.default_annual_percent));
+  // Sync user default annual percent whenever settings update (adjusted during render)
+  const userDefaultPercent = user?.default_annual_percent;
+  const [prevDefaultPercent, setPrevDefaultPercent] = useState(userDefaultPercent);
+  if (userDefaultPercent !== prevDefaultPercent) {
+    setPrevDefaultPercent(userDefaultPercent);
+    if (userDefaultPercent !== undefined && userDefaultPercent !== null) {
+      setAnnualPercent(formatPercent(userDefaultPercent));
     }
-  }, [user?.default_annual_percent]);
+  }
 
   const handleSelectQuickCar = (car: CarListItem) => {
     if (carId === car.id) {

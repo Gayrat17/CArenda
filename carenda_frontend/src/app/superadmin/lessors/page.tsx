@@ -70,7 +70,7 @@ export default function SuperadminLessorsPage() {
       if (res?.kpi) {
         setKpi(res.kpi);
       }
-    } catch (err: unknown) {
+    } catch {
       showToast("error", "Arendatorlar ro'yxatini yuklashda xatolik yuz berdi.");
     } finally {
       setLoading(false);

@@ -40,14 +40,17 @@ export function SettingsTab({ user, onRefreshUser }: SettingsTabProps) {
 
   const identity = resolveUserIdentity(user);
 
-  useEffect(() => {
+  // Re-sync the form when a fresh user object arrives (adjusted during render, not in an effect)
+  const [prevUser, setPrevUser] = useState(user);
+  if (user !== prevUser) {
+    setPrevUser(user);
     if (user) {
       setFullName(user.full_name || "");
       if (user.default_annual_percent !== undefined && user.default_annual_percent !== null) {
         setDefaultPercent(formatPercent(user.default_annual_percent));
       }
     }
-  }, [user]);
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

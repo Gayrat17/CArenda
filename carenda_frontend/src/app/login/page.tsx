@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Car,
@@ -20,13 +20,47 @@ import { completeOnboarding, getBootstrap, getMe, switchRole, verifyInviteCode }
 import { formatUzbekPhone } from "@/lib/utils";
 import { VerifyInviteCodeResponse } from "@/types/fleet";
 import { WelcomeOnboarding } from "@/components/WelcomeOnboarding";
+import { useIsClient } from "@/lib/useIsClient";
+
+interface LoginClientEnv {
+  onboardingSeen: boolean;
+  explicitLoggedOut: boolean;
+  hasTelegramContact: boolean;
+  telegramFullName: string;
+}
+
+/** Reads browser/Telegram state once on the client. Not called during SSR. */
+function readLoginClientEnv(): LoginClientEnv {
+  const explicitLoggedOut =
+    window.location.search.includes("logged_out=1") ||
+    window.location.search.includes("switch_role=1") ||
+    window.sessionStorage.getItem("carenda_logged_out") === "true" ||
+    window.sessionStorage.getItem("carenda_switch_role") === "true";
+  const tg = (window as unknown as { Telegram?: { WebApp?: Record<string, unknown> } }).Telegram?.WebApp;
+  const tgUser = (tg?.initDataUnsafe as { user?: { first_name?: string; last_name?: string; username?: string } } | undefined)?.user;
+  const telegramFullName = tgUser
+    ? [tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ") || tgUser.username || ""
+    : "";
+  return {
+    onboardingSeen: window.localStorage.getItem("carenda_onboarding_seen") === "true",
+    explicitLoggedOut,
+    hasTelegramContact: typeof tg?.requestContact === "function",
+    telegramFullName,
+  };
+}
 
 export default function LoginPage() {
   const router = useRouter();
 
   // Onboarding Carousel state
-  const [mounted, setMounted] = useState(false);
-  const [showOnboarding, setShowOnboarding] = useState(false);
+  // Browser/Telegram values are derived on the client instead of copied into state from
+  // a mount effect; isClient keeps the first render identical to the server HTML.
+  const isClient = useIsClient();
+  const clientEnv = useMemo(() => (isClient ? readLoginClientEnv() : null), [isClient]);
+  // null = not chosen yet: show the carousel unless it was seen or the user just logged out.
+  const [onboardingChoice, setShowOnboarding] = useState<boolean | null>(null);
+  const showOnboarding =
+    onboardingChoice ?? (clientEnv ? !clientEnv.onboardingSeen && !clientEnv.explicitLoggedOut : false);
 
   // Onboarding Wizard Steps: 1: Role, 2: Special Code (Ijarachi only), 3: Phone & Identity
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -40,54 +74,25 @@ export default function LoginPage() {
 
   // Phone and Profile state
   const [phoneNumber, setPhoneNumber] = useState("+998 ");
-  const [fullName, setFullName] = useState("");
+  // null = untouched: prefill with the Telegram profile name.
+  const [fullNameInput, setFullName] = useState<string | null>(null);
+  const fullName = fullNameInput ?? clientEnv?.telegramFullName ?? "";
   const [requestingContact, setRequestingContact] = useState(false);
-  const [hasTelegramContact, setHasTelegramContact] = useState(false);
+  const hasTelegramContact = clientEnv?.hasTelegramContact ?? false;
 
   // Submitting state
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  // Check if user is already onboarded on mount
+  // Tell Telegram the app is ready, and send already-onboarded users to their home page
   useEffect(() => {
-    setMounted(true);
-    if (typeof window !== "undefined") {
-      const seen = window.localStorage.getItem("carenda_onboarding_seen") === "true";
-      const isExplicitLoggedOut =
-        window.location.search.includes("logged_out=1") ||
-        window.location.search.includes("switch_role=1") ||
-        window.sessionStorage.getItem("carenda_logged_out") === "true" ||
-        window.sessionStorage.getItem("carenda_switch_role") === "true";
-
-      if (!seen && !isExplicitLoggedOut) {
-        setShowOnboarding(true);
-      }
-
-      const tg = (window as unknown as { Telegram?: { WebApp?: Record<string, unknown> } }).Telegram?.WebApp;
-      if (tg) {
-        if (typeof tg.ready === "function") tg.ready();
-        if (typeof tg.expand === "function") tg.expand();
-        if (typeof tg.requestContact === "function") {
-          setHasTelegramContact(true);
-        }
-
-        const initDataUnsafe = tg.initDataUnsafe as { user?: { first_name?: string; last_name?: string; username?: string } } | undefined;
-        const tgUser = initDataUnsafe?.user;
-        if (tgUser) {
-          const tgFullName = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ");
-          if (tgFullName) {
-            setFullName(tgFullName);
-          } else if (tgUser.username) {
-            setFullName(tgUser.username);
-          }
-        }
-      }
-
-      if (isExplicitLoggedOut) {
-        // User explicitly logged out or requested role switch: do not auto-redirect
-        return;
-      }
+    const tg = (window as unknown as { Telegram?: { WebApp?: Record<string, unknown> } }).Telegram?.WebApp;
+    if (tg) {
+      if (typeof tg.ready === "function") tg.ready();
+      if (typeof tg.expand === "function") tg.expand();
     }
+    // User explicitly logged out or requested role switch: do not auto-redirect
+    if (readLoginClientEnv().explicitLoggedOut) return;
 
     getBootstrap({ forceRefresh: true })
       .then((boot) => {
@@ -273,7 +278,7 @@ export default function LoginPage() {
   };
 
   // If user has not completed onboarding, display the modern 3-step carousel
-  if (mounted && showOnboarding) {
+  if (isClient && showOnboarding) {
     return <WelcomeOnboarding onComplete={handleFinishOnboarding} />;
   }
 

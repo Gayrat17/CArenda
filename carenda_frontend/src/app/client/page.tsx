@@ -144,41 +144,50 @@ export default function ClientPortalPage() {
     );
   };
 
-  // Fetch client dashboard
-  const loadDashboard = useCallback(async (forceRefresh = false) => {
-    try {
+  // Fetch client dashboard. Promise chain (not async/await) so every setState runs in a
+  // callback; the initial load relies on loading=true from useState and refreshes go
+  // through refreshDashboard(). selectedContractId is set via an updater, so picking a
+  // contract no longer recreates this function and refetches the whole dashboard.
+  const loadDashboard = useCallback(
+    (forceRefresh = false) => {
       if (typeof window !== "undefined" && window.sessionStorage.getItem("carenda_logged_out") === "true") {
         router.replace("/login?logged_out=1");
-        return;
+        return Promise.resolve();
       }
+      return getClientDashboard({ forceRefresh })
+        .then((res) => {
+          if (!res?.client?.is_onboarded) {
+            router.replace("/login");
+            return;
+          }
+          setError(null);
+          setData(res);
+          if (res.contracts.length > 0) {
+            setSelectedContractId((current) => current ?? res.contracts[0].id);
+          }
+        })
+        .catch((err: unknown) => {
+          console.error("Failed to load client portal dashboard:", err);
+          const msg = err instanceof Error ? err.message : "";
+          if (msg.includes("403") || msg.includes("huquqi yo'q") || msg.includes("onboarding")) {
+            router.replace("/login");
+            return;
+          }
+          setError("Ma'lumotlarni yuklashda xatolik yuz berdi. Iltimos, qayta urinib ko'ring.");
+        })
+        .finally(() => {
+          setLoading(false);
+          setRefreshing(false);
+        });
+    },
+    [router]
+  );
 
-      if (forceRefresh) setRefreshing(true);
-      else setLoading(true);
-      setError(null);
-
-      const res = await getClientDashboard({ forceRefresh });
-      if (!res?.client?.is_onboarded) {
-        router.replace("/login");
-        return;
-      }
-
-      setData(res);
-      if (res.contracts.length > 0 && !selectedContractId) {
-        setSelectedContractId(res.contracts[0].id);
-      }
-    } catch (err: unknown) {
-      console.error("Failed to load client portal dashboard:", err);
-      const msg = err instanceof Error ? err.message : "";
-      if (msg.includes("403") || msg.includes("huquqi yo'q") || msg.includes("onboarding")) {
-        router.replace("/login");
-        return;
-      }
-      setError("Ma'lumotlarni yuklashda xatolik yuz berdi. Iltimos, qayta urinib ko'ring.");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [router, selectedContractId]);
+  const refreshDashboard = () => {
+    setRefreshing(true);
+    setError(null);
+    loadDashboard(true);
+  };
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.Telegram?.WebApp) {
@@ -189,13 +198,11 @@ export default function ClientPortalPage() {
   }, [loadDashboard]);
 
   // Selected contract
+  const contracts = data?.contracts;
   const activeContract = useMemo(() => {
-    if (!data?.contracts?.length) return null;
-    return (
-      data.contracts.find((c) => c.id === selectedContractId) ||
-      data.contracts[0]
-    );
-  }, [data?.contracts, selectedContractId]);
+    if (!contracts?.length) return null;
+    return contracts.find((c) => c.id === selectedContractId) || contracts[0];
+  }, [contracts, selectedContractId]);
 
   // Progress metrics for active contract
   const metrics = useMemo(() => {
@@ -268,7 +275,7 @@ export default function ClientPortalPage() {
         activeContract.id,
         `shartnoma_${activeContract.plate_number.replace(/\s+/g, "")}.xlsx`
       );
-    } catch (err: unknown) {
+    } catch {
       notify("Excel hisobotini yuklab olishda xatolik yuz berdi.", "error");
     } finally {
       setDownloadingExcel(false);
@@ -317,7 +324,7 @@ export default function ClientPortalPage() {
         <p className="text-xs text-slate-500 mb-5 leading-relaxed">{error}</p>
         <button
           type="button"
-          onClick={() => loadDashboard(true)}
+          onClick={refreshDashboard}
           className="py-3 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-sm transition active:scale-95 cursor-pointer"
         >
           Qayta urinish
@@ -356,7 +363,7 @@ export default function ClientPortalPage() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => loadDashboard(true)}
+              onClick={refreshDashboard}
               className="p-2 text-slate-500 hover:text-slate-800 bg-white border border-slate-200 rounded-xl transition active:scale-95 cursor-pointer shadow-2xs"
               title="Yangilash"
             >
@@ -456,7 +463,7 @@ export default function ClientPortalPage() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => loadDashboard(true)}
+              onClick={refreshDashboard}
               className="p-2.5 text-slate-500 hover:text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200/80 rounded-2xl transition active:scale-95 cursor-pointer"
               title="Yangilash"
             >

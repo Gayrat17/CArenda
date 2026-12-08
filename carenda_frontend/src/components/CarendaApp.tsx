@@ -74,55 +74,54 @@ export function CarendaApp() {
   }
   const [activePaymentTarget, setActivePaymentTarget] = useState<PaymentTargetModal | null>(null);
 
-  // Single-request bootstrap call to eliminate multiple roundtrips
-  const loadData = useCallback(async (forceRefresh = false) => {
-    try {
-      if (typeof window !== "undefined" && window.sessionStorage.getItem("carenda_logged_out") === "true") {
-        router.replace("/login?logged_out=1");
-        setLoading(false);
-        return;
-      }
+  // Single-request bootstrap call to eliminate multiple roundtrips. Written as a promise
+  // chain (not async/await) so every setState runs in a callback, never synchronously
+  // inside the mount effect.
+  const loadData = useCallback((forceRefresh = false): Promise<void> => {
+    if (typeof window !== "undefined" && window.sessionStorage.getItem("carenda_logged_out") === "true") {
+      // Leaving the page; the skeleton stays up until the redirect lands.
+      router.replace("/login?logged_out=1");
+      return Promise.resolve();
+    }
 
-      const boot = await getBootstrap({ forceRefresh });
-      setLoadFailed(false);
-      if (boot?.me) {
+    return getBootstrap({ forceRefresh })
+      .then((boot) => {
+        setLoadFailed(false);
+        if (!boot?.me) {
+          router.replace("/login");
+          return;
+        }
         setUser(boot.me);
         if (!boot.me.is_onboarded) {
           router.replace("/login");
-          setLoading(false);
           return;
         }
         if (boot.me.role === "superadmin" || boot.me.is_superuser || boot.me.is_superadmin) {
           router.replace("/superadmin");
-          setLoading(false);
           return;
         }
         if (boot.me.role === "ijarachi" || boot.me.role === "user") {
           router.replace("/client");
-          setLoading(false);
           return;
         }
-      } else {
-        router.replace("/login");
+
+        if (boot.dashboard) setDashboard(boot.dashboard);
+        if (boot.cars) setCars(boot.cars);
+        if (boot.user_schedule) setUserSchedule(boot.user_schedule);
+
+        // Lazily fetch drivers for ContractTab in background without blocking
+        getDrivers({ forceRefresh }).then(setDrivers).catch(() => {});
+      })
+      .catch((err) => {
+        console.error("Failed to load platform data via bootstrap:", err);
+        // Keshdagi foydalanuvchi bo'lsa, eski ma'lumot ko'rsatilaveradi; aks holda
+        // skeleton abadiy aylanib qolmasligi uchun xato ekrani chiqadi.
+        if (!userRef.current) setLoadFailed(true);
+      })
+      .finally(() => {
         setLoading(false);
-        return;
-      }
-
-      if (boot?.dashboard) setDashboard(boot.dashboard);
-      if (boot?.cars) setCars(boot.cars);
-      if (boot?.user_schedule) setUserSchedule(boot.user_schedule);
-
-      // Lazily fetch drivers for ContractTab in background without blocking
-      getDrivers({ forceRefresh }).then(setDrivers).catch(() => {});
-    } catch (err) {
-      console.error("Failed to load platform data via bootstrap:", err);
-      // Keshdagi foydalanuvchi bo'lsa, eski ma'lumot ko'rsatilaveradi; aks holda
-      // skeleton abadiy aylanib qolmasligi uchun xato ekrani chiqadi.
-      if (!userRef.current) setLoadFailed(true);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      });
+  }, [router]);
 
   useEffect(() => {
     // Notify Telegram Mini App environment

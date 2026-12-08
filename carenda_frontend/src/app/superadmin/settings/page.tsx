@@ -33,30 +33,39 @@ export default function SuperadminSettingsPage() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const loadSettings = useCallback(async () => {
-    try {
-      setLoading(true);
-      const s = await getSuperadminSettings();
-      if (s) {
-        setStandartPrice(String(s.standart_price || s.standard_plan_price || 150000));
-        setFreeDurationDays(String(s.free_duration_days || 60));
-        setFreeMaxContracts(String(s.free_max_contracts || 3));
-        setPaynetUrl(s.paynet_url || "");
-        setCardNumber(s.card_number || "");
-        setCardHolder(s.card_holder || "");
-        setSupportTelegram(s.support_telegram || "");
-        setQrPreviewUrl(s.paynet_qr_image || null);
-      }
-    } catch (err: unknown) {
-      showToast("error", "Sozlamalarni yuklashda xatolik yuz berdi.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  // Promise chain (not async/await) so every setState runs in a callback: the
+  // initial load from useEffect then doesn't trigger a synchronous re-render.
+  const loadSettings = useCallback(
+    () =>
+      getSuperadminSettings()
+        .then((s) => {
+          if (!s) return;
+          setStandartPrice(String(s.standart_price || s.standard_plan_price || 150000));
+          setFreeDurationDays(String(s.free_duration_days || 60));
+          setFreeMaxContracts(String(s.free_max_contracts || 3));
+          setPaynetUrl(s.paynet_url || "");
+          setCardNumber(s.card_number || "");
+          setCardHolder(s.card_holder || "");
+          setSupportTelegram(s.support_telegram || "");
+          setQrPreviewUrl(s.paynet_qr_image || null);
+        })
+        .catch(() => {
+          showToast("error", "Sozlamalarni yuklashda xatolik yuz berdi.");
+        })
+        .finally(() => {
+          setLoading(false);
+        }),
+    []
+  );
 
   useEffect(() => {
     loadSettings();
   }, [loadSettings]);
+
+  const reloadSettings = () => {
+    setLoading(true);
+    loadSettings();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -133,7 +142,7 @@ export default function SuperadminSettingsPage() {
         <button
           aria-label="Yangilash"
           type="button"
-          onClick={loadSettings}
+          onClick={reloadSettings}
           className="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 transition active:scale-95 cursor-pointer"
           title="Qayta yuklash"
         >

@@ -31,51 +31,48 @@ export default function SubscriptionPage() {
   const [subscriptionSettings, setSubscriptionSettings] = useState<SubscriptionSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Captured once per mount: reading the clock during render would make the output
+  // differ between renders. Day-level precision doesn't need a live clock.
+  const [nowMs] = useState(() => Date.now());
 
   // Modal State
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [showSuccessToast, setShowSuccessToast] = useState(false);
 
-  const fetchData = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const [boot, statusData, settingsData] = await Promise.all([
+  // Promise chain (not async/await) so every setState runs in a callback; the initial
+  // load relies on loading=true from useState, and handlePaymentSuccess resets it.
+  const fetchData = useCallback(
+    () =>
+      Promise.all([
         getBootstrap().catch(() => null),
         getMySubscriptionStatus({ forceRefresh: true }).catch(() => null),
         getSubscriptionSettings({ forceRefresh: true }).catch(() => null),
-      ]);
-
-      if (boot?.me) {
-        if (!boot.me.is_onboarded) {
-          router.replace("/login");
-          return;
-        }
-        if (boot.me.role === "ijarachi" || boot.me.role === "user") {
-          router.replace("/client");
-          return;
-        }
-        setUser(boot.me);
-      } else {
-        router.replace("/login");
-        return;
-      }
-      if (statusData) {
-        setSubStatus(statusData);
-      }
-      if (settingsData) {
-        setSubscriptionSettings(settingsData);
-      }
-    } catch (err: unknown) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Obuna ma'lumotlarini yuklashda xatolik yuz berdi."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      ])
+        .then(([boot, statusData, settingsData]) => {
+          if (!boot?.me || !boot.me.is_onboarded) {
+            router.replace("/login");
+            return;
+          }
+          if (boot.me.role === "ijarachi" || boot.me.role === "user") {
+            router.replace("/client");
+            return;
+          }
+          setUser(boot.me);
+          if (statusData) setSubStatus(statusData);
+          if (settingsData) setSubscriptionSettings(settingsData);
+        })
+        .catch((err: unknown) => {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Obuna ma'lumotlarini yuklashda xatolik yuz berdi."
+          );
+        })
+        .finally(() => {
+          setLoading(false);
+        }),
+    [router]
+  );
 
   useEffect(() => {
     fetchData();
@@ -125,7 +122,7 @@ export default function SubscriptionPage() {
       : (() => {
           const targetStr = subStatus?.expires_at || user?.expires_at || "";
           if (!targetStr) return 0;
-          const diffMs = new Date(targetStr).getTime() - Date.now();
+          const diffMs = new Date(targetStr).getTime() - nowMs;
           return Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
         })();
 
@@ -142,6 +139,8 @@ export default function SubscriptionPage() {
   const handlePaymentSuccess = () => {
     setPaymentModalOpen(false);
     setShowSuccessToast(true);
+    setLoading(true);
+    setError(null);
     fetchData();
     setTimeout(() => setShowSuccessToast(false), 5000);
   };

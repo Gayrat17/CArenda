@@ -61,7 +61,7 @@ export default function SuperadminLayout({
 
         setCurrentUser(user);
         setAuthorized(true);
-      } catch (err) {
+      } catch {
         if (!isMounted) return;
         router.replace("/login?logged_out=1");
       } finally {
