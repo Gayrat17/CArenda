@@ -158,7 +158,7 @@ export function CarsTab({
               className="inline-flex items-center gap-1.5 py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl transition shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              ➕ Yangi shartnoma tuzish
+              Yangi shartnoma tuzish
             </button>
           )}
         </div>

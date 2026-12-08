@@ -26,7 +26,7 @@ import {
   triggerNotifications,
 } from "@/lib/api";
 import { SuperadminKpi, SubscriptionRequest } from "@/types/subscription";
-import { formatDateTime, formatUzbekPhone } from "@/lib/utils";
+import { formatDateTime, formatSum, formatUzbekPhone } from "@/lib/utils";
 
 export default function SuperadminDashboardPage() {
   const [kpi, setKpi] = useState<SuperadminKpi>({
@@ -370,7 +370,7 @@ export default function SuperadminDashboardPage() {
                     </span>
                     {req.amount && (
                       <span className="text-xs font-mono font-bold text-emerald-400">
-                        {Number(req.amount).toLocaleString("uz-UZ")} UZS
+                        {formatSum(req.amount)} UZS
                       </span>
                     )}
                   </div>

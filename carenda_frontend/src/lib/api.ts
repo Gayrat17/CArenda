@@ -239,6 +239,14 @@ export interface ApiFetchOptions extends RequestInit {
   forceRefresh?: boolean;
 }
 
+/** HTTP error from the backend; `status` lets callers branch on 401/403/404 instead of message text. */
+export class ApiError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 export async function apiFetch<T>(
   endpoint: string,
   options: ApiFetchOptions = {}
@@ -355,7 +363,7 @@ export async function apiFetch<T>(
       );
     }
 
-    throw new Error(errorBody || `HTTP error ${response.status}`);
+    throw new ApiError(errorBody || `HTTP error ${response.status}`, response.status);
   }
 
   // Any mutation clears client-side cache immediately

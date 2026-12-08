@@ -19,7 +19,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import ClientProfileDrawer from "@/components/ClientProfileDrawer";
-import { getClientDashboard, downloadClientContractExcel, logout } from "@/lib/api";
+import { ApiError, getClientDashboard, downloadClientContractExcel, logout } from "@/lib/api";
 import { notify } from "@/lib/notify";
 import {
   ClientDashboardResponse,
@@ -167,12 +167,13 @@ export default function ClientPortalPage() {
           }
         })
         .catch((err: unknown) => {
-          console.error("Failed to load client portal dashboard:", err);
-          const msg = err instanceof Error ? err.message : "";
-          if (msg.includes("403") || msg.includes("huquqi yo'q") || msg.includes("onboarding")) {
-            router.replace("/login");
+          // 403: not a renter (e.g. an arendator) or not onboarded. "/" routes every
+          // role to its own home and sends non-onboarded users to /login.
+          if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
+            router.replace("/");
             return;
           }
+          console.error("Failed to load client portal dashboard:", err);
           setError("Ma'lumotlarni yuklashda xatolik yuz berdi. Iltimos, qayta urinib ko'ring.");
         })
         .finally(() => {

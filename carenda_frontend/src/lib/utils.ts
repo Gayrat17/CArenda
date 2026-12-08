@@ -521,3 +521,13 @@ export function initiatePhoneCall(phone: string | null | undefined): void {
     window.location.href = telUri;
   }
 }
+
+/**
+ * Formats a so'm amount with space-grouped thousands ("150 000"). Unlike
+ * toLocaleString("uz-UZ"), the output is identical in Node and every browser
+ * (ICU data differs), so it is safe in server-rendered markup.
+ */
+export function formatSum(n: number | string): string {
+  const value = Math.round(Number(n) || 0);
+  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+}

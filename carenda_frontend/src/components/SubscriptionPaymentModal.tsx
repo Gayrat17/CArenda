@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { PaymentSettings } from "@/types/subscription";
 import { createSubscriptionRequest } from "@/lib/api";
+import { formatSum } from "@/lib/utils";
 
 interface SubscriptionPaymentModalProps {
   planType: "standard" | "pro";
@@ -38,7 +39,7 @@ export function SubscriptionPaymentModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const formattedPrice = planPrice.toLocaleString("uz-UZ");
+  const formattedPrice = formatSum(planPrice);
 
   const paynetUrl =
     paymentSettings?.paynet_url ||

@@ -23,6 +23,8 @@ import {
 import { SubscriptionSettings, SubscriptionStatusResponse } from "@/types/subscription";
 import { User } from "@/types/fleet";
 import { SubscriptionPaymentModal } from "@/components/SubscriptionPaymentModal";
+import { useClientNow } from "@/lib/useIsClient";
+import { formatSum } from "@/lib/utils";
 
 export default function SubscriptionPage() {
   const router = useRouter();
@@ -31,9 +33,8 @@ export default function SubscriptionPage() {
   const [subscriptionSettings, setSubscriptionSettings] = useState<SubscriptionSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // Captured once per mount: reading the clock during render would make the output
-  // differ between renders. Day-level precision doesn't need a live clock.
-  const [nowMs] = useState(() => Date.now());
+  // null during SSR: Next.js forbids reading the clock while prerendering
+  const nowMs = useClientNow();
 
   // Modal State
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -121,7 +122,7 @@ export default function SubscriptionPage() {
       ? subStatus.remaining_days
       : (() => {
           const targetStr = subStatus?.expires_at || user?.expires_at || "";
-          if (!targetStr) return 0;
+          if (!targetStr || nowMs === null) return 0;
           const diffMs = new Date(targetStr).getTime() - nowMs;
           return Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
         })();
@@ -214,7 +215,7 @@ export default function SubscriptionPage() {
                 ⏳ To&apos;lov so&apos;rovingiz ko&apos;rib chiqilmoqda
               </p>
               <p className="text-[12px] text-amber-800 leading-relaxed">
-                Sizning <b>{pendingReq.plan_display || "Standart"}</b> tarifi ({pendingReq.amount.toLocaleString()} UZS) uchun so&apos;rovingiz admin tomonidan tasdiqlanishi kutilmoqda.
+                Sizning <b>{pendingReq.plan_display || "Standart"}</b> tarifi ({formatSum(pendingReq.amount)} UZS) uchun so&apos;rovingiz admin tomonidan tasdiqlanishi kutilmoqda.
               </p>
             </div>
           </div>
@@ -381,7 +382,7 @@ export default function SubscriptionPage() {
               </div>
               <div className="text-right">
                 <span className="text-lg font-extrabold text-blue-600">
-                  {standartPrice.toLocaleString("uz-UZ")}
+                  {formatSum(standartPrice)}
                 </span>
                 <span className="block text-[12px] text-slate-400">
                   UZS / oy (30 kun)
