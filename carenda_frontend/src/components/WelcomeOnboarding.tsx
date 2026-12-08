@@ -103,6 +103,14 @@ export function WelcomeOnboarding({ onComplete }: WelcomeOnboardingProps) {
   };
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const tg = (window as unknown as { Telegram?: { WebApp?: { ready?: () => void; expand?: () => void } } }).Telegram?.WebApp;
+      tg?.ready?.();
+      tg?.expand?.();
+    }
+  }, []);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "ArrowRight" && currentSlide < slides.length - 1) {
         setCurrentSlide((prev) => prev + 1);
@@ -119,17 +127,17 @@ export function WelcomeOnboarding({ onComplete }: WelcomeOnboardingProps) {
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
-      className="h-dvh max-h-dvh overflow-hidden flex flex-col justify-between p-5 select-none bg-gradient-to-b from-blue-50/70 via-slate-50 to-slate-100 max-w-md mx-auto"
+      className="min-h-[100dvh] h-full flex flex-col justify-between p-3.5 sm:p-5 select-none bg-gradient-to-b from-blue-50/70 via-slate-50 to-slate-100 max-w-md mx-auto overflow-y-auto no-scrollbar"
     >
       {/* Top Header */}
-      <header className="flex items-center justify-between pt-1">
+      <header className="flex items-center justify-between pt-0.5 sm:pt-1 shrink-0">
         <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-xs">
-            <Car className="w-4 h-4" />
+          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-xs">
+            <Car className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </div>
           <div className="flex items-baseline">
-            <span className="font-black text-base tracking-tight text-blue-600">C</span>
-            <span className="font-bold text-base tracking-tight text-slate-900">arenda</span>
+            <span className="font-black text-sm sm:text-base tracking-tight text-blue-600">C</span>
+            <span className="font-bold text-sm sm:text-base tracking-tight text-slate-900">arenda</span>
           </div>
         </div>
 
@@ -137,7 +145,7 @@ export function WelcomeOnboarding({ onComplete }: WelcomeOnboardingProps) {
           <button
             type="button"
             onClick={onComplete}
-            className="text-xs font-semibold text-slate-500 hover:text-slate-800 transition px-3 py-1.5 rounded-full hover:bg-slate-200/60 active:scale-95 cursor-pointer"
+            className="text-[12px] sm:text-xs font-semibold text-slate-500 hover:text-slate-800 transition px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full hover:bg-slate-200/60 active:scale-95 cursor-pointer"
           >
             O&apos;tkazib yuborish
           </button>
@@ -147,7 +155,7 @@ export function WelcomeOnboarding({ onComplete }: WelcomeOnboardingProps) {
       </header>
 
       {/* Center Carousel Track */}
-      <div className="w-full overflow-hidden flex-1 flex flex-col justify-center my-auto">
+      <div className="w-full overflow-hidden flex-1 flex flex-col justify-center my-auto py-2 sm:py-4">
         <div
           className="flex transition-transform duration-300 ease-out h-full items-center"
           style={{ transform: `translateX(-${currentSlide * 100}%)` }}
@@ -155,48 +163,50 @@ export function WelcomeOnboarding({ onComplete }: WelcomeOnboardingProps) {
           {slides.map((s, idx) => (
             <div
               key={idx}
-              className="w-full shrink-0 flex flex-col items-center justify-center px-2 py-4"
+              className="w-full shrink-0 flex flex-col items-center justify-center px-1 sm:px-2 py-1"
             >
               {/* Animated Floating Composition */}
-              <div className="relative mb-7">
+              <div className="relative mb-3 sm:mb-5">
                 {/* Background Glow */}
                 <div
-                  className={`absolute -inset-4 bg-gradient-to-tr ${s.accentGradient} opacity-20 blur-2xl rounded-full`}
+                  className={`absolute -inset-3 bg-gradient-to-tr ${s.accentGradient} opacity-20 blur-xl rounded-full`}
                   aria-hidden="true"
                 />
 
                 {/* Central Icon Circle */}
                 <div
-                  className={`relative w-28 h-28 rounded-3xl bg-gradient-to-tr ${s.accentGradient} flex items-center justify-center shadow-xl shadow-blue-500/20`}
+                  className={`relative w-20 h-20 sm:w-24 sm:h-24 rounded-2xl sm:rounded-3xl bg-gradient-to-tr ${s.accentGradient} flex items-center justify-center shadow-lg shadow-blue-500/20`}
                 >
-                  {s.mainIcon}
+                  <div className="[&>svg]:w-10 [&>svg]:h-10 sm:[&>svg]:w-12 sm:[&>svg]:h-12">
+                    {s.mainIcon}
+                  </div>
                 </div>
 
                 {/* Floating Orbit 1 (Top Right) */}
-                <div className="absolute -top-2 -right-2 w-10 h-10 rounded-2xl bg-white shadow-md border border-slate-100 flex items-center justify-center animate-bounce [animation-duration:3s]">
+                <div className="absolute -top-1.5 -right-1.5 w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-white shadow-md border border-slate-100 flex items-center justify-center animate-bounce [animation-duration:3s] [&>svg]:w-3.5 [&>svg]:h-3.5 sm:[&>svg]:w-4 sm:[&>svg]:h-4">
                   {s.floatingIcon1}
                 </div>
 
                 {/* Floating Orbit 2 (Bottom Left) */}
-                <div className="absolute -bottom-2 -left-2 w-10 h-10 rounded-2xl bg-white shadow-md border border-slate-100 flex items-center justify-center animate-bounce [animation-duration:4s]">
+                <div className="absolute -bottom-1.5 -left-1.5 w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-white shadow-md border border-slate-100 flex items-center justify-center animate-bounce [animation-duration:4s] [&>svg]:w-3.5 [&>svg]:h-3.5 sm:[&>svg]:w-4 sm:[&>svg]:h-4">
                   {s.floatingIcon2}
                 </div>
               </div>
 
               {/* Badge */}
               <span
-                className={`inline-flex items-center px-3 py-1 rounded-full text-[10px] font-extrabold tracking-wider uppercase border mb-3 ${s.badgeColor}`}
+                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] sm:text-[12px] font-extrabold tracking-wider uppercase border mb-2 sm:mb-2.5 ${s.badgeColor}`}
               >
                 {s.badge}
               </span>
 
               {/* Title */}
-              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight text-center leading-snug px-3 mb-3">
+              <h2 className="text-base sm:text-xl font-black text-slate-900 tracking-tight text-center leading-snug px-2 mb-1.5 sm:mb-2">
                 {s.title}
               </h2>
 
               {/* Text */}
-              <p className="text-xs sm:text-sm text-slate-600 text-center leading-relaxed max-w-xs mx-auto px-2">
+              <p className="text-xs sm:text-sm text-slate-600 text-center leading-relaxed max-w-xs mx-auto px-1">
                 {s.description}
               </p>
             </div>
@@ -205,7 +215,7 @@ export function WelcomeOnboarding({ onComplete }: WelcomeOnboardingProps) {
       </div>
 
       {/* Bottom Footer Controls */}
-      <footer className="space-y-4 pb-2">
+      <footer className="space-y-2.5 sm:space-y-3.5 pb-1 sm:pb-2 shrink-0">
         {/* Pagination Dots */}
         <div className="flex items-center justify-center gap-1.5" role="tablist">
           {slides.map((_, idx) => (
@@ -216,10 +226,10 @@ export function WelcomeOnboarding({ onComplete }: WelcomeOnboardingProps) {
               aria-selected={currentSlide === idx}
               aria-label={`Slayd ${idx + 1}`}
               onClick={() => setCurrentSlide(idx)}
-              className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
+              className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
                 currentSlide === idx
-                  ? "w-8 bg-blue-600 shadow-xs shadow-blue-500/30"
-                  : "w-2 bg-slate-300 hover:bg-slate-400"
+                  ? "w-6 sm:w-7 bg-blue-600 shadow-xs shadow-blue-500/30"
+                  : "w-1.5 bg-slate-300 hover:bg-slate-400"
               }`}
             />
           ))}
@@ -231,16 +241,16 @@ export function WelcomeOnboarding({ onComplete }: WelcomeOnboardingProps) {
             <button
               type="button"
               onClick={handleNext}
-              className="w-full py-3.5 px-6 rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold text-sm shadow-md shadow-blue-500/25 transition flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full py-3 px-5 rounded-xl sm:rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold text-xs sm:text-sm shadow-md shadow-blue-500/25 transition flex items-center justify-center gap-2 cursor-pointer"
             >
               <span>Keyingisi</span>
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
           ) : (
             <button
               type="button"
               onClick={handleNext}
-              className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:brightness-105 active:scale-[0.99] text-white font-bold text-sm shadow-lg shadow-blue-500/30 transition flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full py-3 px-5 rounded-xl sm:rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:brightness-105 active:scale-[0.99] text-white font-bold text-xs sm:text-sm shadow-lg shadow-blue-500/30 transition flex items-center justify-center gap-2 cursor-pointer"
             >
               <span>Boshlash 🚀</span>
             </button>

@@ -72,7 +72,7 @@ DB_PORT=5432
 DATABASE_URL=postgres://carenda_user:kuchli_va_murakkab_parol_123!@db:5432/carenda_db
 
 # Telegram Bot
-BOT_TOKEN=9021085452:AAG0dSxh_Va29aobmi1gQsU086LED3aRwYY
+BOT_TOKEN=123456789:YOUR_BOT_TOKEN_FROM_BOTFATHER
 WEBAPP_URL=https://carenda.sizningdomen.uz
 
 # Frontend Internal API Proxy
@@ -201,7 +201,7 @@ cat backup_file.sql | docker compose exec -T db psql -U carenda_user -d carenda_
 ```bash
 cd /opt/carenda
 git pull origin main
-docker compose up -d --build
+docker compose --env-file .env.production up -d --build
 ```
 
 ### Qo'lda qarzdorlik xabarlarini sinab yuborish:

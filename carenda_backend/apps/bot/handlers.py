@@ -26,6 +26,11 @@ from apps.bot.services import build_overdue_summary_text, get_webapp_url
 from apps.fleet.excel import generate_tenant_excel_report
 from apps.fleet.models import Driver, normalize_phone
 from apps.users.models import User, UserSetting, is_superadmin_telegram_id
+from apps.users.throttling import (
+    CODE_ATTEMPTS_BLOCKED_MESSAGE,
+    code_attempts_blocked,
+    register_code_failure,
+)
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -426,6 +431,10 @@ def match_and_register_user_driver(
     if not matched_driver:
         return None, None
 
+    # Never take over a driver record that already belongs to another Telegram account.
+    if matched_driver.user_id and getattr(matched_driver.user, "telegram_id", None) != tg_id:
+        return None, None
+
     if matched_driver and matched_driver.full_name:
         full_name = matched_driver.full_name
     elif not full_name:
@@ -787,9 +796,16 @@ async def handle_user_tenant_code(message: Message, state: FSMContext):
             )
             return
 
+        tg_id = message.from_user.id if message.from_user else None
+        if tg_id and await sync_to_async(code_attempts_blocked)(tg_id):
+            await message.answer(f"⛔️ {CODE_ATTEMPTS_BLOCKED_MESSAGE}")
+            return
+
         target_info = await find_code_target(code)
 
         if not target_info:
+            if tg_id:
+                await sync_to_async(register_code_failure)(tg_id)
             await message.answer(
                 "❌ Bunday kodli arendator topilmadi! Kiritilgan maxsus kod xato, iltimos tekshirib qaytadan kiriting:"
             )

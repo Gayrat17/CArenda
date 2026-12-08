@@ -26,6 +26,10 @@ def resolve_unique_username(preferred: str | None, telegram_id: int) -> str:
     return f"tg_{telegram_id}_{uuid.uuid4().hex[:6]}"
 
 
+def _is_dev_username(username: str | None) -> bool:
+    return bool(username) and username.startswith(("demo_arendator", "dev_tenant_"))
+
+
 class TelegramWebAppAuthentication(BaseAuthentication):
     """
     Authenticates requests via Telegram WebApp initData (HMAC-SHA256 signature).
@@ -44,6 +48,10 @@ class TelegramWebAppAuthentication(BaseAuthentication):
                 or auth_header.startswith("tma dev")
                 or dev_tg_id_header
             ):
+                # Requests arriving through a Cloudflare tunnel come from the internet,
+                # where an unsigned dev login would let anyone act as any user.
+                if not getattr(settings, "DEV_AUTH_ENABLED", True) or request.headers.get("Cf-Connecting-Ip"):
+                    raise AuthenticationFailed("Dev autentifikatsiya bu muhitda o'chirilgan.")
                 return self._get_or_create_dev_user(dev_tg_id_header)
 
         if not auth_header:
@@ -63,6 +71,13 @@ class TelegramWebAppAuthentication(BaseAuthentication):
                 dev_tg_id = int(dev_tg_id_header)
             except (ValueError, TypeError):
                 dev_tg_id = 999999999
+
+        if is_superadmin_telegram_id(dev_tg_id):
+            raise AuthenticationFailed("Superadmin sifatida dev autentifikatsiya taqiqlangan.")
+
+        existing = User.objects.filter(telegram_id=dev_tg_id).only("username").first()
+        if existing is not None and not _is_dev_username(existing.username):
+            raise AuthenticationFailed("Dev autentifikatsiya faqat dev foydalanuvchilar uchun.")
 
         cache_key = f"auth_user:{dev_tg_id}"
         cached_user = cache.get(cache_key)

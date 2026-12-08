@@ -211,6 +211,29 @@ class TelegramAuthenticationTests(TestCase):
         self.assertEqual(data["role"], "arendator")
         self.assertEqual(data["cars_limit"], 10)
 
+    @override_settings(DEBUG=True, SUPERADMIN_TELEGRAM_IDS=[424242])
+    def test_dev_header_cannot_impersonate_superadmin(self):
+        response = self.client.get("/api/v1/me/", HTTP_X_DEV_TELEGRAM_ID="424242")
+        self.assertIn(response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+    @override_settings(DEBUG=True)
+    def test_dev_header_cannot_impersonate_real_user(self):
+        User.objects.create_user(username="real_owner", telegram_id=5550001)
+        response = self.client.get("/api/v1/me/", HTTP_X_DEV_TELEGRAM_ID="5550001")
+        self.assertIn(response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+    @override_settings(DEBUG=True)
+    def test_dev_auth_refused_through_cloudflare_tunnel(self):
+        response = self.client.get(
+            "/api/v1/me/", HTTP_AUTHORIZATION="tma dev", HTTP_CF_CONNECTING_IP="203.0.113.5"
+        )
+        self.assertIn(response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+    @override_settings(DEBUG=True, DEV_AUTH_ENABLED=False)
+    def test_dev_auth_can_be_switched_off(self):
+        response = self.client.get("/api/v1/me/", HTTP_AUTHORIZATION="tma dev")
+        self.assertIn(response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
 
 class UserMeAPITests(TestCase):
     def setUp(self):
@@ -658,6 +681,63 @@ class AuthOnboardingRBACFlowTests(TestCase):
         # Check driver linked
         self.driver.refresh_from_db()
         self.assertEqual(self.driver.user, self.raw_user)
+
+    def _onboard_ijarachi(self, client, code, **extra):
+        payload = {"role": "ijarachi", "phone_number": "+998935556677", "invite_code": code}
+        payload.update(extra)
+        return client.post("/api/v1/auth/complete-onboarding/", payload, format="json")
+
+    def _new_raw_client(self, telegram_id):
+        user = User.objects.create_user(
+            username=f"raw_{telegram_id}", telegram_id=telegram_id, is_registered=False, is_onboarded=False
+        )
+        client = APIClient()
+        client.force_authenticate(user=user)
+        return user, client
+
+    def test_contract_code_cannot_take_over_already_linked_driver(self):
+        self.assertEqual(self._onboard_ijarachi(self.client_raw, self.contract.invite_code).status_code, 200)
+
+        attacker, attacker_client = self._new_raw_client(111222333)
+        res = self._onboard_ijarachi(attacker_client, self.contract.invite_code)
+
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("boshqa Telegram akkauntga", res.json()["detail"])
+        self.driver.refresh_from_db()
+        self.assertEqual(self.driver.user, self.raw_user)
+        attacker.refresh_from_db()
+        self.assertFalse(attacker.is_onboarded)
+
+    def test_arendator_code_does_not_link_driver_by_typed_name_or_phone(self):
+        res = self._onboard_ijarachi(
+            self.client_raw,
+            self.arendator.tenant_code,
+            phone_number="+998912223344",
+            full_name="Haydovchi Botir",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.driver.refresh_from_db()
+        self.assertIsNone(self.driver.user)
+
+    def test_invite_code_guessing_is_locked_after_repeated_failures(self):
+        from django.core.cache import cache
+        from apps.users.throttling import CODE_FAILURE_LIMIT
+
+        self.addCleanup(cache.clear)
+        for _ in range(CODE_FAILURE_LIMIT):
+            self.assertEqual(self._onboard_ijarachi(self.client_raw, "CRWRONG1").status_code, 400)
+
+        res = self._onboard_ijarachi(self.client_raw, self.contract.invite_code)
+        self.assertEqual(res.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.driver.refresh_from_db()
+        self.assertIsNone(self.driver.user)
+
+    def test_new_codes_are_longer(self):
+        from apps.fleet.models import generate_contract_invite_code
+        from apps.users.models import generate_unique_tenant_code
+
+        self.assertRegex(generate_contract_invite_code(), r"^CR[A-Z0-9]{6}$")
+        self.assertRegex(generate_unique_tenant_code(), r"^AR-[A-Z0-9]{6}$")
 
     def test_strict_rbac_ijarachi_cannot_access_arendator_endpoints(self):
         # Onboard as Ijarachi

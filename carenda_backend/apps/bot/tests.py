@@ -851,3 +851,35 @@ class IjarachiCeleryTaskTests(TransactionTestCase):
                 result = send_payment_notifications()
                 self.assertEqual(result, 1)
                 bot_inst.send_message.assert_called_once()
+
+
+class ArendatorOverdueAlertDedupTests(TestCase):
+    def setUp(self):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        IjarachiPaymentNotificationTests.setUp(self)
+        self.p1.due_date = timezone.localdate() - timedelta(days=3)
+        self.p1.save(update_fields=["due_date"])
+
+    async def test_second_scheduler_run_same_day_does_not_resend(self):
+        from apps.bot.services import send_arendator_overdue_notifications
+
+        bot = MagicMock()
+        bot.send_message = AsyncMock()
+
+        self.assertEqual(await send_arendator_overdue_notifications(bot), 1)
+        self.assertEqual(await send_arendator_overdue_notifications(bot), 0)
+        bot.send_message.assert_called_once()
+        self.assertEqual(bot.send_message.call_args.kwargs["chat_id"], 1001001)
+
+    async def test_failed_send_is_released_for_retry(self):
+        from apps.bot.services import send_arendator_overdue_notifications
+
+        failing_bot = MagicMock()
+        failing_bot.send_message = AsyncMock(side_effect=RuntimeError("network down"))
+        self.assertEqual(await send_arendator_overdue_notifications(failing_bot), 0)
+
+        bot = MagicMock()
+        bot.send_message = AsyncMock()
+        self.assertEqual(await send_arendator_overdue_notifications(bot), 1)

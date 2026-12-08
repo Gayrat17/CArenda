@@ -453,6 +453,67 @@ class FleetServiceTests(TestCase):
             )
         self.assertIn("To'langan yoki bekor qilingan", str(ctx.exception))
 
+    def _make_contract(self, plate, **overrides):
+        car = create_car_service(owner=self.owner, name="Cobalt", plate_number=plate)
+        params = dict(
+            owner=self.owner,
+            car=car,
+            driver=self.driver,
+            car_price=Decimal("5000.00"),
+            initial_payment=Decimal("2000.00"),
+            annual_percent=Decimal("25.00"),
+            months_count=12,
+            payment_day=15,
+            start_date=date(2026, 1, 1),
+        )
+        params.update(overrides)
+        return create_contract_service(**params)
+
+    def test_overpayment_carries_forward_to_next_installments(self):
+        contract = self._make_contract("01O111OO")  # 312.50 per month
+        p1, p2, p3 = contract.payments.order_by("month_number")[:3]
+
+        record_payment_service(owner=self.owner, payment=p1, amount=Decimal("700.00"))
+
+        for p in (p1, p2, p3):
+            p.refresh_from_db()
+        self.assertEqual((p1.paid_amount, p1.status), (Decimal("312.50"), Payment.Status.PAID))
+        self.assertEqual((p2.paid_amount, p2.status), (Decimal("312.50"), Payment.Status.PAID))
+        self.assertEqual((p3.paid_amount, p3.status), (Decimal("75.00"), Payment.Status.PARTIAL))
+
+    def test_payment_above_contract_balance_is_rejected(self):
+        contract = self._make_contract("01O222OO")
+        p1 = contract.payments.order_by("month_number").first()
+
+        with self.assertRaises(ValidationError) as ctx:
+            record_payment_service(owner=self.owner, payment=p1, amount=Decimal("100000.00"))
+        self.assertIn("qolgan qarzdan", str(ctx.exception))
+        p1.refresh_from_db()
+        self.assertEqual(p1.paid_amount, Decimal("0.00"))
+
+    def test_schedule_sums_exactly_to_total_amount(self):
+        contract = self._make_contract(
+            "01O333OO",
+            car_price=Decimal("1000.00"),
+            initial_payment=Decimal("0.00"),
+            annual_percent=Decimal("0.00"),
+            months_count=3,
+        )
+        amounts = list(contract.payments.order_by("month_number").values_list("expected_amount", flat=True))
+        self.assertEqual(amounts, [Decimal("333.33"), Decimal("333.33"), Decimal("333.34")])
+        self.assertEqual(sum(amounts), contract.total_amount)
+
+    def test_close_contract_cancels_partially_paid_installment(self):
+        contract = self._make_contract("01O444OO")
+        p1 = contract.payments.order_by("month_number").first()
+        record_payment_service(owner=self.owner, payment=p1, amount=Decimal("100.00"))
+
+        close_contract_service(owner=self.owner, contract=contract)
+
+        p1.refresh_from_db()
+        self.assertEqual(p1.status, Payment.Status.CANCELLED)
+        self.assertEqual(p1.paid_amount, Decimal("100.00"))
+
     def test_close_contract_service_frees_car_and_cancels_pending(self):
         car = create_car_service(
             owner=self.owner,

@@ -37,3 +37,6 @@ Thumbs.db
 .vscode/
 *.swp
 *.swo
+
+# start.sh loglari
+.logs/

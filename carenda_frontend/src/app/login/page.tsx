@@ -16,7 +16,7 @@ import {
   Sparkles,
   Check,
 } from "lucide-react";
-import { completeOnboarding, getBootstrap, getMe, logout, switchRole, verifyInviteCode } from "@/lib/api";
+import { completeOnboarding, getBootstrap, getMe, switchRole, verifyInviteCode } from "@/lib/api";
 import { formatUzbekPhone } from "@/lib/utils";
 import { VerifyInviteCodeResponse } from "@/types/fleet";
 import { WelcomeOnboarding } from "@/components/WelcomeOnboarding";
@@ -278,86 +278,86 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-blue-50/70 via-slate-50 to-slate-100 flex flex-col justify-between p-4 sm:p-6 max-w-md mx-auto">
+    <div className="min-h-[100dvh] bg-gradient-to-b from-blue-50/70 via-slate-50 to-slate-100 flex flex-col justify-between p-3 sm:p-5 max-w-md mx-auto overflow-y-auto no-scrollbar">
       {/* Brand Header */}
-      <div className="pt-6 pb-4 text-center space-y-2">
-        <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-600 text-white shadow-md shadow-blue-500/20 mb-1">
-          <Car className="w-7 h-7" />
+      <div className="pt-2 sm:pt-4 pb-1 sm:pb-2 text-center space-y-1 shrink-0">
+        <div className="inline-flex items-center justify-center w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-blue-600 text-white shadow-md shadow-blue-500/20 mb-0.5">
+          <Car className="w-5 h-5 sm:w-6 sm:h-6" />
         </div>
-        <h1 className="text-2xl font-black text-slate-900 tracking-tight">Carenda</h1>
-        <p className="text-xs text-slate-500 font-medium">
+        <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Carenda</h1>
+        <p className="text-[12px] sm:text-xs text-slate-500 font-medium">
           Avtomobillarni arendaga berish va boshqarish platformasi
         </p>
 
         {/* Step Indicator */}
-        <div className="flex items-center justify-center gap-2 pt-3">
+        <div className="flex items-center justify-center gap-1.5 pt-1.5 sm:pt-2">
           <div
-            className={`h-1.5 rounded-full transition-all duration-300 ${
-              step >= 1 ? "w-8 bg-blue-600" : "w-2 bg-slate-200"
+            className={`h-1 sm:h-1.5 rounded-full transition-all duration-300 ${
+              step >= 1 ? "w-7 sm:w-8 bg-blue-600" : "w-2 bg-slate-200"
             }`}
           />
           <div
-            className={`h-1.5 rounded-full transition-all duration-300 ${
-              step >= 2 ? "w-8 bg-blue-600" : "w-2 bg-slate-200"
+            className={`h-1 sm:h-1.5 rounded-full transition-all duration-300 ${
+              step >= 2 ? "w-7 sm:w-8 bg-blue-600" : "w-2 bg-slate-200"
             }`}
           />
           <div
-            className={`h-1.5 rounded-full transition-all duration-300 ${
-              step >= 3 ? "w-8 bg-blue-600" : "w-2 bg-slate-200"
+            className={`h-1 sm:h-1.5 rounded-full transition-all duration-300 ${
+              step >= 3 ? "w-7 sm:w-8 bg-blue-600" : "w-2 bg-slate-200"
             }`}
           />
         </div>
       </div>
 
       {/* Main Wizard Card */}
-      <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-sm flex-1 flex flex-col justify-between my-2">
+      <div className="bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border border-slate-200/80 shadow-xs flex-1 flex flex-col justify-between my-1 sm:my-2">
         {/* STEP 1: Select Role */}
         {step === 1 && (
-          <div className="space-y-4 animate-in fade-in duration-200">
+          <div className="space-y-3 sm:space-y-4 animate-in fade-in duration-200">
             <div>
-              <span className="text-[11px] font-bold text-blue-600 uppercase tracking-wider">
+              <span className="text-[12px] sm:text-[12px] font-bold text-blue-600 uppercase tracking-wider">
                 1-QADAM / 3
               </span>
-              <h2 className="text-lg font-bold text-slate-900 mt-0.5">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">
                 Rolingizni tanlang
               </h2>
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-[12px] sm:text-xs text-slate-500 mt-0.5">
                 Platformadan qaysi maqsadda foydalanmoqchisiz?
               </p>
             </div>
 
-            <div className="space-y-3 pt-2">
+            <div className="space-y-2.5 sm:space-y-3 pt-1">
               {/* Option A: Arendator */}
               <button
                 type="button"
                 onClick={() => setSelectedRole("arendator")}
-                className={`w-full p-4 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-start gap-3.5 ${
+                className={`w-full p-3 sm:p-3.5 rounded-xl sm:rounded-2xl border-2 text-left transition-all cursor-pointer flex items-start gap-3 ${
                   selectedRole === "arendator"
                     ? "border-blue-600 bg-blue-50/60 shadow-xs"
                     : "border-slate-100 bg-slate-50/70 hover:border-slate-200"
                 }`}
               >
                 <div
-                  className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
                     selectedRole === "arendator"
                       ? "bg-blue-600 text-white"
                       : "bg-white text-slate-700 shadow-2xs"
                   }`}
                 >
-                  <Shield className="w-5 h-5" />
+                  <Shield className="w-4 h-4 sm:w-5 sm:h-5" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between">
-                    <h3 className="font-bold text-sm text-slate-900">
+                    <h3 className="font-bold text-xs sm:text-sm text-slate-900">
                       Men Arendatorman
                     </h3>
                     {selectedRole === "arendator" && (
-                      <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center">
-                        <Check className="w-3 h-3 stroke-[3]" />
+                      <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-blue-600 text-white flex items-center justify-center">
+                        <Check className="w-2.5 h-2.5 sm:w-3 sm:h-3 stroke-[3]" />
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                  <p className="text-[12px] sm:text-[12px] text-slate-500 mt-0.5 leading-snug">
                     Avtomobil egasi. Avtoparkingizni boshqaring, shartnomalar tuzing va to&apos;lovlarni qabul qiling.
                   </p>
                 </div>
@@ -367,40 +367,40 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={() => setSelectedRole("ijarachi")}
-                className={`w-full p-4 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-start gap-3.5 ${
+                className={`w-full p-3 sm:p-3.5 rounded-xl sm:rounded-2xl border-2 text-left transition-all cursor-pointer flex items-start gap-3 ${
                   selectedRole === "ijarachi"
                     ? "border-blue-600 bg-blue-50/60 shadow-xs"
                     : "border-slate-100 bg-slate-50/70 hover:border-slate-200"
                 }`}
               >
                 <div
-                  className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
                     selectedRole === "ijarachi"
                       ? "bg-blue-600 text-white"
                       : "bg-white text-slate-700 shadow-2xs"
                   }`}
                 >
-                  <User className="w-5 h-5" />
+                  <User className="w-4 h-4 sm:w-5 sm:h-5" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between">
-                    <h3 className="font-bold text-sm text-slate-900">
+                    <h3 className="font-bold text-xs sm:text-sm text-slate-900">
                       Men Ijarachiman (Mijoz)
                     </h3>
                     {selectedRole === "ijarachi" && (
-                      <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center">
-                        <Check className="w-3 h-3 stroke-[3]" />
+                      <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-blue-600 text-white flex items-center justify-center">
+                        <Check className="w-2.5 h-2.5 sm:w-3 sm:h-3 stroke-[3]" />
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                  <p className="text-[12px] sm:text-[12px] text-slate-500 mt-0.5 leading-snug">
                     Haydovchi / Mijoz. Arendatoringiz bergan maxsus kod orqali to&apos;lov jadvalingizni kuzatib boring.
                   </p>
                 </div>
               </button>
             </div>
 
-            <div className="pt-6">
+            <div className="pt-3 sm:pt-4">
               <button
                 type="button"
                 disabled={!selectedRole}
@@ -411,7 +411,7 @@ export default function LoginPage() {
                     setStep(3);
                   }
                 }}
-                className="w-full py-3.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-sm transition active:scale-98 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl sm:rounded-2xl shadow-xs transition active:scale-98 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 <span>Davom etish</span>
                 <ArrowRight className="w-4 h-4" />
@@ -419,11 +419,11 @@ export default function LoginPage() {
             </div>
 
             {/* Replay Onboarding button */}
-            <div className="pt-2 text-center">
+            <div className="pt-1 text-center">
               <button
                 type="button"
                 onClick={() => setShowOnboarding(true)}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-blue-600 transition cursor-pointer py-1.5 px-3 rounded-full hover:bg-slate-100 mx-auto active:scale-95"
+                className="inline-flex items-center gap-1.5 text-[12px] sm:text-xs font-semibold text-slate-500 hover:text-blue-600 transition cursor-pointer py-1 px-2.5 rounded-full hover:bg-slate-100 mx-auto active:scale-95"
               >
                 <Sparkles className="w-3.5 h-3.5 text-blue-500" />
                 <span>Carenda haqida</span>
@@ -443,10 +443,10 @@ export default function LoginPage() {
                 handleVerifyCode(true);
               }
             }}
-            className="space-y-4 animate-in fade-in duration-200"
+            className="space-y-3 sm:space-y-4 animate-in fade-in duration-200"
           >
             <div>
-              <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
                 <button
                   type="button"
                   onClick={() => setStep(1)}
@@ -458,31 +458,31 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={handleSwitchRole}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-800 bg-blue-50/80 hover:bg-blue-100/80 px-2.5 py-1 rounded-lg border border-blue-200/60 transition cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-blue-600 hover:text-blue-800 bg-blue-50/80 hover:bg-blue-100/80 px-2 py-0.5 rounded-lg border border-blue-200/60 transition cursor-pointer"
                   title="Boshlang'ich rol tanlashga qaytish"
                 >
-                  <span>← Rolni o'zgartirish</span>
+                  <span>← Rolni o&apos;zgartirish</span>
                 </button>
               </div>
 
-              <div className="p-2 bg-blue-50/70 border border-blue-100 rounded-xl flex items-center justify-between text-xs mb-2.5">
+              <div className="p-2 bg-blue-50/70 border border-blue-100 rounded-xl flex items-center justify-between text-xs mb-2">
                 <span className="text-slate-500">Tanlangan rol:</span>
                 <span className="font-bold text-blue-700">👤 Ijarachi (Mijoz)</span>
               </div>
 
-              <span className="text-[11px] font-bold text-blue-600 uppercase tracking-wider block">
+              <span className="text-[12px] sm:text-[12px] font-bold text-blue-600 uppercase tracking-wider block">
                 2-QADAM / 3
               </span>
-              <h2 className="text-lg font-bold text-slate-900 mt-0.5">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">
                 Maxsus kodni kiriting
               </h2>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                Arendatoringiz (mashina egasi) sizga bergan 6 belgili maxsus kodni kiriting (masalan: <code className="bg-slate-100 text-blue-700 px-1 py-0.5 rounded font-mono font-bold">CR4829</code> yoki <code className="bg-slate-100 text-blue-700 px-1 py-0.5 rounded font-mono font-bold">AR-XXXX</code>).
+              <p className="text-[12px] sm:text-xs text-slate-500 mt-0.5 leading-relaxed">
+                Arendatoringiz bergan maxsus kodni kiriting (masalan: <code className="bg-slate-100 text-blue-700 px-1 py-0.5 rounded font-mono font-bold text-[12px]">CRD-2026-XXXXX</code> yoki <code className="bg-slate-100 text-blue-700 px-1 py-0.5 rounded font-mono font-bold text-[12px]">CR4829</code>).
               </p>
             </div>
 
-            <div className="space-y-3 pt-2">
-              <div className="space-y-1.5">
+            <div className="space-y-2.5 sm:space-y-3 pt-1">
+              <div className="space-y-1">
                 <label className="block text-xs font-bold text-slate-700">
                   Maxsus Kod
                 </label>
@@ -497,16 +497,16 @@ export default function LoginPage() {
                         setCodeError(null);
                         setVerificationData(null);
                       }}
-                      placeholder="CR4829"
-                      maxLength={12}
-                      className="w-full pl-10 pr-3 py-3 font-mono font-bold text-sm tracking-wider uppercase bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                      placeholder="CRD-2026-X8K9L"
+                      maxLength={20}
+                      className="w-full pl-10 pr-3 py-2.5 sm:py-3 font-mono font-bold text-sm tracking-wider uppercase bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                     />
                   </div>
                   <button
                     type="button"
                     onClick={() => handleVerifyCode(false)}
                     disabled={verifyingCode || !inviteCode.trim()}
-                    className="py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-2xs transition active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                    className="py-2.5 sm:py-3 px-3.5 sm:px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-2xs transition active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
                   >
                     {verifyingCode ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -519,7 +519,7 @@ export default function LoginPage() {
 
               {/* Error banner if invalid */}
               {codeError && (
-                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-start gap-2.5 animate-in fade-in duration-150">
+                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-start gap-2 animate-in fade-in duration-150">
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                   <p className="font-medium leading-relaxed">{codeError}</p>
                 </div>
@@ -527,12 +527,12 @@ export default function LoginPage() {
 
               {/* Success card if valid */}
               {verificationData && verificationData.valid && (
-                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-2 animate-in fade-in duration-200">
-                  <div className="flex items-center gap-2 text-emerald-800 font-bold text-xs">
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1.5 animate-in fade-in duration-200">
+                  <div className="flex items-center gap-1.5 text-emerald-800 font-bold text-xs">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                     <span>Kod tasdiqlandi!</span>
                   </div>
-                  <div className="text-xs text-slate-700 space-y-1 pt-1">
+                  <div className="text-xs text-slate-700 space-y-0.5 pt-0.5">
                     <p>
                       🏢 <span className="font-semibold">Arendator:</span>{" "}
                       {verificationData.arendator_name}
@@ -542,7 +542,7 @@ export default function LoginPage() {
                         🚗 <span className="font-semibold">Avtomobil:</span>{" "}
                         {verificationData.car_name}{" "}
                         {verificationData.plate_number && (
-                          <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-emerald-200 text-[10px] font-bold">
+                          <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-emerald-200 text-[12px] font-bold">
                             {verificationData.plate_number}
                           </span>
                         )}
@@ -559,11 +559,11 @@ export default function LoginPage() {
               )}
             </div>
 
-            <div className="pt-6 space-y-2.5">
+            <div className="pt-3 sm:pt-4 space-y-2">
               <button
                 type="submit"
                 disabled={verifyingCode || inviteCode.trim().length < 3}
-                className="w-full py-3.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-sm transition active:scale-98 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl sm:rounded-2xl shadow-xs transition active:scale-98 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 {verifyingCode ? (
                   <>
@@ -581,7 +581,7 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={handleSwitchRole}
-                className="w-full py-2.5 px-3 rounded-xl border border-slate-200/90 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-98 cursor-pointer"
+                className="w-full py-2 px-3 rounded-xl border border-slate-200/90 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-98 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5 text-slate-500" />
                 <span>← Rolni o&apos;zgartirish</span>
@@ -592,9 +592,9 @@ export default function LoginPage() {
 
         {/* STEP 3: Phone Verification & Identity */}
         {step === 3 && (
-          <form onSubmit={handleCompleteOnboarding} className="space-y-4 animate-in fade-in duration-200">
+          <form onSubmit={handleCompleteOnboarding} className="space-y-3 sm:space-y-4 animate-in fade-in duration-200">
             <div>
-              <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -612,32 +612,32 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={handleSwitchRole}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-800 bg-blue-50/80 hover:bg-blue-100/80 px-2.5 py-1 rounded-lg border border-blue-200/60 transition cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-blue-600 hover:text-blue-800 bg-blue-50/80 hover:bg-blue-100/80 px-2 py-0.5 rounded-lg border border-blue-200/60 transition cursor-pointer"
                   title="Boshlang'ich rol tanlashga qaytish"
                 >
-                  <span>← Rolni o'zgartirish</span>
+                  <span>← Rolni o&apos;zgartirish</span>
                 </button>
               </div>
 
-              <div className="p-2 bg-blue-50/70 border border-blue-100 rounded-xl flex items-center justify-between text-xs mb-2.5">
+              <div className="p-2 bg-blue-50/70 border border-blue-100 rounded-xl flex items-center justify-between text-xs mb-2">
                 <span className="text-slate-500">Tanlangan rol:</span>
                 <span className="font-bold text-blue-700">
                   {selectedRole === "arendator" ? "🏢 Arendator (Mashina egasi)" : "👤 Ijarachi (Mijoz)"}
                 </span>
               </div>
 
-              <span className="text-[11px] font-bold text-blue-600 uppercase tracking-wider block">
+              <span className="text-[12px] sm:text-[12px] font-bold text-blue-600 uppercase tracking-wider block">
                 3-QADAM / 3
               </span>
-              <h2 className="text-lg font-bold text-slate-900 mt-0.5">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">
                 Telefon raqamingizni tasdiqlang
               </h2>
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-[12px] sm:text-xs text-slate-500 mt-0.5">
                 Hisobingiz xavfsizligi va to&apos;lov eslatmalarini qabul qilish uchun telefon raqam talab etiladi.
               </p>
             </div>
 
-            <div className="space-y-3 pt-2">
+            <div className="space-y-2.5 sm:space-y-3 pt-1">
               {/* Optional Telegram Contact Button */}
               {hasTelegramContact && (
                 <>
@@ -645,7 +645,7 @@ export default function LoginPage() {
                     type="button"
                     onClick={handleRequestTelegramContact}
                     disabled={requestingContact || submitting}
-                    className="w-full py-3.5 px-4 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 font-bold text-xs rounded-xl transition flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-50"
+                    className="w-full py-2.5 sm:py-3 px-4 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 font-bold text-xs rounded-xl transition flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-50"
                   >
                     {requestingContact ? (
                       <>
@@ -662,7 +662,7 @@ export default function LoginPage() {
 
                   <div className="flex items-center gap-2 py-0.5">
                     <div className="flex-1 h-px bg-slate-200" />
-                    <span className="text-[10px] uppercase font-bold text-slate-400">
+                    <span className="text-[12px] uppercase font-bold text-slate-400">
                       yoki qo&apos;lda kiriting
                     </span>
                     <div className="flex-1 h-px bg-slate-200" />
@@ -671,7 +671,7 @@ export default function LoginPage() {
               )}
 
               {/* Phone Input */}
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <label className="block text-xs font-bold text-slate-700">
                   Telefon raqam <span className="text-rose-500">*</span>
                 </label>
@@ -683,13 +683,13 @@ export default function LoginPage() {
                     value={phoneNumber}
                     onChange={(e) => setPhoneNumber(formatUzbekPhone(e.target.value, false))}
                     placeholder="+998 90 123 45 67"
-                    className="w-full pl-10 pr-3 py-3 font-mono font-bold text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    className="w-full pl-10 pr-3 py-2.5 sm:py-3 font-mono font-bold text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
                 </div>
               </div>
 
               {/* Full Name Input */}
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <label className="block text-xs font-bold text-slate-700">
                   Ism va Familiya <span className="text-slate-400 font-normal">(ixtiyoriy)</span>
                 </label>
@@ -700,24 +700,24 @@ export default function LoginPage() {
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Alisher Navoiy"
-                    className="w-full pl-10 pr-3 py-3 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    className="w-full pl-10 pr-3 py-2.5 sm:py-3 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
                 </div>
               </div>
 
               {submitError && (
-                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-start gap-2 animate-in fade-in duration-150">
+                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-start gap-2 animate-in fade-in duration-150">
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                   <p className="font-medium leading-relaxed">{submitError}</p>
                 </div>
               )}
             </div>
 
-            <div className="pt-6 space-y-2.5">
+            <div className="pt-3 sm:pt-4 space-y-2">
               <button
                 type="submit"
                 disabled={submitting || phoneNumber.replace(/\D/g, "").length < 9}
-                className="w-full py-3.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-sm transition active:scale-98 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl sm:rounded-2xl shadow-xs transition active:scale-98 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 {submitting ? (
                   <>
@@ -735,7 +735,7 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={handleSwitchRole}
-                className="w-full py-2.5 px-3 rounded-xl border border-slate-200/90 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-98 cursor-pointer"
+                className="w-full py-2 px-3 rounded-xl border border-slate-200/90 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-98 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5 text-slate-500" />
                 <span>← Rolni o&apos;zgartirish</span>
@@ -746,7 +746,7 @@ export default function LoginPage() {
       </div>
 
       {/* Footer Info */}
-      <div className="text-center py-2 text-[11px] text-slate-400 font-medium">
+      <div className="text-center py-1 text-[12px] sm:text-[12px] text-slate-400 font-medium shrink-0">
         Carenda v2.0 • Barcha huquqlar himoyalangan
       </div>
     </div>

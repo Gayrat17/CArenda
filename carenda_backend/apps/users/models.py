@@ -1,9 +1,11 @@
 from datetime import timedelta
 from decimal import Decimal
 import random
+import secrets
 import string
 
 from django.contrib.auth.models import AbstractUser
+from django.core.validators import FileExtensionValidator
 from django.db import models
 from django.utils import timezone
 
@@ -29,7 +31,7 @@ def get_default_expires_at():
 def generate_unique_tenant_code() -> str:
     from apps.users.models import User
     while True:
-        suffix = "".join(random.choices(string.ascii_uppercase + string.digits, k=4))
+        suffix = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
         code = f"AR-{suffix}"
         if not User.objects.filter(tenant_code=code).exists():
             return code
@@ -116,6 +118,12 @@ class User(AbstractUser):
         default=True,
         verbose_name="Mijozlar monitoringi ruxsati",
         help_text="Arendator o'z mijozlarining to'lovlarini va monitoringini ko'rish ruxsati",
+    )
+    last_overdue_alert_date = models.DateField(
+        null=True,
+        blank=True,
+        verbose_name="Oxirgi qarzdorlik xabari sanasi",
+        help_text="Kunlik qarzdorlar xabari bir kunda bir marta yuborilishi uchun",
     )
     telegram_id = models.BigIntegerField(
         unique=True,
@@ -381,6 +389,7 @@ class SubscriptionSettings(models.Model):
     )
     paynet_qr_image = models.FileField(
         upload_to="payment_qr/",
+        validators=[FileExtensionValidator(["png", "jpg", "jpeg", "webp"])],
         blank=True,
         null=True,
         verbose_name="Paynet QR-kod rasmi",

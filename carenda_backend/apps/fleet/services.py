@@ -234,6 +234,9 @@ def create_contract_service(
     car.status = Car.Status.RENTED
     car.save(update_fields=["status"])
 
+    # The final installment absorbs the rounding remainder so the schedule sums to total_amount exactly.
+    last_amount = totals["total_amount"] - totals["monthly_amount"] * (months_count - 1)
+
     payments = []
     for month_idx in range(1, months_count + 1):
         target = start_date + relativedelta(months=month_idx)
@@ -246,7 +249,9 @@ def create_contract_service(
                 contract=contract,
                 month_number=month_idx,
                 due_date=due_date,
-                expected_amount=totals["monthly_amount"],
+                expected_amount=(
+                    last_amount if month_idx == months_count else totals["monthly_amount"]
+                ),
                 paid_amount=Decimal("0.00"),
                 status=Payment.Status.PENDING,
             )
@@ -271,15 +276,25 @@ def record_payment_service(
     if payment.contract.owner_id != owner.id:
         raise ValidationError("Ushbu to'lov sizga tegishli emas.")
 
-    if payment.status in (Payment.Status.PAID, Payment.Status.CANCELLED):
-        raise ValidationError("To'langan yoki bekor qilingan to'lovga pul qabul qilib bo'lmaydi.")
-
     if amount <= Decimal("0.00"):
         raise ValidationError("To'lov summasi 0 dan katta bo'lishi kerak.")
 
+    # Lock this contract's open installments so concurrent submissions cannot overwrite each other.
+    open_payments = list(
+        Payment.objects.select_for_update()
+        .filter(
+            contract_id=payment.contract_id,
+            month_number__gte=payment.month_number,
+            status__in=Payment.OPEN_STATUSES,
+        )
+        .order_by("month_number")
+    )
+    if not open_payments or open_payments[0].pk != payment.pk:
+        raise ValidationError("To'langan yoki bekor qilingan to'lovga pul qabul qilib bo'lmaydi.")
+
     # Ensure all previous installments for this contract are paid
     has_unpaid_prior_months = Payment.objects.filter(
-        contract=payment.contract,
+        contract_id=payment.contract_id,
         month_number__lt=payment.month_number,
     ).exclude(status=Payment.Status.PAID).exists()
 
@@ -288,17 +303,28 @@ def record_payment_service(
             f"{payment.month_number}-oy to'lovini amalga oshirishdan oldin undan oldingi oylarning to'lovi to'liq yopilishi kerak."
         )
 
-    payment.paid_amount += amount
-    if payment.paid_amount >= payment.expected_amount:
-        payment.status = Payment.Status.PAID
-    else:
-        payment.status = Payment.Status.PARTIAL
+    total_remaining = sum((p.remaining_amount for p in open_payments), Decimal("0.00"))
+    if amount > total_remaining:
+        raise ValidationError(
+            f"To'lov summasi shartnoma bo'yicha qolgan qarzdan ({total_remaining}$) oshib ketdi."
+        )
 
-    payment.paid_at = timezone.now()
-    if comment:
-        payment.comment = comment.strip()
+    # Any excess over this installment is carried forward to the following months.
+    now = timezone.now()
+    left = amount
+    for p in open_payments:
+        if left <= Decimal("0.00"):
+            break
+        share = min(left, p.remaining_amount)
+        p.paid_amount += share
+        left -= share
+        p.status = Payment.Status.PAID if p.paid_amount >= p.expected_amount else Payment.Status.PARTIAL
+        p.paid_at = now
+        if p.pk == payment.pk and comment:
+            p.comment = comment.strip()
+        p.save(update_fields=["paid_amount", "status", "paid_at", "comment"])
 
-    payment.save(update_fields=["paid_amount", "status", "paid_at", "comment"])
+    payment = open_payments[0]
     invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
 
     try:
@@ -358,7 +384,7 @@ def postpone_contract_payments_service(
         )
 
     payments_to_shift = list(
-        Payment.objects.filter(
+        Payment.objects.select_for_update().filter(
             contract=payment.contract,
             status__in=Payment.OPEN_STATUSES,
             month_number__gte=payment.month_number,
@@ -419,7 +445,7 @@ def close_contract_service(
         raise ValidationError("Shartnoma allaqachon yopilgan.")
 
     contract.payments.filter(
-        status__in=[Payment.Status.PENDING, Payment.Status.OVERDUE]
+        status__in=Payment.OPEN_STATUSES
     ).update(status=Payment.Status.CANCELLED)
 
     contract.is_active = False

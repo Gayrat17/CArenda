@@ -1,4 +1,5 @@
 import random
+import secrets
 import re
 import string
 from decimal import Decimal
@@ -10,10 +11,10 @@ from django.db import IntegrityError, models, transaction
 
 
 def generate_contract_invite_code() -> str:
-    """Generate a unique 6-character invite code for contract (e.g. CR4829)."""
+    """Generate a unique 8-character invite code for contract (e.g. CR7K29QX)."""
     from apps.fleet.models import Contract
     while True:
-        suffix = "".join(random.choices(string.ascii_uppercase + string.digits, k=4))
+        suffix = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
         code = f"CR{suffix}"
         if not Contract.objects.filter(invite_code=code).exists():
             return code

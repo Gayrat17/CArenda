@@ -308,3 +308,8 @@ REST_FRAMEWORK = {
     },
 }
 
+# Unsigned "tma dev" / X-Dev-Telegram-Id logins; only ever honoured when DEBUG is also True.
+DEV_AUTH_ENABLED = config("DEV_AUTH_ENABLED", default=True, cast=bool)
+
+
+TEST_RUNNER = "config.test_runner.OfflineTelegramTestRunner"

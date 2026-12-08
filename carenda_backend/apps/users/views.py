@@ -34,7 +34,14 @@ from apps.users.permissions import (
     IsSuperAdmin,
     IsSuperAdminOnly,
 )
-from apps.users.throttling import AuthRateThrottle, InviteCodeRateThrottle, SensitiveActionThrottle
+from apps.users.throttling import (
+    CODE_ATTEMPTS_BLOCKED_MESSAGE,
+    AuthRateThrottle,
+    InviteCodeRateThrottle,
+    SensitiveActionThrottle,
+    code_attempts_blocked,
+    register_code_failure,
+)
 from apps.users.serializers import (
     PaymentSettingsSerializer,
     PaymentSettingsUpdateSerializer,
@@ -503,9 +510,26 @@ class CompleteOnboardingAPIView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+            attempt_id = user.telegram_id or f"user-{user.pk}"
+            if code_attempts_blocked(attempt_id):
+                return Response(
+                    {"detail": CODE_ATTEMPTS_BLOCKED_MESSAGE},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+
             # Match contract or arendator
             contract, matched_arendator = _find_contract_or_arendator_by_code(invite_code)
+            if contract and contract.driver and contract.driver.user_id not in (None, user.pk):
+                register_code_failure(attempt_id)
+                return Response(
+                    {
+                        "detail": "Bu shartnoma allaqachon boshqa Telegram akkauntga bog'langan. "
+                        "Iltimos, arendatoringizga murojaat qiling."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             if not matched_arendator:
+                register_code_failure(attempt_id)
                 return Response(
                     {
                         "valid": False,
@@ -524,23 +548,9 @@ class CompleteOnboardingAPIView(APIView):
                     contract.driver.save(update_fields=["user", "phone"])
                 if not User.objects.filter(invite_code__iexact=contract.invite_code).exclude(pk=user.pk).exists():
                     user.invite_code = contract.invite_code
-            else:
-                # Link matching driver under this arendator
-                matched_d = None
-                for d in matched_arendator.drivers.all():
-                    if normalized_incoming in [normalize_phone(p) for p in d.all_phones]:
-                        matched_d = d
-                        d.user = user
-                        d.save(update_fields=["user"])
-                        break
-                if not matched_d and full_name:
-                    for d in matched_arendator.drivers.filter(user__isnull=True):
-                        if d.full_name and d.full_name.strip().lower() == full_name.strip().lower():
-                            d.user = user
-                            if not d.phone:
-                                d.phone = formatted_phone
-                            d.save(update_fields=["user", "phone"])
-                            break
+            # With only an arendator code, the driver record is linked by the bot once the
+            # user shares a Telegram-verified contact (save_user_phone); the phone typed here
+            # is unverified, so matching on it (or on a name) would let anyone claim a contract.
 
             user.role = User.RoleChoices.IJARACHI
 

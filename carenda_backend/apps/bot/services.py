@@ -322,11 +322,36 @@ async def send_ijarachi_payment_notifications(
     return sent_count
 
 
-async def send_arendator_overdue_notifications(bot: Bot) -> int:
+@sync_to_async
+def _claim_arendator_alert_sync(user_id: int, today: date) -> bool:
+    """Atomically marks today's alert as taken, so the Celery beat and runbot schedulers never both send it."""
+    try:
+        return (
+            User.objects.filter(pk=user_id)
+            .exclude(last_overdue_alert_date=today)
+            .update(last_overdue_alert_date=today)
+        ) > 0
+    finally:
+        _close_idle_connections()
+
+
+@sync_to_async
+def _release_arendator_alert_sync(user_id: int, today: date, prev_date: date | None) -> None:
+    try:
+        User.objects.filter(pk=user_id, last_overdue_alert_date=today).update(
+            last_overdue_alert_date=prev_date
+        )
+    finally:
+        _close_idle_connections()
+
+
+async def send_arendator_overdue_notifications(bot: Bot, today: date | None = None) -> int:
     """
     Iterates through active Arendators with linked Telegram IDs and dispatches
-    daily overdue summary alerts.
+    daily overdue summary alerts, at most once per Arendator per day.
     """
+    today = today or timezone.localdate()
+
     @sync_to_async
     def _get_active_arendator_alerts():
         _close_idle_connections()
@@ -339,10 +364,10 @@ async def send_arendator_overdue_notifications(bot: Bot) -> int:
                 role__in=[User.RoleChoices.ARENDATOR, "owner"],
             )
             user_alerts = []
-            for u in active_users:
+            for u in active_users.exclude(last_overdue_alert_date=today):
                 text = build_overdue_summary_text(u)
                 if text:
-                    user_alerts.append((u.telegram_id, text))
+                    user_alerts.append((u.pk, u.telegram_id, u.last_overdue_alert_date, text))
             return user_alerts
         finally:
             _close_idle_connections()
@@ -364,7 +389,9 @@ async def send_arendator_overdue_notifications(bot: Bot) -> int:
     )
 
     notified_count = 0
-    for telegram_id, text in alerts:
+    for user_id, telegram_id, prev_date, text in alerts:
+        if not await _claim_arendator_alert_sync(user_id, today):
+            continue
         try:
             await bot.send_message(
                 chat_id=telegram_id,
@@ -375,6 +402,7 @@ async def send_arendator_overdue_notifications(bot: Bot) -> int:
             notified_count += 1
             await asyncio.sleep(0.05)
         except Exception as e:
+            await _release_arendator_alert_sync(user_id, today, prev_date)
             logger.error(
                 f"Failed to send overdue notification to {telegram_id}: {e}"
             )
