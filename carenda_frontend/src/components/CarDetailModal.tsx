@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { notify, notifyError } from "@/lib/notify";
 import {
   X,
@@ -97,23 +97,33 @@ export function CarDetailModal({
     }
   };
 
-  const fetchDetail = async () => {
-    if (!carId) return;
-    try {
-      setLoading(true);
-      setError(null);
-      const data = await getCarDetail(carId, { forceRefresh: true });
-      setCar(data);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Shartnoma ma'lumotlarini yuklashda xatolik.");
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Promise chain so state is only set in callbacks (no synchronous setState in the effect)
+  const fetchDetail = useCallback((): Promise<void> => {
+    if (!carId) return Promise.resolve();
+    return getCarDetail(carId, { forceRefresh: true })
+      .then((data) => {
+        setError(null);
+        setCar(data);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : "Shartnoma ma'lumotlarini yuklashda xatolik.");
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [carId]);
+
+  // Show the spinner again whenever another car is opened or a refresh is requested
+  const [prevLoadKey, setPrevLoadKey] = useState({ carId, refreshTrigger });
+  if (prevLoadKey.carId !== carId || prevLoadKey.refreshTrigger !== refreshTrigger) {
+    setPrevLoadKey({ carId, refreshTrigger });
+    setLoading(true);
+    setError(null);
+  }
 
   useEffect(() => {
     fetchDetail();
-  }, [carId, refreshTrigger]);
+  }, [fetchDetail, refreshTrigger]);
 
   // Support native Telegram WebApp BackButton
   useEffect(() => {

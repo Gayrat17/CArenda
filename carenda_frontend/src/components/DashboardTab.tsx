@@ -39,7 +39,6 @@ import { resolveUserIdentity } from "@/lib/identity";
 interface DashboardTabProps {
   user: User | null;
   dashboard: DashboardResponse | null;
-  loading: boolean;
   onPaymentClick: (payment: OverduePaymentItem | UpcomingPaymentItem) => void;
   onRefresh: () => void;
   onNavigateTab: (tab: "dashboard" | "cars" | "contract" | "settings") => void;
@@ -48,7 +47,6 @@ interface DashboardTabProps {
 export function DashboardTab({
   user,
   dashboard,
-  loading: _loading,
   onPaymentClick,
   onNavigateTab,
 }: DashboardTabProps) {

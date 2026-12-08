@@ -12,7 +12,6 @@ import {
   UpcomingPaymentItem,
   Payment,
   User,
-  UserScheduleContract,
 } from "@/types/fleet";
 import { BottomNav, NavTab } from "@/components/BottomNav";
 import { DashboardTab } from "@/components/DashboardTab";
@@ -43,9 +42,6 @@ export function CarendaApp() {
   );
   const [cars, setCars] = useState<CarListItem[]>(
     () => (cachedBoot?.me?.is_onboarded && cachedBoot?.me?.role === "arendator" ? cachedBoot?.cars || [] : [])
-  );
-  const [userSchedule, setUserSchedule] = useState<UserScheduleContract[] | null>(
-    () => cachedBoot?.user_schedule || null
   );
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [loading, setLoading] = useState<boolean>(() => !cachedBoot?.me?.is_onboarded);
@@ -107,7 +103,6 @@ export function CarendaApp() {
 
         if (boot.dashboard) setDashboard(boot.dashboard);
         if (boot.cars) setCars(boot.cars);
-        if (boot.user_schedule) setUserSchedule(boot.user_schedule);
 
         // Lazily fetch drivers for ContractTab in background without blocking
         getDrivers({ forceRefresh }).then(setDrivers).catch(() => {});
@@ -260,7 +255,6 @@ export function CarendaApp() {
         <DashboardTab
           user={user}
           dashboard={dashboard}
-          loading={loading}
           onPaymentClick={handleOpenOverduePayment}
           onRefresh={loadData}
           onNavigateTab={setActiveTab}

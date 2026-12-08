@@ -299,7 +299,9 @@ export async function apiFetch<T>(
     }
   }
 
-  const { forceRefresh, ...fetchOptions } = options;
+  // forceRefresh is a cache flag for this wrapper, not a fetch() option
+  const fetchOptions: RequestInit = { ...options };
+  delete (fetchOptions as { forceRefresh?: boolean }).forceRefresh;
 
   const headers = new Headers(fetchOptions.headers || {});
   if (!headers.has("Content-Type") && !(fetchOptions.body instanceof FormData)) {

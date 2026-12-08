@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useCallback } from "react";
 import { Plus, FileText, Calendar, User, ChevronRight } from "lucide-react";
 import { CarListItem } from "@/types/fleet";
 import { formatDate, formatUSD, getContractStatusInfo } from "@/lib/utils";
@@ -15,17 +15,20 @@ interface CarsTabProps {
   onSelectCar: (carId: number) => void;
 }
 
+// Shared default: a fresh `new Set()` per render would bust every memo below.
+const NO_OVERDUE_IDS: Set<number> = new Set();
+
 export function CarsTab({
   cars,
   loading,
-  overdueContractIds = new Set(),
+  overdueContractIds = NO_OVERDUE_IDS,
   onNavigateTab,
   onSelectCar,
 }: CarsTabProps) {
   const [filter, setFilter] = useState<ContractFilter>("all");
 
   // Determine contract status for each car item
-  const getItemStatus = (car: CarListItem) => {
+  const getItemStatus = useCallback((car: CarListItem) => {
     const hasActiveContract = Boolean(
       car.status === "rented" && car.active_contract_summary
     );
@@ -35,7 +38,7 @@ export function CarsTab({
         overdueContractIds.has(car.active_contract_summary.contract_id)
     );
     return getContractStatusInfo(hasActiveContract, isOverdue);
-  };
+  }, [overdueContractIds]);
 
   // Precompute tab counts
   const counts = useMemo(() => {
@@ -56,13 +59,13 @@ export function CarsTab({
       overdue,
       closed,
     };
-  }, [cars, overdueContractIds]);
+  }, [cars, getItemStatus]);
 
   // Filtered cars list
   const filteredCars = useMemo(() => {
     if (filter === "all") return cars;
     return cars.filter((car) => getItemStatus(car).key === filter);
-  }, [cars, filter, overdueContractIds]);
+  }, [cars, filter, getItemStatus]);
 
   return (
     <div className="space-y-4 pb-28">
