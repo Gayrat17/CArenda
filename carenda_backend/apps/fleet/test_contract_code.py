@@ -68,12 +68,16 @@ class ContractCodeGeneratorUnitTests(TestCase):
                 self.assertNotIn(ch, ambiguous_chars)
 
     def test_cryptographic_uniqueness_sample(self):
+        # A random 32^5 space collides within 1,000 draws ~1.5% of the time (birthday bound),
+        # so demanding zero collisions made this test flaky. A handful of duplicates is
+        # expected; many would mean broken randomness. Real uniqueness is enforced by the
+        # DB constraint + retry in Contract.save().
         sample_size = 1000
         codes = {generate_contract_code() for _ in range(sample_size)}
-        self.assertEqual(
+        self.assertGreaterEqual(
             len(codes),
-            sample_size,
-            "Detected collision in 1,000 consecutively generated codes."
+            sample_size - 3,
+            "Too many collisions in 1,000 generated codes — randomness looks broken."
         )
 
     def test_validation_helper_behavior(self):

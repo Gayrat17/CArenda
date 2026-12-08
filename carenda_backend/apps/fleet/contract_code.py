@@ -10,8 +10,9 @@ Design decisions:
   - '0' (zero) and 'O' (uppercase letter O)
   - '1' (one), 'I' (uppercase letter I), and 'l' (lowercase letter L)
 - Dynamic year prefix: `CRD-{YYYY}-{5_CHAR_CODE}` using `timezone.now().year`.
-- 30 distinct characters ^ 5 positions = 24,300,000 unique combinations per year,
-  providing massive headroom against collisions in any tenant environment.
+- 32 distinct characters ^ 5 positions = 33,554,432 combinations per year. Random
+  codes still collide occasionally (birthday bound: ~1.5% chance within 1,000 codes),
+  so uniqueness is guaranteed by the DB constraint + retry in Contract.save().
 """
 
 from __future__ import annotations
