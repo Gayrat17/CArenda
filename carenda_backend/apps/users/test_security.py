@@ -447,3 +447,33 @@ class SubscriptionApprovalRaceTests(TestCase):
         self.assertFalse(process_subscription_approval(second, "B"))
         user.refresh_from_db()
         self.assertEqual(user.subscription_expires_at or user.expires_at, expires_after_first)
+
+
+class RenterScheduleDateFormatTests(TestCase):
+    def test_paid_at_is_iso_in_local_time(self):
+        from apps.fleet.views import get_user_schedule_data
+
+        aren = User.objects.create_user(
+            username="aren_dates", telegram_id=880555001, role=User.RoleChoices.ARENDATOR, phone="+998901230001"
+        )
+        renter = User.objects.create_user(
+            username="renter_dates", telegram_id=880555002, role=User.RoleChoices.IJARACHI, phone="+998901230002"
+        )
+        driver = Driver.objects.create(owner=aren, full_name="R", phone="+998901230002", user=renter)
+        car = Car.objects.create(owner=aren, name="Nexia", plate_number="01D555DD")
+        contract = Contract.objects.create(
+            owner=aren, car=car, driver=driver, car_price=Decimal("1000.00"), initial_payment=Decimal("0.00"),
+            annual_percent=Decimal("0.00"), months_count=1, payment_day=1, principal_amount=Decimal("1000.00"),
+            total_amount=Decimal("1000.00"), monthly_amount=Decimal("1000.00"), start_date=date.today(), is_active=True,
+        )
+        # 22:30 UTC is already the next day in Tashkent (UTC+5)
+        from datetime import datetime, timezone as dt_timezone
+
+        paid_at = datetime(2026, 12, 9, 22, 30, tzinfo=dt_timezone.utc)
+        Payment.objects.create(
+            contract=contract, month_number=1, due_date=date.today(), expected_amount=Decimal("1000.00"),
+            paid_amount=Decimal("1000.00"), status=Payment.Status.PAID, paid_at=paid_at,
+        )
+        data = get_user_schedule_data(renter)
+        value = data[0]["payments"][0]["paid_at"]
+        self.assertTrue(value.startswith("2026-12-10T03:30"), value)

@@ -344,7 +344,8 @@ export function getLocalDateString(dateInput: Date = new Date()): string {
 export function formatDate(dateString: string | null | undefined): string {
   if (!dateString) return "—";
   try {
-    const clean = dateString.split("T")[0];
+    // Accepts "YYYY-MM-DD", ISO "YYYY-MM-DDTHH:MM..." and "YYYY-MM-DD HH:MM..." (str(datetime))
+    const clean = dateString.split(/[T ]/)[0];
     const parts = clean.split("-");
     if (parts.length === 3) {
       const [year, month, day] = parts;

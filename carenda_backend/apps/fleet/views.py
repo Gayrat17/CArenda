@@ -337,7 +337,7 @@ def get_user_schedule_data(user):
                     "paid_amount": f"{p.paid_amount:.2f}",
                     "remaining_amount": f"{p.remaining_amount:.2f}",
                     "status": p.status,
-                    "paid_at": str(p.paid_at) if p.paid_at else None,
+                    "paid_at": timezone.localtime(p.paid_at).isoformat() if p.paid_at else None,
                     "comment": p.comment,
                     "days_overdue": max(0, days_overdue),
                 }
