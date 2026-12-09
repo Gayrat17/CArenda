@@ -332,10 +332,14 @@ class User(AbstractUser):
 
     @property
     def can_add_car(self) -> bool:
+        return self.can_add_car_with_count(self.tenant_owner.cars.count())
+
+    def can_add_car_with_count(self, cars_count: int) -> bool:
+        """can_add_car for callers that already counted the tenant's cars (saves a query)."""
         owner = self.tenant_owner
         if not owner.is_subscription_active:
             return False
-        if owner.cars.count() >= owner.cars_limit:
+        if cars_count >= owner.cars_limit:
             return False
         can_create, _ = owner.check_can_create_contract()
         return can_create

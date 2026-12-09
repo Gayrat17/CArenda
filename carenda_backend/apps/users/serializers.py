@@ -101,8 +101,15 @@ class UserMeSerializer(serializers.ModelSerializer):
             return obj.driver_profile.id
         return None
 
+    def _tenant_cars_count(self, obj: User) -> int:
+        # cars_count and can_add_car both need it; count once per serialized user
+        cache = self.__dict__.setdefault("_cars_count_cache", {})
+        if obj.pk not in cache:
+            cache[obj.pk] = obj.tenant_owner.cars.count()
+        return cache[obj.pk]
+
     def get_cars_count(self, obj: User) -> int:
-        return obj.tenant_owner.cars.count()
+        return self._tenant_cars_count(obj)
 
     def get_cars_limit(self, obj: User) -> int:
         return obj.tenant_owner.cars_limit
@@ -114,7 +121,7 @@ class UserMeSerializer(serializers.ModelSerializer):
         return obj.tenant_owner.is_subscription_active
 
     def get_can_add_car(self, obj: User) -> bool:
-        return obj.tenant_owner.can_add_car
+        return obj.can_add_car_with_count(self._tenant_cars_count(obj))
 
     def get_default_annual_percent(self, obj: User) -> str:
         setting, _ = UserSetting.objects.get_or_create(owner=obj.tenant_owner)

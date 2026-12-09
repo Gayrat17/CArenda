@@ -90,8 +90,16 @@ def get_dashboard_data_for_owner(owner, today=None):
     active_payments = Payment.objects.filter(
         contract__owner=owner, contract__is_active=True
     )
+    # Whole-contract and current-calendar-month totals in a single query
+    start_of_month = date(today.year, today.month, 1)
+    last_day = calendar.monthrange(today.year, today.month)[1]
+    end_of_month = date(today.year, today.month, last_day)
+    in_month = Q(due_date__gte=start_of_month, due_date__lte=end_of_month)
     sums = active_payments.aggregate(
-        expected=Sum("expected_amount"), paid=Sum("paid_amount")
+        expected=Sum("expected_amount"),
+        paid=Sum("paid_amount"),
+        month_expected=Sum("expected_amount", filter=in_month),
+        month_paid=Sum("paid_amount", filter=in_month),
     )
     total_expected_usd = sums["expected"] or Decimal("0.00")
     total_collected_usd = sums["paid"] or Decimal("0.00")
@@ -99,19 +107,9 @@ def get_dashboard_data_for_owner(owner, today=None):
         Decimal("0.00"), total_expected_usd - total_collected_usd
     )
 
-    # Current Calendar Month stats (start of month to end of month)
-    start_of_month = date(today.year, today.month, 1)
-    last_day = calendar.monthrange(today.year, today.month)[1]
-    end_of_month = date(today.year, today.month, last_day)
 
-    month_payments = active_payments.filter(
-        due_date__gte=start_of_month, due_date__lte=end_of_month
-    )
-    month_sums = month_payments.aggregate(
-        expected=Sum("expected_amount"), paid=Sum("paid_amount")
-    )
-    this_month_expected_usd = month_sums["expected"] or Decimal("0.00")
-    this_month_collected_usd = month_sums["paid"] or Decimal("0.00")
+    this_month_expected_usd = sums["month_expected"] or Decimal("0.00")
+    this_month_collected_usd = sums["month_paid"] or Decimal("0.00")
     this_month_remaining_usd = max(
         Decimal("0.00"), this_month_expected_usd - this_month_collected_usd
     )

@@ -10,9 +10,12 @@ const geistSans = Geist({
   subsets: ["latin"],
 });
 
+// Mono is only used for numbers/codes on a few screens: don't preload it on every
+// page (saves ~23 KB from the critical path); it swaps in when first needed.
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+  preload: false,
 });
 
 export const metadata: Metadata = {

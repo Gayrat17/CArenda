@@ -53,13 +53,18 @@ def generate_tenant_excel_report(owner: User) -> bytes:
     ]
     ws1.append(headers1)
 
+    # One query for all active contracts instead of one per car (N+1)
+    active_by_car = {}
+    for c in (
+        Contract.objects.filter(owner=owner, is_active=True)
+        .select_related("driver")
+        .order_by("car_id", "id")
+    ):
+        active_by_car.setdefault(c.car_id, c)
+
     cars_qs = owner.cars.all().order_by("-created_at")
     for car in cars_qs:
-        active_contract = (
-            car.contracts.filter(is_active=True)
-            .select_related("driver")
-            .first()
-        )
+        active_contract = active_by_car.get(car.id)
         status_map = {
             Car.Status.AVAILABLE: "Bo'sh",
             Car.Status.RENTED: "Ijarada",
