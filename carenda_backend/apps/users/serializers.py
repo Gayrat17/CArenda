@@ -322,11 +322,18 @@ class SuperadminArendatorSerializer(serializers.ModelSerializer):
     def get_is_subscription_active(self, obj: User) -> bool:
         return obj.is_subscription_active
 
-    def get_expires_date(self, obj: User):
+    def _expires_at(self, obj: User):
         p = self.get_plan(obj)
         if p == "standard":
             return obj.subscription_expires_at or obj.expires_at
         return obj.trial_ends_at or obj.expires_at
+
+    def get_expires_date(self, obj: User) -> str | None:
+        """Expiry as a local (Tashkent) calendar date "YYYY-MM-DD"; a raw UTC datetime
+        was rendered verbatim in the superadmin lessor list."""
+        from django.utils import timezone
+        target = self._expires_at(obj)
+        return timezone.localtime(target).date().isoformat() if target else None
 
     def get_status_category(self, obj: User) -> str:
         if obj.is_frozen:
@@ -337,7 +344,7 @@ class SuperadminArendatorSerializer(serializers.ModelSerializer):
 
     def get_days_delta(self, obj: User) -> int:
         from django.utils import timezone
-        target = self.get_expires_date(obj)
+        target = self._expires_at(obj)
         if not target:
             return 0
         delta = (target - timezone.now()).days

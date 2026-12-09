@@ -23,7 +23,7 @@ import {
   toggleArendatorMonitoring,
 } from "@/lib/api";
 import { SuperadminArendatorItem, SuperadminKpi } from "@/types/subscription";
-import { formatUzbekPhone, initiatePhoneCall } from "@/lib/utils";
+import { formatDate, formatUzbekPhone, initiatePhoneCall } from "@/lib/utils";
 
 type ArendatorFilter = "all" | "standard" | "free" | "expired" | "frozen";
 
@@ -331,7 +331,7 @@ export default function SuperadminLessorsPage() {
                   <div className="text-slate-400">
                     <span>Obuna muddati: </span>
                     <b className="text-slate-200">
-                      {a.expires_date || "Belgilanmagan"}
+                      {a.expires_date ? formatDate(a.expires_date) : "Belgilanmagan"}
                     </b>
                     {a.days_delta !== undefined && a.is_subscription_active && (
                       <span className="text-[12px] text-emerald-400 ml-1.5">

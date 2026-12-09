@@ -9,10 +9,14 @@
   --safe-top: max(env(safe-area-inset-top, 0px), calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)));
 }
 
-/* Ensure form controls always have dark text and visible cursor, even when device is in dark mode */
-input, textarea, select {
-  color: #0f172a;
-  caret-color: #2563eb;
+/* Default dark text and visible cursor for form controls, even when the device is in dark mode.
+ * Kept in @layer base so utilities like `text-white` still win: unlayered, this rule beat every
+ * Tailwind class and made values invisible on the dark superadmin pages. */
+@layer base {
+  input, textarea, select {
+    color: #0f172a;
+    caret-color: #2563eb;
+  }
 }
 
 /* Hide number input spinners universally so trailing badges (like %) and custom icons don't overlap */
