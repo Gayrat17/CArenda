@@ -1,4 +1,5 @@
 from django.core.management.base import BaseCommand
+
 from apps.bot.tasks import (
     send_daily_overdue_alerts_task,
     send_payment_notifications,
@@ -33,6 +34,7 @@ class Command(BaseCommand):
         ij_count = send_payment_notifications()
         self.stdout.write(
             self.style.SUCCESS(
-                f"Notifications completed: {ar_count} arendator alerts, {ij_count} ijarachi notifications."
+                f"Notifications completed: {ar_count} arendator alerts, {ij_count} ijarachi "
+                "notifications."
             )
         )

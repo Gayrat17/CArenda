@@ -1,5 +1,6 @@
 import io
 from decimal import Decimal
+
 from django.utils import timezone
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -24,9 +25,7 @@ def generate_tenant_excel_report(owner: User) -> bytes:
     header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     data_font = Font(name="Calibri", size=10)
     border_thin = Side(border_style="thin", color="CBD5E1")
-    cell_border = Border(
-        top=border_thin, left=border_thin, right=border_thin, bottom=border_thin
-    )
+    cell_border = Border(top=border_thin, left=border_thin, right=border_thin, bottom=border_thin)
     align_center = Alignment(horizontal="center", vertical="center")
     align_left = Alignment(horizontal="left", vertical="center")
     align_right = Alignment(horizontal="right", vertical="center")
@@ -77,9 +76,7 @@ def generate_tenant_excel_report(owner: User) -> bytes:
             status_map.get(car.status, car.status),
             active_contract.driver.full_name if active_contract else "—",
             active_contract.driver.phone if active_contract else "—",
-            float(active_contract.car_price)
-            if active_contract
-            else float(car.default_price),
+            float(active_contract.car_price) if active_contract else float(car.default_price),
             float(active_contract.initial_payment) if active_contract else 0.00,
             float(active_contract.principal_amount) if active_contract else 0.00,
             float(active_contract.annual_percent) if active_contract else 0.00,
@@ -226,7 +223,9 @@ def generate_single_contract_excel_report(contract: Contract) -> bytes:
 
     totals_top = Side(border_style="thin", color="94A3B8")
     totals_bottom = Side(border_style="double", color="1E293B")
-    totals_border = Border(top=totals_top, bottom=totals_bottom, left=border_thin, right=border_thin)
+    totals_border = Border(
+        top=totals_top, bottom=totals_bottom, left=border_thin, right=border_thin
+    )
     totals_fill = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
 
     align_center = Alignment(horizontal="center", vertical="center")
@@ -337,9 +336,7 @@ def generate_single_contract_excel_report(contract: Contract) -> bytes:
     current_row = 15
     for p in payments:
         paid_at_str = (
-            timezone.localtime(p.paid_at).strftime("%Y-%m-%d %H:%M")
-            if p.paid_at
-            else "—"
+            timezone.localtime(p.paid_at).strftime("%Y-%m-%d %H:%M") if p.paid_at else "—"
         )
         row_data = [
             f"{p.month_number}-oy",
@@ -409,8 +406,7 @@ def generate_single_contract_excel_report(contract: Contract) -> bytes:
             length = len(val_str)
             if cell.row < 14 and cell.column == 2:
                 length = min(length, 25)
-            if length > max_len:
-                max_len = length
+            max_len = max(max_len, length)
         ws.column_dimensions[col_letter].width = max(max_len + 4, 13)
 
     output = io.BytesIO()

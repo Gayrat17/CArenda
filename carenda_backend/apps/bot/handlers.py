@@ -3,13 +3,13 @@ import os
 from datetime import timedelta
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
-    FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
@@ -61,6 +61,22 @@ def get_role_selection_keyboard() -> ReplyKeyboardMarkup:
         resize_keyboard=True,
         one_time_keyboard=True,
     )
+
+
+def is_own_contact(message) -> bool:
+    """True only for the sender's own contact, as sent by the "share my phone" button.
+
+    A contact card can be attached for anyone; when its owner hides their number from search
+    (or isn't on Telegram) the card has no user_id at all. The phone it carries is unverified,
+    and save_user_phone links driver records by phone, so a missing user_id must be refused,
+    not waved through.
+    """
+    contact = getattr(message, "contact", None)
+    sender = getattr(message, "from_user", None)
+    if not contact or not sender:
+        return False
+    contact_user_id = getattr(contact, "user_id", None)
+    return isinstance(contact_user_id, int) and contact_user_id == sender.id
 
 
 def get_phone_kb() -> ReplyKeyboardMarkup:
@@ -176,10 +192,15 @@ def ensure_superadmin_user(from_user) -> User | None:
         return existing
 
     from apps.users.authentication import resolve_unique_username
+
     first_name = getattr(from_user, "first_name", "") or ""
     last_name = getattr(from_user, "last_name", "") or ""
-    full_name = f"{first_name} {last_name}".strip() or getattr(from_user, "username", None) or "Superadmin"
-    username = resolve_unique_username(getattr(from_user, "username", None) or f"tg_{tg_id}", tg_id)
+    full_name = (
+        f"{first_name} {last_name}".strip() or getattr(from_user, "username", None) or "Superadmin"
+    )
+    username = resolve_unique_username(
+        getattr(from_user, "username", None) or f"tg_{tg_id}", tg_id
+    )
     user = User.objects.create(
         telegram_id=tg_id,
         username=username,
@@ -229,10 +250,13 @@ def get_existing_user(user_or_id) -> User | None:
         if last_name and user.last_name != last_name:
             user.last_name = last_name
             fields.append("last_name")
-        if raw_username and user.username != raw_username:
-            if not User.objects.filter(username=raw_username).exclude(pk=user.pk).exists():
-                user.username = raw_username
-                fields.append("username")
+        if (
+            raw_username
+            and user.username != raw_username
+            and not User.objects.filter(username=raw_username).exclude(pk=user.pk).exists()
+        ):
+            user.username = raw_username
+            fields.append("username")
         if fields:
             user.save(update_fields=fields)
 
@@ -253,8 +277,9 @@ def _normalize_code_variants(raw_code: str) -> list[str]:
 def find_code_target(code: str) -> dict | None:
     if not code:
         return None
-    from apps.fleet.models import Contract
     from django.db.models import Q
+
+    from apps.fleet.models import Contract
 
     for candidate in _normalize_code_variants(code):
         contract = (
@@ -297,9 +322,15 @@ def find_owner_by_code(code: str) -> User | None:
     if not code:
         return None
     clean = code.strip().upper()
-    from apps.fleet.models import Contract
     from django.db.models import Q
-    contract = Contract.objects.filter(invite_code__iexact=clean, is_active=True).select_related("owner").first()
+
+    from apps.fleet.models import Contract
+
+    contract = (
+        Contract.objects.filter(invite_code__iexact=clean, is_active=True)
+        .select_related("owner")
+        .first()
+    )
     if contract:
         return contract.owner
     return User.objects.filter(
@@ -322,12 +353,13 @@ def register_owner_user(from_user, phone_number: str) -> User:
 
     from apps.users.authentication import resolve_unique_username
     from apps.users.models import SubscriptionSettings
+
     sub_settings = SubscriptionSettings.get_settings()
     now = timezone.now()
     trial_end = now + timedelta(days=sub_settings.free_duration_days)
     safe_username = resolve_unique_username(username, tg_id)
 
-    user, created = User.objects.get_or_create(
+    user, _created = User.objects.get_or_create(
         telegram_id=tg_id,
         defaults={
             "username": safe_username,
@@ -361,10 +393,13 @@ def register_owner_user(from_user, phone_number: str) -> User:
     if last_name and user.last_name != last_name:
         user.last_name = last_name
         fields.append("last_name")
-    if from_user.username and user.username != from_user.username:
-        if not User.objects.filter(username=from_user.username).exclude(pk=user.pk).exists():
-            user.username = from_user.username
-            fields.append("username")
+    if (
+        from_user.username
+        and user.username != from_user.username
+        and not User.objects.filter(username=from_user.username).exclude(pk=user.pk).exists()
+    ):
+        user.username = from_user.username
+        fields.append("username")
     user.save(update_fields=fields)
 
     UserSetting.objects.get_or_create(owner=user)
@@ -391,6 +426,7 @@ def match_and_register_user_driver(
     username = from_user.username or f"tg_{tg_id}"
 
     from apps.fleet.models import Contract
+
     matched_driver = None
 
     # 1. If target_contract_id was provided
@@ -441,6 +477,7 @@ def match_and_register_user_driver(
         full_name = username
 
     from apps.users.authentication import resolve_unique_username
+
     safe_username = resolve_unique_username(username, tg_id)
 
     user, _ = User.objects.get_or_create(
@@ -486,10 +523,13 @@ def match_and_register_user_driver(
     if last_name and user.last_name != last_name:
         user.last_name = last_name
         fields.append("last_name")
-    if from_user.username and user.username != from_user.username:
-        if not User.objects.filter(username=from_user.username).exclude(pk=user.pk).exists():
-            user.username = from_user.username
-            fields.append("username")
+    if (
+        from_user.username
+        and user.username != from_user.username
+        and not User.objects.filter(username=from_user.username).exclude(pk=user.pk).exists()
+    ):
+        user.username = from_user.username
+        fields.append("username")
     user.save(update_fields=fields)
 
     if matched_driver:
@@ -497,6 +537,7 @@ def match_and_register_user_driver(
         matched_driver.save(update_fields=["user"])
 
     from apps.fleet.services import invalidate_tenant_cache
+
     invalidate_tenant_cache(target_owner_id, tg_id)
 
     return user, (matched_driver.full_name if matched_driver else full_name)
@@ -511,7 +552,11 @@ def save_user_phone(from_user, phone_number: str) -> User:
     tg_id = from_user.id
     first_name = getattr(from_user, "first_name", "") or ""
     last_name = getattr(from_user, "last_name", "") or ""
-    full_name = f"{first_name} {last_name}".strip() or getattr(from_user, "username", None) or f"tg_{tg_id}"
+    full_name = (
+        f"{first_name} {last_name}".strip()
+        or getattr(from_user, "username", None)
+        or f"tg_{tg_id}"
+    )
     username = getattr(from_user, "username", None) or f"tg_{tg_id}"
 
     cleaned_phone = phone_number.strip()
@@ -520,6 +565,7 @@ def save_user_phone(from_user, phone_number: str) -> User:
     normalized_incoming = normalize_phone(cleaned_phone)
 
     from apps.users.authentication import resolve_unique_username
+
     safe_username = resolve_unique_username(username, tg_id)
 
     user = User.objects.filter(telegram_id=tg_id).first()
@@ -566,6 +612,7 @@ def save_user_phone(from_user, phone_number: str) -> User:
     UserSetting.objects.get_or_create(owner=user)
 
     from apps.fleet.services import invalidate_tenant_cache
+
     owner_id = user.tenant_owner.id if user.tenant_owner else user.id
     invalidate_tenant_cache(owner_id, tg_id)
 
@@ -613,7 +660,8 @@ async def handle_start(message: Message, state: FSMContext):
     # 2. Agar bazada raqami allaqachon mavjud bo'lsa:
     await state.clear()
 
-    # Eski pastki tugmalar qolib ketgan bo'lsa, tozalab yuboramiz (o'chirmaymiz, aks holda Telegram tugmalarni qaytarib qo'yadi)
+    # Eski pastki tugmalar qolib ketgan bo'lsa, tozalab yuboramiz
+    # (o'chirmaymiz, aks holda Telegram tugmalarni qaytarib qo'yadi)
     await message.answer(
         "🚗 <b>Carenda</b>",
         parse_mode="HTML",
@@ -635,22 +683,29 @@ async def handle_start(message: Message, state: FSMContext):
 
     if is_superadmin_telegram_id(tg_id) or (user and user.is_superuser):
         admin_url = f"{get_webapp_url().rstrip('/')}/superadmin"
-        kb_buttons.append([
-            InlineKeyboardButton(
-                text="👑 Superadmin Panelni ochish",
-                web_app=WebAppInfo(url=admin_url),
-            )
-        ])
+        kb_buttons.append(
+            [
+                InlineKeyboardButton(
+                    text="👑 Superadmin Panelni ochish",
+                    web_app=WebAppInfo(url=admin_url),
+                )
+            ]
+        )
 
     super_line = (
-        "\n\n👑 <i>Superadmin sifatida boshqaruv paneliga kirish uchun /admin buyrug'idan ham foydalanishingiz mumkin.</i>"
+        (
+            "\n\n👑 <i>Superadmin sifatida boshqaruv paneliga kirish uchun /admin buyrug'idan ham "
+            "foydalanishingiz mumkin.</i>"
+        )
         if (is_superadmin_telegram_id(tg_id) or (user and user.is_superuser))
         else ""
     )
 
     tenant_code_line = (
         f"\n🔑 Maxsus kodingiz: <b>{user.tenant_code}</b>\n"
-        if (user and getattr(user, "tenant_code", None) and user.role == User.RoleChoices.ARENDATOR)
+        if (
+            user and getattr(user, "tenant_code", None) and user.role == User.RoleChoices.ARENDATOR
+        )
         else ""
     )
 
@@ -670,14 +725,16 @@ async def handle_start(message: Message, state: FSMContext):
 cmd_start = handle_start
 
 
-
 @router.message(Command("admin"))
 async def handle_admin_command(message: Message):
     if not message.from_user:
         return
     super_user = await ensure_superadmin_user(message.from_user)
     if not super_user:
-        await message.answer("⛔ Sizda Superadmin paneliga kirish huquqi mavjud emas.", reply_markup=ReplyKeyboardRemove())
+        await message.answer(
+            "⛔ Sizda Superadmin paneliga kirish huquqi mavjud emas.",
+            reply_markup=ReplyKeyboardRemove(),
+        )
         return
 
     await send_welcome_banner(
@@ -690,6 +747,7 @@ async def handle_admin_command(message: Message):
 
 
 # --- Flow A: Arendator ---
+
 
 @router.message(F.text.func(lambda t: bool(t and "arendator" in t.lower())))
 async def handle_choose_owner(message: Message, state: FSMContext):
@@ -711,8 +769,7 @@ async def handle_owner_contact(message: Message, state: FSMContext):
         return
 
     try:
-        contact_user_id = getattr(message.contact, "user_id", None)
-        if isinstance(contact_user_id, int) and contact_user_id != message.from_user.id:
+        if not is_own_contact(message):
             await message.answer(
                 "⚠️ Iltimos, boshqa birovning emas, o'zingizning telefon raqamingizni yuboring:",
                 reply_markup=get_phone_kb(),
@@ -740,12 +797,14 @@ async def handle_owner_contact(message: Message, state: FSMContext):
         tg_id = message.from_user.id
         if is_superadmin_telegram_id(tg_id) or (user and user.is_superuser):
             admin_url = f"{get_webapp_url().rstrip('/')}/superadmin"
-            kb_buttons.append([
-                InlineKeyboardButton(
-                    text="👑 Superadmin Panelni ochish",
-                    web_app=WebAppInfo(url=admin_url),
-                )
-            ])
+            kb_buttons.append(
+                [
+                    InlineKeyboardButton(
+                        text="👑 Superadmin Panelni ochish",
+                        web_app=WebAppInfo(url=admin_url),
+                    )
+                ]
+            )
 
         # Mini App tugmasini chiqarish
         await message.answer(
@@ -760,13 +819,17 @@ async def handle_owner_contact(message: Message, state: FSMContext):
 @router.message(RegistrationStates.waiting_for_owner_phone)
 async def handle_owner_phone_non_contact(message: Message):
     await message.answer(
-        "📱 Iltimos, telefon raqamingizni qo'lda yozmasdan, pastdagi <b>«📱 Telefon raqamni yuborish»</b> tugmasini bosing:",
+        (
+            "📱 Iltimos, telefon raqamingizni qo'lda yozmasdan, pastdagi <b>«📱 Telefon "
+            "raqamni yuborish»</b> tugmasini bosing:"
+        ),
         parse_mode="HTML",
         reply_markup=get_phone_kb(),
     )
 
 
 # --- Flow B: User (Driver / Ijarachi) ---
+
 
 @router.message(
     F.text.func(lambda t: bool(t and ("ijarachi" in t.lower() or "foydalanuvchiman" in t.lower())))
@@ -775,7 +838,10 @@ async def handle_choose_user(message: Message, state: FSMContext):
     try:
         await state.set_state(RegistrationStates.waiting_for_tenant_code)
         await message.answer(
-            "🔑 Iltimos, arendatoringiz bergan maxsus kodni kiriting (masalan: AR-4829 yoki CR4829):",
+            (
+                "🔑 Iltimos, arendatoringiz bergan maxsus kodni kiriting (masalan: AR-4829 yoki "
+                "CR4829):"
+            ),
             reply_markup=ReplyKeyboardRemove(),
         )
     except Exception:
@@ -807,7 +873,8 @@ async def handle_user_tenant_code(message: Message, state: FSMContext):
             if tg_id:
                 await sync_to_async(register_code_failure)(tg_id)
             await message.answer(
-                "❌ Bunday kodli arendator topilmadi! Kiritilgan maxsus kod xato, iltimos tekshirib qaytadan kiriting:"
+                "❌ Bunday kodli arendator topilmadi! Kiritilgan maxsus kod xato, iltimos "
+                "tekshirib qaytadan kiriting:"
             )
             return
 
@@ -826,8 +893,10 @@ async def handle_user_tenant_code(message: Message, state: FSMContext):
             car_msg = f"\n🚗 Shartnoma avtomobili: <b>{target_info['car_name']}{plate}</b>"
 
         await message.answer(
-            f"✅ Kod tasdiqlandi! Arendator: <b>{owner.full_name or owner.username}</b>{car_msg}\n\n"
-            f"Endi tizim va to'lov eslatmalari ishlashi uchun pastdagi tugma orqali telefon raqamingizni yuboring:",
+            f"✅ Kod tasdiqlandi! Arendator: <b>{owner.full_name or owner.username}</b>"
+            f"{car_msg}\n\n"
+            "Endi tizim va to'lov eslatmalari ishlashi uchun pastdagi tugma orqali "
+            "telefon raqamingizni yuboring:",
             parse_mode="HTML",
             reply_markup=get_contact_request_keyboard(),
         )
@@ -847,10 +916,12 @@ async def handle_user_contact(message: Message, state: FSMContext):
         return
 
     try:
-        contact_user_id = getattr(message.contact, "user_id", None)
-        if isinstance(contact_user_id, int) and contact_user_id != message.from_user.id:
+        if not is_own_contact(message):
             await message.answer(
-                "⚠️ Iltimos, boshqa birovning emas, o'zingizning telefon raqamingizni pastdagi tugma orqali yuboring:",
+                (
+                    "⚠️ Iltimos, boshqa birovning emas, o'zingizning telefon raqamingizni pastdagi "
+                    "tugma orqali yuboring:"
+                ),
                 reply_markup=get_contact_request_keyboard(),
             )
             return
@@ -916,7 +987,10 @@ handle_client_contact = handle_user_contact
 @router.message(RegistrationStates.waiting_for_user_phone)
 async def handle_user_phone_non_contact(message: Message):
     await message.answer(
-        "📱 Iltimos, telefon raqamingizni qo'lda yozmasdan, pastdagi <b>«📞 Telefon raqamni yuborish»</b> tugmasini bosing:",
+        (
+            "📱 Iltimos, telefon raqamingizni qo'lda yozmasdan, pastdagi <b>«📞 Telefon "
+            "raqamni yuborish»</b> tugmasini bosing:"
+        ),
         parse_mode="HTML",
         reply_markup=get_contact_request_keyboard(),
     )
@@ -924,13 +998,13 @@ async def handle_user_phone_non_contact(message: Message):
 
 # --- Default Fallback Contact handler ---
 
+
 @router.message(F.contact)
 async def handle_general_contact(message: Message, state: FSMContext):
     if not message.from_user or not message.contact:
         return
 
-    contact_user_id = getattr(message.contact, "user_id", None)
-    if isinstance(contact_user_id, int) and contact_user_id != message.from_user.id:
+    if not is_own_contact(message):
         await message.answer(
             "⚠️ Iltimos, boshqa birovning emas, o'zingizning telefon raqamingizni yuboring:",
             reply_markup=get_phone_kb(),
@@ -962,12 +1036,14 @@ async def handle_general_contact(message: Message, state: FSMContext):
     tg_id = message.from_user.id
     if is_superadmin_telegram_id(tg_id) or (user and user.is_superuser):
         admin_url = f"{get_webapp_url().rstrip('/')}/superadmin"
-        kb_buttons.append([
-            InlineKeyboardButton(
-                text="👑 Superadmin Panelni ochish",
-                web_app=WebAppInfo(url=admin_url),
-            )
-        ])
+        kb_buttons.append(
+            [
+                InlineKeyboardButton(
+                    text="👑 Superadmin Panelni ochish",
+                    web_app=WebAppInfo(url=admin_url),
+                )
+            ]
+        )
 
     if not user.is_onboarded:
         await message.answer(
@@ -996,6 +1072,7 @@ handle_contact = handle_general_contact
 
 # --- Arendator Reply Keyboard Commands ---
 
+
 @router.message(F.text == "🚨 Qarzdorlar ro'yxati")
 async def handle_overdue_list(message: Message):
     if not message.from_user:
@@ -1011,7 +1088,10 @@ async def handle_overdue_list(message: Message):
 
     if user.role in (User.RoleChoices.USER, User.RoleChoices.IJARACHI):
         await message.answer(
-            "Siz foydalanuvchi (ijarachi) maqomidasiz. Ushbu amal faqat arendatorlar uchun mo'ljallangan.",
+            (
+                "Siz foydalanuvchi (ijarachi) maqomidasiz. Ushbu amal faqat arendatorlar uchun "
+                "mo'ljallangan."
+            ),
             reply_markup=get_client_miniapp_inline_keyboard(),
         )
         return
@@ -1057,7 +1137,10 @@ async def handle_excel_export(message: Message):
 
     if user.role in (User.RoleChoices.USER, User.RoleChoices.IJARACHI):
         await message.answer(
-            "Siz foydalanuvchi (ijarachi) maqomidasiz. Excel hisobot faqat arendatorlar uchun mo'ljallangan.",
+            (
+                "Siz foydalanuvchi (ijarachi) maqomidasiz. Excel hisobot faqat arendatorlar uchun "
+                "mo'ljallangan."
+            ),
             reply_markup=get_client_miniapp_inline_keyboard(),
         )
         return
@@ -1092,7 +1175,8 @@ async def handle_subscription_info(message: Message):
     if user.role in (User.RoleChoices.USER, User.RoleChoices.IJARACHI):
         await message.answer(
             f"👤 Foydalanuvchi: <b>{user.full_name}</b>\n\n"
-            "Sizning shartnomangiz va to'lov jadvalingiz bilan quyidagi tugma orqali tanishishingiz mumkin:",
+            "Sizning shartnomangiz va to'lov jadvalingiz bilan quyidagi tugma orqali "
+            "tanishishingiz mumkin:",
             parse_mode="HTML",
             reply_markup=get_client_miniapp_inline_keyboard(),
         )
@@ -1101,6 +1185,7 @@ async def handle_subscription_info(message: Message):
     @sync_to_async
     def get_user_sub_details():
         from apps.users.models import SubscriptionSettings
+
         owner = user.tenant_owner
         setting, _ = UserSetting.objects.get_or_create(owner=owner)
         sub_settings = SubscriptionSettings.get_settings()
@@ -1134,9 +1219,7 @@ async def handle_subscription_info(message: Message):
             remaining_str = "Tugagan"
 
         date_str = (
-            timezone.localtime(exp_date).strftime("%d.%m.%Y %H:%M")
-            if exp_date
-            else "Muddatsiz"
+            timezone.localtime(exp_date).strftime("%d.%m.%Y %H:%M") if exp_date else "Muddatsiz"
         )
 
         return {
@@ -1146,16 +1229,14 @@ async def handle_subscription_info(message: Message):
             "plan_label": plan_label,
             "status_badge": status_badge,
             "usage": f"{used_count} / {limit_str}",
-            "percent": int(round(setting.default_annual_percent)),
+            "percent": round(setting.default_annual_percent),
             "expires_at": f"{date_str} ({remaining_str})",
         }
 
     info = await get_user_sub_details()
     sub_text = (
-        f"📊 <b>Mening Obuna Ma'lumotlarim:</b>\n\n"
-        f"👤 Foydalanuvchi: <b>{info['full_name']}</b>\n"
-        f"🛡 Rol: <b>{info['role']}</b>\n"
-        f"🔑 Maxsus kod: <code>{info['tenant_code']}</code>\n"
+        f"📊 <b>Mening Obuna Ma'lumotlarim:</b>\n\n👤 Foydalanuvchi: <b>{info['full_name']}</b>\n"
+        f"🛡 Rol: <b>{info['role']}</b>\n🔑 Maxsus kod: <code>{info['tenant_code']}</code>\n"
         f"📦 Tarif: <b>{info['plan_label']}</b> ({info['status_badge']})\n"
         f"🚗 Shartnomalar: <b>{info['usage']}</b>\n"
         f"📈 Standart yillik foiz: <b>{info['percent']}%</b>\n"
@@ -1221,7 +1302,9 @@ async def handle_sub_approve_callback(callback: CallbackQuery):
     status_res, sub_req = await do_approve()
 
     if status_res == "NO_PERMISSION":
-        await callback.answer("Sizda ushbu amalni bajarish uchun admin huquqi yo'q!", show_alert=True)
+        await callback.answer(
+            "Sizda ushbu amalni bajarish uchun admin huquqi yo'q!", show_alert=True
+        )
         return
     elif status_res == "NOT_FOUND":
         await callback.answer("Obuna so'rovi topilmadi.", show_alert=True)
@@ -1234,15 +1317,13 @@ async def handle_sub_approve_callback(callback: CallbackQuery):
     await callback.answer("✅ Obuna 30 kunga faollashtirildi!", show_alert=False)
     orig_text = callback.message.text or "" if callback.message else ""
     updated_text = (
-        f"{orig_text}\n\n"
-        f"✅ <b>Tasdiqlandi (30 kun qo'shildi)</b>\n"
-        f"👮‍♂️ Admin: @{admin_username}"
+        f"{orig_text}\n\n✅ <b>Tasdiqlandi (30 kun qo'shildi)</b>\n👮‍♂️ Admin: @{admin_username}"
     )
     try:
         if callback.message:
             await callback.message.edit_text(updated_text, parse_mode="HTML", reply_markup=None)
-    except Exception:
-        pass
+    except TelegramAPIError:
+        logger.debug("Could not update the subscription request message", exc_info=True)
 
 
 @router.callback_query(F.data.startswith("sub_reject:"))
@@ -1284,7 +1365,9 @@ async def handle_sub_reject_callback(callback: CallbackQuery):
     status_res, sub_req = await do_reject()
 
     if status_res == "NO_PERMISSION":
-        await callback.answer("Sizda ushbu amalni bajarish uchun admin huquqi yo'q!", show_alert=True)
+        await callback.answer(
+            "Sizda ushbu amalni bajarish uchun admin huquqi yo'q!", show_alert=True
+        )
         return
     elif status_res == "NOT_FOUND":
         await callback.answer("Obuna so'rovi topilmadi.", show_alert=True)
@@ -1296,19 +1379,16 @@ async def handle_sub_reject_callback(callback: CallbackQuery):
 
     await callback.answer("❌ Obuna so'rovi rad etildi.", show_alert=False)
     orig_text = callback.message.text or "" if callback.message else ""
-    updated_text = (
-        f"{orig_text}\n\n"
-        f"❌ <b>Rad etildi</b>\n"
-        f"👮‍♂️ Admin: @{admin_username}"
-    )
+    updated_text = f"{orig_text}\n\n❌ <b>Rad etildi</b>\n👮‍♂️ Admin: @{admin_username}"
     try:
         if callback.message:
             await callback.message.edit_text(updated_text, parse_mode="HTML", reply_markup=None)
-    except Exception:
-        pass
+    except TelegramAPIError:
+        logger.debug("Could not update the subscription request message", exc_info=True)
 
 
 # --- Catch-All Fallback Handler (Prevents Silent Bot) ---
+
 
 @router.message(F.text)
 async def handle_fallback_text(message: Message, state: FSMContext):
@@ -1328,7 +1408,10 @@ async def handle_fallback_text(message: Message, state: FSMContext):
         if user and user.is_registered and user.phone:
             if user.role in (User.RoleChoices.USER, User.RoleChoices.IJARACHI):
                 await message.answer(
-                    "To'lovlar jadvalingiz va shartnomangizni ko'rish uchun pastdagi tugmani bosing:",
+                    (
+                        "To'lovlar jadvalingiz va shartnomangizni ko'rish uchun pastdagi tugmani "
+                        "bosing:"
+                    ),
                     reply_markup=get_client_miniapp_inline_keyboard(),
                 )
             else:

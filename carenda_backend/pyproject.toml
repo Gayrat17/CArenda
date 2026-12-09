@@ -22,3 +22,24 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "redis>=8.1.0",
 ]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+# PEP 8 allows teams to agree on up to 99 characters per line.
+line-length = 99
+target-version = "py312"
+extend-exclude = ["*/migrations/*"]
+
+[tool.ruff.lint]
+# Ruff's defaults plus the PEP 8 checks (pycodestyle errors and warnings) and import sorting.
+extend-select = ["E", "W", "I"]
+# Django/DRF declare configuration as mutable class attributes (permission_classes,
+# Meta.fields, ...); RUF012 reports every one of them although nothing mutates them.
+ignore = ["RUF012"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["apps", "config"]

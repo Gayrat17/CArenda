@@ -1,8 +1,8 @@
-from datetime import timedelta
-from decimal import Decimal
 import random
 import secrets
 import string
+from datetime import timedelta
+from decimal import Decimal
 
 from django.contrib.auth.models import AbstractUser
 from django.core.validators import FileExtensionValidator
@@ -11,10 +11,11 @@ from django.utils import timezone
 
 
 def is_superadmin_telegram_id(telegram_id: int | None) -> bool:
-    """Checks whether a given Telegram ID is configured in SUPERADMIN_TELEGRAM_IDS or ADMIN_TELEGRAM_ID."""
+    """Checks whether a Telegram ID is listed in SUPERADMIN_TELEGRAM_IDS or ADMIN_TELEGRAM_ID."""
     if not telegram_id:
         return False
     from django.conf import settings
+
     try:
         tid = int(telegram_id)
     except (ValueError, TypeError):
@@ -30,6 +31,7 @@ def get_default_expires_at():
 
 def generate_unique_tenant_code() -> str:
     from apps.users.models import User
+
     while True:
         suffix = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
         code = f"AR-{suffix}"
@@ -226,14 +228,21 @@ class User(AbstractUser):
 
         # Do not overwrite self.expires_at if already set
         if not self.expires_at:
-            if self.plan in (self.Plan.STANDARD, self.Plan.BASIC, self.Plan.PRO) and self.subscription_expires_at:
+            if (
+                self.plan in (self.Plan.STANDARD, self.Plan.BASIC, self.Plan.PRO)
+                and self.subscription_expires_at
+            ):
                 self.expires_at = self.subscription_expires_at
             else:
                 self.expires_at = self.subscription_expires_at or self.trial_ends_at
 
-        if self.expires_at and self.trial_ends_at and self.expires_at < self.trial_ends_at:
-            if (self.plan or "free").lower() in ("free", "trial"):
-                self.trial_ends_at = self.expires_at
+        if (
+            self.expires_at
+            and self.trial_ends_at
+            and self.expires_at < self.trial_ends_at
+            and (self.plan or "free").lower() in ("free", "trial")
+        ):
+            self.trial_ends_at = self.expires_at
 
         super().save(*args, **kwargs)
 
@@ -241,7 +250,8 @@ class User(AbstractUser):
     def tenant_owner(self):
         """
         Returns the tenant owner for row-level multi-tenancy.
-        If user is an ijarachi/driver with parent_owner or linked_arendator, returns that arendator.
+        If user is an ijarachi/driver with parent_owner or linked_arendator, returns that
+        arendator.
         Otherwise, returns self.
         """
         if self.role in (self.RoleChoices.USER, self.RoleChoices.IJARACHI):
@@ -282,12 +292,8 @@ class User(AbstractUser):
             return False
         p = (owner.plan or "free").lower()
         if p in ("standard", "basic", "pro"):
-            if owner.subscription_expires_at and now > owner.subscription_expires_at:
-                return False
-            return True
-        if owner.trial_ends_at and now > owner.trial_ends_at:
-            return False
-        return True
+            return not (owner.subscription_expires_at and now > owner.subscription_expires_at)
+        return not (owner.trial_ends_at and now > owner.trial_ends_at)
 
     def check_can_create_contract(self) -> tuple[bool, str]:
         owner = self.tenant_owner
@@ -295,16 +301,28 @@ class User(AbstractUser):
         sub_settings = SubscriptionSettings.get_settings()
 
         if owner.is_frozen:
-            return False, "Hisobingiz muzlatilgan. Iltimos, administrator bilan bog'laning yoki to'lovni amalga oshiring."
+            return (
+                False,
+                (
+                    "Hisobingiz muzlatilgan. Iltimos, administrator bilan bog'laning yoki "
+                    "to'lovni amalga oshiring."
+                ),
+            )
 
         if not owner.is_subscription_active:
             p = (owner.plan or "free").lower()
             if p in ("free", "trial"):
                 return (
                     False,
-                    "Free tarif limiti tugadi (maksimum 3 ta shartnoma yoki 2 oylik muddat). Davom etish uchun Standart tarifga o'ting.",
+                    (
+                        "Free tarif limiti tugadi (maksimum 3 ta shartnoma yoki 2 oylik muddat). "
+                        "Davom etish uchun Standart tarifga o'ting."
+                    ),
                 )
-            return False, "Standart tarif obuna muddati tugagan. Davom etish uchun Standart tarifga o'ting."
+            return (
+                False,
+                "Standart tarif obuna muddati tugagan. Davom etish uchun Standart tarifga o'ting.",
+            )
 
         p = (owner.plan or "free").lower()
         if p in ("free", "trial"):
@@ -312,21 +330,31 @@ class User(AbstractUser):
             if trial_end and now > trial_end:
                 return (
                     False,
-                    "Free tarif limiti tugadi (maksimum 3 ta shartnoma yoki 2 oylik muddat). Davom etish uchun Standart tarifga o'ting.",
+                    (
+                        "Free tarif limiti tugadi (maksimum 3 ta shartnoma yoki 2 oylik muddat). "
+                        "Davom etish uchun Standart tarifga o'ting."
+                    ),
                 )
 
             active_contracts = owner.contracts.filter(is_active=True).count()
             if active_contracts >= sub_settings.free_max_contracts:
                 return (
                     False,
-                    f"Free tarif limiti tugadi (maksimum {sub_settings.free_max_contracts} ta shartnoma yoki 2 oylik muddat). Davom etish uchun Standart tarifga o'ting.",
+                    (
+                        f"Free tarif limiti tugadi (maksimum {sub_settings.free_max_contracts} ta "
+                        "shartnoma yoki 2 oylik muddat). Davom etish uchun Standart tarifga "
+                        "o'ting."
+                    ),
                 )
             return True, ""
 
         # Standart / Paid tier
         exp = owner.subscription_expires_at or owner.expires_at
         if not exp or now > exp:
-            return False, "Standart tarif obuna muddati tugagan. Davom etish uchun Standart tarifga o'ting."
+            return (
+                False,
+                "Standart tarif obuna muddati tugagan. Davom etish uchun Standart tarifga o'ting.",
+            )
 
         return True, ""
 
@@ -437,6 +465,7 @@ class SubscriptionSettings(models.Model):
     @classmethod
     def get_settings(cls):
         from django.conf import settings
+
         instance, created = cls.objects.get_or_create(id=1)
         if created:
             instance.paynet_url = getattr(settings, "DEFAULT_PAYNET_URL", "") or None
@@ -515,4 +544,7 @@ class SubscriptionRequest(models.Model):
         ]
 
     def __str__(self):
-        return f"So'rov #{self.id} - {self.user} ({self.get_plan_type_display()}: {self.get_status_display()})"
+        return (
+            f"So'rov #{self.id} - {self.user} ({self.get_plan_type_display()}: "
+            f"{self.get_status_display()})"
+        )

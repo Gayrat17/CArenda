@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from .models import PaymentSettings, SubscriptionRequest, SubscriptionSettings, User, UserSetting
+from .models import SubscriptionRequest, SubscriptionSettings, User, UserSetting
 
 
 @admin.register(User)
@@ -23,7 +23,15 @@ class UserAdmin(BaseUserAdmin):
         "is_subscription_active",
         "is_active",
     )
-    list_filter = ("role", "is_registered", "plan", "is_frozen", "is_active", "is_staff", "is_superuser")
+    list_filter = (
+        "role",
+        "is_registered",
+        "plan",
+        "is_frozen",
+        "is_active",
+        "is_staff",
+        "is_superuser",
+    )
     search_fields = ("username", "full_name", "phone", "tenant_code", "telegram_id", "email")
     ordering = ("-id",)
     raw_id_fields = ("parent_owner",)
@@ -49,7 +57,16 @@ class UserAdmin(BaseUserAdmin):
         ),
         (
             "Carenda SaaS Subscription",
-            {"fields": ("plan", "is_frozen", "cars_limit", "trial_ends_at", "subscription_expires_at", "expires_at")},
+            {
+                "fields": (
+                    "plan",
+                    "is_frozen",
+                    "cars_limit",
+                    "trial_ends_at",
+                    "subscription_expires_at",
+                    "expires_at",
+                )
+            },
         ),
         (
             "Permissions",
@@ -99,11 +116,7 @@ class SubscriptionSettingsAdmin(admin.ModelAdmin):
         ),
         (
             "Standart (Pullik) tarif sozlamalari",
-            {
-                "fields": (
-                    "standart_price",
-                )
-            },
+            {"fields": ("standart_price",)},
         ),
         (
             "Paynet Sozlamalari",
@@ -125,11 +138,7 @@ class SubscriptionSettingsAdmin(admin.ModelAdmin):
         ),
         (
             "Qo'llab-quvvatlash",
-            {
-                "fields": (
-                    "support_telegram",
-                )
-            },
+            {"fields": ("support_telegram",)},
         ),
     )
 
@@ -173,6 +182,8 @@ class SubscriptionRequestAdmin(admin.ModelAdmin):
 
         count = 0
         for req in queryset.filter(status=SubscriptionRequest.Status.PENDING):
-            if process_subscription_rejection(req, reviewer_label=f"Admin {request.user.username}"):
+            if process_subscription_rejection(
+                req, reviewer_label=f"Admin {request.user.username}"
+            ):
                 count += 1
         self.message_user(request, f"{count} ta obuna so'rovi rad etildi.")

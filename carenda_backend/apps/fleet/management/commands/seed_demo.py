@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
-from apps.fleet.models import Car, Driver, Payment
+from apps.fleet.models import Driver, Payment
 from apps.fleet.services import (
     create_car_service,
     create_contract_service,
@@ -56,7 +56,8 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"✓ Demo Arendator ready: {demo_owner.full_name} (@{demo_owner.username}, Code: {demo_owner.tenant_code})"
+                f"✓ Demo Arendator ready: {demo_owner.full_name} (@{demo_owner.username}, Code: "
+                f"{demo_owner.tenant_code})"
             )
         )
 
@@ -83,7 +84,7 @@ class Command(BaseCommand):
             plate_number="01B888BB",
             default_price=Decimal("11000.00"),
         )
-        car3 = create_car_service(
+        create_car_service(
             owner=demo_owner,
             name="Chevrolet Tracker",
             plate_number="01C999CC",
@@ -184,9 +185,13 @@ class Command(BaseCommand):
             overdue_payment.status = Payment.Status.PENDING
             overdue_payment.save(update_fields=["due_date", "status"])
 
-        self.stdout.write(self.style.SUCCESS("✓ Created Contract 2 (Cobalt) with 1 overdue payment"))
+        self.stdout.write(
+            self.style.SUCCESS("✓ Created Contract 2 (Cobalt) with 1 overdue payment")
+        )
         self.stdout.write(self.style.SUCCESS("✓ Car 3 (Tracker) remains AVAILABLE in fleet"))
 
         # Invalidate all caches
         invalidate_tenant_cache(demo_owner.id, demo_owner.telegram_id)
-        self.stdout.write(self.style.SUCCESS("🎉 Seeding complete! Database successfully populated."))
+        self.stdout.write(
+            self.style.SUCCESS("🎉 Seeding complete! Database successfully populated.")
+        )

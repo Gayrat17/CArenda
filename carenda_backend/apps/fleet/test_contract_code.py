@@ -14,11 +14,9 @@ Verifies:
 
 from datetime import date, timedelta
 from decimal import Decimal
-import re
 from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
 
@@ -43,7 +41,7 @@ class ContractCodeGeneratorUnitTests(TestCase):
             code = generate_contract_code()
             self.assertTrue(
                 CONTRACT_CODE_REGEX.match(code),
-                f"Generated code {code} does not match contract code pattern."
+                f"Generated code {code} does not match contract code pattern.",
             )
             self.assertTrue(is_valid_contract_code(code))
             self.assertTrue(code.startswith(f"CRD-{current_year}-"))
@@ -77,7 +75,7 @@ class ContractCodeGeneratorUnitTests(TestCase):
         self.assertGreaterEqual(
             len(codes),
             sample_size - 3,
-            "Too many collisions in 1,000 generated codes — randomness looks broken."
+            "Too many collisions in 1,000 generated codes — randomness looks broken.",
         )
 
     def test_validation_helper_behavior(self):
@@ -86,15 +84,15 @@ class ContractCodeGeneratorUnitTests(TestCase):
         self.assertTrue(is_valid_contract_code("CRD-2025-23456"))
 
         # Invalid cases
-        self.assertFalse(is_valid_contract_code("CRD-2026-08K9L"))   # Contains '0'
-        self.assertFalse(is_valid_contract_code("CRD-2026-O8K9L"))   # Contains 'O'
-        self.assertFalse(is_valid_contract_code("CRD-2026-18K9L"))   # Contains '1'
-        self.assertFalse(is_valid_contract_code("CRD-2026-I8K9L"))   # Contains 'I'
-        self.assertFalse(is_valid_contract_code("CRD-2026-l8K9L"))   # Contains 'l'
-        self.assertFalse(is_valid_contract_code("CRD-2026-X8K9"))    # Too short
+        self.assertFalse(is_valid_contract_code("CRD-2026-08K9L"))  # Contains '0'
+        self.assertFalse(is_valid_contract_code("CRD-2026-O8K9L"))  # Contains 'O'
+        self.assertFalse(is_valid_contract_code("CRD-2026-18K9L"))  # Contains '1'
+        self.assertFalse(is_valid_contract_code("CRD-2026-I8K9L"))  # Contains 'I'
+        self.assertFalse(is_valid_contract_code("CRD-2026-l8K9L"))  # Contains 'l'
+        self.assertFalse(is_valid_contract_code("CRD-2026-X8K9"))  # Too short
         self.assertFalse(is_valid_contract_code("CRD-2026-X8K9LL"))  # Too long
-        self.assertFalse(is_valid_contract_code("INV-2026-X8K9L"))   # Wrong prefix
-        self.assertFalse(is_valid_contract_code(None))              # Non-string
+        self.assertFalse(is_valid_contract_code("INV-2026-X8K9L"))  # Wrong prefix
+        self.assertFalse(is_valid_contract_code(None))  # Non-string
 
 
 class RentalContractCodeModelTests(TestCase):
@@ -148,7 +146,7 @@ class RentalContractCodeModelTests(TestCase):
         self.assertIsNotNone(contract.contract_code)
         self.assertTrue(
             CONTRACT_CODE_REGEX.match(contract.contract_code),
-            f"Expected contract_code matching pattern, got: {contract.contract_code}"
+            f"Expected contract_code matching pattern, got: {contract.contract_code}",
         )
         # Check DB persistence
         contract.refresh_from_db()
@@ -211,7 +209,9 @@ class RentalContractCodeModelTests(TestCase):
                 return colliding_code
             return unique_code
 
-        with patch("apps.fleet.contract_code.generate_contract_code", side_effect=mocked_generator):
+        with patch(
+            "apps.fleet.contract_code.generate_contract_code", side_effect=mocked_generator
+        ):
             new_contract = self._create_contract(car=car2)
 
         self.assertEqual(call_count, 3)
@@ -233,11 +233,15 @@ class RentalContractCodeModelTests(TestCase):
             plate_number="01G111GG",
         )
 
-        with patch("apps.fleet.contract_code.generate_contract_code", return_value=colliding_code):
-            with self.assertRaises(RuntimeError) as ctx:
-                self._create_contract(car=car2)
+        with (
+            patch("apps.fleet.contract_code.generate_contract_code", return_value=colliding_code),
+            self.assertRaises(RuntimeError) as ctx,
+        ):
+            self._create_contract(car=car2)
 
-        self.assertIn("Could not generate a unique contract_code after 10 attempts", str(ctx.exception))
+        self.assertIn(
+            "Could not generate a unique contract_code after 10 attempts", str(ctx.exception)
+        )
 
     def test_serializer_includes_contract_code(self):
         contract = self._create_contract()

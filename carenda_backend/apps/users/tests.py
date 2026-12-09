@@ -21,6 +21,7 @@ def make_tg_init_data(
     auth_date: int | None = None,
 ) -> str:
     from django.utils import timezone
+
     if auth_date is None:
         auth_date = int(timezone.now().timestamp())
     user_json = json.dumps(user_dict, separators=(",", ":"))
@@ -32,14 +33,13 @@ def make_tg_init_data(
     params.sort(key=lambda x: x[0])
     data_check_string = "\n".join(f"{k}={v}" for k, v in params)
 
-    secret_key = hmac.new(
-        b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256
-    ).digest()
-    hash_val = hmac.new(
-        secret_key, data_check_string.encode("utf-8"), hashlib.sha256
-    ).hexdigest()
+    secret_key = hmac.new(b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256).digest()
+    hash_val = hmac.new(secret_key, data_check_string.encode("utf-8"), hashlib.sha256).hexdigest()
 
-    return f"auth_date={auth_date}&hash={hash_val}&query_id=AAG_test_query_id&user={urllib.parse.quote(user_json)}"
+    return (
+        f"auth_date={auth_date}&hash={hash_val}&query_id=AAG_test_query_id"
+        f"&user={urllib.parse.quote(user_json)}"
+    )
 
 
 class UserModelTests(TestCase):
@@ -150,9 +150,7 @@ class TelegramAuthenticationTests(TestCase):
         init_data = make_tg_init_data(
             {"id": 777888999, "first_name": "Sardor", "username": "sardor_tg"}
         )
-        response = self.client.get(
-            "/api/v1/me/", HTTP_AUTHORIZATION=f"tma {init_data}"
-        )
+        response = self.client.get("/api/v1/me/", HTTP_AUTHORIZATION=f"tma {init_data}")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         data = response.json()
         self.assertEqual(data["telegram_id"], 777888999)
@@ -181,29 +179,21 @@ class TelegramAuthenticationTests(TestCase):
         init_data = make_tg_init_data(
             {"id": 666777888, "first_name": "Nodir", "username": "user_nodir"}
         )
-        response = self.client.get(
-            "/api/v1/me/", HTTP_AUTHORIZATION=f"tma {init_data}"
-        )
+        response = self.client.get("/api/v1/me/", HTTP_AUTHORIZATION=f"tma {init_data}")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         data = response.json()
         self.assertEqual(data["role"], "user")
         self.assertEqual(data["parent_owner"], owner.id)
 
     def test_real_telegram_hmac_auth_tampered_signature_fails(self):
-        init_data = make_tg_init_data(
-            {"id": 555666777, "first_name": "Fake"}
-        )
+        init_data = make_tg_init_data({"id": 555666777, "first_name": "Fake"})
         tampered = init_data.replace("hash=", "hash=deadbeef")
-        response = self.client.get(
-            "/api/v1/me/", HTTP_AUTHORIZATION=f"tma {tampered}"
-        )
+        response = self.client.get("/api/v1/me/", HTTP_AUTHORIZATION=f"tma {tampered}")
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     @override_settings(DEBUG=True)
     def test_dev_fallback_auth(self):
-        response = self.client.get(
-            "/api/v1/me/", HTTP_AUTHORIZATION="tma dev"
-        )
+        response = self.client.get("/api/v1/me/", HTTP_AUTHORIZATION="tma dev")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         data = response.json()
         self.assertEqual(data["telegram_id"], 999999999)
@@ -214,25 +204,33 @@ class TelegramAuthenticationTests(TestCase):
     @override_settings(DEBUG=True, SUPERADMIN_TELEGRAM_IDS=[424242])
     def test_dev_header_cannot_impersonate_superadmin(self):
         response = self.client.get("/api/v1/me/", HTTP_X_DEV_TELEGRAM_ID="424242")
-        self.assertIn(response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+        self.assertIn(
+            response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN)
+        )
 
     @override_settings(DEBUG=True)
     def test_dev_header_cannot_impersonate_real_user(self):
         User.objects.create_user(username="real_owner", telegram_id=5550001)
         response = self.client.get("/api/v1/me/", HTTP_X_DEV_TELEGRAM_ID="5550001")
-        self.assertIn(response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+        self.assertIn(
+            response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN)
+        )
 
     @override_settings(DEBUG=True)
     def test_dev_auth_refused_through_cloudflare_tunnel(self):
         response = self.client.get(
             "/api/v1/me/", HTTP_AUTHORIZATION="tma dev", HTTP_CF_CONNECTING_IP="203.0.113.5"
         )
-        self.assertIn(response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+        self.assertIn(
+            response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN)
+        )
 
     @override_settings(DEBUG=True, DEV_AUTH_ENABLED=False)
     def test_dev_auth_can_be_switched_off(self):
         response = self.client.get("/api/v1/me/", HTTP_AUTHORIZATION="tma dev")
-        self.assertIn(response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+        self.assertIn(
+            response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN)
+        )
 
 
 class UserMeAPITests(TestCase):
@@ -435,7 +433,9 @@ class SubscriptionFlowTests(TestCase):
             status=SubscriptionRequest.Status.PENDING,
         )
 
-        success = process_subscription_rejection(sub_req, reviewer_label="@admin", reason="Chek topilmadi")
+        success = process_subscription_rejection(
+            sub_req, reviewer_label="@admin", reason="Chek topilmadi"
+        )
         self.assertTrue(success)
 
         sub_req.refresh_from_db()
@@ -443,8 +443,7 @@ class SubscriptionFlowTests(TestCase):
         self.assertIn("Rad etdi", sub_req.admin_note)
 
     def test_two_tier_free_limits_and_403_contract_creation(self):
-        from decimal import Decimal
-        from apps.fleet.models import Car, Contract, Driver
+        from apps.fleet.models import Car, Driver
 
         # Newly registered owner defaults to Free tier with 60 days duration and limit 3
         new_user = User.objects.create_user(
@@ -554,6 +553,7 @@ class SubscriptionFlowTests(TestCase):
 class AuthOnboardingRBACFlowTests(TestCase):
     def setUp(self):
         from apps.fleet.models import Car, Contract, Driver
+
         self.arendator = User.objects.create_user(
             username="test_arendator_rbac",
             full_name="Arendator Aka",
@@ -689,14 +689,19 @@ class AuthOnboardingRBACFlowTests(TestCase):
 
     def _new_raw_client(self, telegram_id):
         user = User.objects.create_user(
-            username=f"raw_{telegram_id}", telegram_id=telegram_id, is_registered=False, is_onboarded=False
+            username=f"raw_{telegram_id}",
+            telegram_id=telegram_id,
+            is_registered=False,
+            is_onboarded=False,
         )
         client = APIClient()
         client.force_authenticate(user=user)
         return user, client
 
     def test_contract_code_cannot_take_over_already_linked_driver(self):
-        self.assertEqual(self._onboard_ijarachi(self.client_raw, self.contract.invite_code).status_code, 200)
+        self.assertEqual(
+            self._onboard_ijarachi(self.client_raw, self.contract.invite_code).status_code, 200
+        )
 
         attacker, attacker_client = self._new_raw_client(111222333)
         res = self._onboard_ijarachi(attacker_client, self.contract.invite_code)
@@ -721,6 +726,7 @@ class AuthOnboardingRBACFlowTests(TestCase):
 
     def test_invite_code_guessing_is_locked_after_repeated_failures(self):
         from django.core.cache import cache
+
         from apps.users.throttling import CODE_FAILURE_LIMIT
 
         self.addCleanup(cache.clear)
@@ -797,7 +803,9 @@ class AuthOnboardingRBACFlowTests(TestCase):
         self.assertEqual(res_aren_dash.status_code, status.HTTP_403_FORBIDDEN)
 
         # Client exporting their contract excel
-        res_excel = self.client_raw.get(f"/api/v1/client/contracts/{self.contract.id}/export/excel/")
+        res_excel = self.client_raw.get(
+            f"/api/v1/client/contracts/{self.contract.id}/export/excel/"
+        )
         self.assertEqual(res_excel.status_code, status.HTTP_200_OK)
         self.assertEqual(
             res_excel.get("Content-Type"),
@@ -805,9 +813,6 @@ class AuthOnboardingRBACFlowTests(TestCase):
         )
 
     def test_telegram_auth_duplicate_username_collision_safe(self):
-        import urllib.parse
-        import json
-        from django.test import override_settings
 
         # Existing user already holds username="XushboqovG"
         User.objects.create_user(
@@ -817,12 +822,14 @@ class AuthOnboardingRBACFlowTests(TestCase):
         )
 
         # New Telegram user with different telegram_id=1318702560 ALSO has username="XushboqovG"
-        init_data = make_tg_init_data({
-            "id": 1318702560,
-            "first_name": "G'AYRATJON",
-            "last_name": "",
-            "username": "XushboqovG",
-        })
+        init_data = make_tg_init_data(
+            {
+                "id": 1318702560,
+                "first_name": "G'AYRATJON",
+                "last_name": "",
+                "username": "XushboqovG",
+            }
+        )
 
         client = APIClient()
         res = client.get(
@@ -835,14 +842,12 @@ class AuthOnboardingRBACFlowTests(TestCase):
         self.assertEqual(new_user.username, "XushboqovG_1318702560")
 
 
-from django.test import override_settings
-
-
 @override_settings(SUPERADMIN_TELEGRAM_IDS=[777000111])
 class SuperadminDashboardAPITests(TestCase):
     def setUp(self):
-        from django.utils import timezone
         from datetime import timedelta
+
+        from django.utils import timezone
 
         self.now = timezone.now()
         self.superadmin_tg_id = 777000111
@@ -901,7 +906,9 @@ class SuperadminDashboardAPITests(TestCase):
             self.assertEqual(api_client.get("/api/v1/superadmin/settings/").status_code, 403)
             self.assertEqual(api_client.get("/api/v1/superadmin/requests/").status_code, 403)
             self.assertEqual(
-                api_client.post(f"/api/v1/superadmin/arendators/{self.free_arendator.id}/toggle-freeze/").status_code,
+                api_client.post(
+                    f"/api/v1/superadmin/arendators/{self.free_arendator.id}/toggle-freeze/"
+                ).status_code,
                 403,
             )
 
@@ -909,17 +916,17 @@ class SuperadminDashboardAPITests(TestCase):
         self.assertEqual(self.client_super.get("/api/v1/superadmin/settings/").status_code, 200)
 
     def test_superadmin_auto_recognition_via_env_and_auth_telegram(self):
-        import urllib.parse
-        import json
         from django.test import override_settings
 
         new_super_tg_id = 555666777
-        init_data = make_tg_init_data({
-            "id": new_super_tg_id,
-            "first_name": "Boss",
-            "last_name": "Admin",
-            "username": "boss_carenda",
-        })
+        init_data = make_tg_init_data(
+            {
+                "id": new_super_tg_id,
+                "first_name": "Boss",
+                "last_name": "Admin",
+                "username": "boss_carenda",
+            }
+        )
 
         anon = APIClient()
         with override_settings(SUPERADMIN_TELEGRAM_IDS=[new_super_tg_id]):
@@ -1039,5 +1046,3 @@ class SuperadminDashboardAPITests(TestCase):
         self.assertFalse(self.ijarachi.is_onboarded)
         self.assertFalse(self.ijarachi.is_registered)
         self.assertIsNone(self.ijarachi.linked_arendator)
-
-

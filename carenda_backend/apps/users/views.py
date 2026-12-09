@@ -1,19 +1,20 @@
 import asyncio
-from datetime import timedelta
 import logging
 import re
+from datetime import timedelta
 
 from django.conf import settings
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.fleet.models import Contract, Driver, normalize_phone
+from apps.fleet.models import Contract, Driver
 from apps.fleet.services import invalidate_tenant_cache
 from apps.users.authentication import TelegramWebAppAuthentication
 from apps.users.models import (
@@ -25,27 +26,14 @@ from apps.users.models import (
     is_superadmin_telegram_id,
 )
 from apps.users.permissions import (
-    IsActiveSubscriptionOrTrial,
-    IsArendator,
     IsArendatorOnly,
-    IsIjarachi,
-    IsIjarachiOnly,
     IsOnboarded,
     IsSuperAdmin,
     IsSuperAdminOnly,
 )
-from apps.users.throttling import (
-    CODE_ATTEMPTS_BLOCKED_MESSAGE,
-    AuthRateThrottle,
-    InviteCodeRateThrottle,
-    SensitiveActionThrottle,
-    code_attempts_blocked,
-    register_code_failure,
-)
 from apps.users.serializers import (
     PaymentSettingsSerializer,
     PaymentSettingsUpdateSerializer,
-    SubscriptionRequestCreateSerializer,
     SubscriptionRequestSerializer,
     SubscriptionSettingsSerializer,
     SubscriptionSettingsUpdateSerializer,
@@ -57,6 +45,13 @@ from apps.users.services import (
     grant_arendator_subscription,
     process_subscription_approval,
     process_subscription_rejection,
+)
+from apps.users.throttling import (
+    CODE_ATTEMPTS_BLOCKED_MESSAGE,
+    AuthRateThrottle,
+    InviteCodeRateThrottle,
+    code_attempts_blocked,
+    register_code_failure,
 )
 
 logger = logging.getLogger(__name__)
@@ -102,9 +97,17 @@ class MeAPIView(APIView):
 
         if "default_annual_percent" in validated_data:
             user_role = (user.role or "").lower()
-            if user_role not in (User.RoleChoices.ARENDATOR, "owner", User.RoleChoices.SUPERADMIN) and not user.is_superadmin:
+            if (
+                user_role not in (User.RoleChoices.ARENDATOR, "owner", User.RoleChoices.SUPERADMIN)
+                and not user.is_superadmin
+            ):
                 return Response(
-                    {"error": "Faqat arendator (rahbar) standart foiz stavkasini o'zgartirishi mumkin."},
+                    {
+                        "error": (
+                            "Faqat arendator (rahbar) standart foiz stavkasini o'zgartirishi "
+                            "mumkin."
+                        )
+                    },
                     status=status.HTTP_403_FORBIDDEN,
                 )
             target_owner = user.tenant_owner
@@ -152,10 +155,8 @@ def notify_admins_of_subscription_request(sub_request: SubscriptionRequest) -> b
         f"👤 <b>Mijoz:</b> {user.full_name or user.username} (@{user.username or 'mavjud emas'})\n"
         f"📱 <b>Telefon:</b> {user.phone or 'kiritilmagan'}\n"
         f"🔑 <b>Arendator kodi:</b> <code>{user.tenant_code or '—'}</code>\n"
-        f"📦 <b>Tarif:</b> <b>{plan_name}</b>\n"
-        f"💰 <b>Summa:</b> <b>{amount_str} UZS</b>\n"
-        f"📝 <b>Izoh:</b> {sub_request.note or 'Kiritilmagan'}\n"
-        f"📅 <b>Vaqt:</b> {created_str}\n\n"
+        f"📦 <b>Tarif:</b> <b>{plan_name}</b>\n💰 <b>Summa:</b> <b>{amount_str} UZS</b>\n"
+        f"📝 <b>Izoh:</b> {sub_request.note or 'Kiritilmagan'}\n📅 <b>Vaqt:</b> {created_str}\n\n"
         "<i>To'lov kelib tushganini tekshirib, quyidagi tugmalar orqali tasdiqlang:</i>"
     )
 
@@ -190,15 +191,17 @@ def notify_admins_of_subscription_request(sub_request: SubscriptionRequest) -> b
                         reply_markup=keyboard,
                     )
                 except Exception as ex:
-                    logger.warning("Failed to send subscription alert to admin %s: %s", aid, ex)
+                    logger.warning(
+                        "Failed to send subscription alert to admin %s: %s", aid, ex, exc_info=True
+                    )
             return True
         finally:
             await bot.session.close()
 
     try:
         return asyncio.run(_send())
-    except Exception as e:
-        logger.error("Error sending subscription admin alerts: %s", e)
+    except Exception:
+        logger.exception("Error sending subscription admin alerts")
         return False
 
 
@@ -253,7 +256,10 @@ class SubscriptionRequestAPIView(APIView):
         if pending:
             return Response(
                 {
-                    "detail": "Sizda allaqachon ko'rib chiqilayotgan obuna so'rovi mavjud. Iltimos, admin tasdiqlashini kuting.",
+                    "detail": (
+                        "Sizda allaqachon ko'rib chiqilayotgan obuna so'rovi mavjud. "
+                        "Iltimos, admin tasdiqlashini kuting."
+                    ),
                     "pending_request": SubscriptionRequestSerializer(pending).data,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -305,7 +311,10 @@ class SubscriptionStatusAPIView(APIView):
         target_expiry = (
             owner.subscription_expires_at
             if plan_code == "standard"
-            else (owner.trial_ends_at or (owner.date_joined + timedelta(days=settings_obj.free_duration_days)))
+            else (
+                owner.trial_ends_at
+                or (owner.date_joined + timedelta(days=settings_obj.free_duration_days))
+            )
         )
         remaining_days = (
             max(0, (target_expiry - now).days)
@@ -316,26 +325,32 @@ class SubscriptionStatusAPIView(APIView):
         active_contracts_count = owner.contracts.filter(is_active=True).count()
         can_create, cannot_reason = owner.check_can_create_contract()
 
-        return Response({
-            "plan": plan_code,
-            "plan_label": plan_label,
-            "is_active": owner.is_subscription_active,
-            "is_frozen": owner.is_frozen,
-            "trial_ends_at": owner.trial_ends_at,
-            "subscription_expires_at": owner.subscription_expires_at,
-            "expires_at": target_expiry,
-            "remaining_days": remaining_days,
-            "contracts_count": active_contracts_count,
-            "active_contracts_count": active_contracts_count,
-            "max_contracts": settings_obj.free_max_contracts if plan_code == "free" else 9999,
-            "can_create_contract": can_create,
-            "cannot_create_reason": cannot_reason,
-            "standart_price": settings_obj.standart_price,
-            "cars_count": owner.cars.count(),
-            "cars_limit": owner.cars_limit,
-            "settings": SubscriptionSettingsSerializer(settings_obj, context={"request": request}).data,
-            "pending_request": SubscriptionRequestSerializer(pending).data if pending else None,
-        })
+        return Response(
+            {
+                "plan": plan_code,
+                "plan_label": plan_label,
+                "is_active": owner.is_subscription_active,
+                "is_frozen": owner.is_frozen,
+                "trial_ends_at": owner.trial_ends_at,
+                "subscription_expires_at": owner.subscription_expires_at,
+                "expires_at": target_expiry,
+                "remaining_days": remaining_days,
+                "contracts_count": active_contracts_count,
+                "active_contracts_count": active_contracts_count,
+                "max_contracts": settings_obj.free_max_contracts if plan_code == "free" else 9999,
+                "can_create_contract": can_create,
+                "cannot_create_reason": cannot_reason,
+                "standart_price": settings_obj.standart_price,
+                "cars_count": owner.cars.count(),
+                "cars_limit": owner.cars_limit,
+                "settings": SubscriptionSettingsSerializer(
+                    settings_obj, context={"request": request}
+                ).data,
+                "pending_request": SubscriptionRequestSerializer(pending).data
+                if pending
+                else None,
+            }
+        )
 
 
 class TelegramAuthAPIView(APIView):
@@ -343,6 +358,7 @@ class TelegramAuthAPIView(APIView):
     Dedicated endpoint for Telegram Mini App authentication.
     Returns the authenticated user's current status and onboarding state.
     """
+
     permission_classes = [AllowAny]
     throttle_classes = [AuthRateThrottle]
 
@@ -357,7 +373,7 @@ class TelegramAuthAPIView(APIView):
                     res = auth._validate_telegram_init_data(init_data)
                     if res:
                         user = res[0]
-                except Exception as e:
+                except AuthenticationFailed as e:
                     return Response({"detail": str(e)}, status=status.HTTP_401_UNAUTHORIZED)
 
         if not user or not user.is_authenticated:
@@ -366,13 +382,14 @@ class TelegramAuthAPIView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        if is_superadmin_telegram_id(getattr(user, "telegram_id", None)):
-            if not (user.is_superuser and user.is_staff and user.is_onboarded):
-                user.is_superuser = True
-                user.is_staff = True
-                user.is_onboarded = True
-                user.is_registered = True
-                user.save(update_fields=["is_superuser", "is_staff", "is_onboarded", "is_registered"])
+        if is_superadmin_telegram_id(getattr(user, "telegram_id", None)) and not (
+            user.is_superuser and user.is_staff and user.is_onboarded
+        ):
+            user.is_superuser = True
+            user.is_staff = True
+            user.is_onboarded = True
+            user.is_registered = True
+            user.save(update_fields=["is_superuser", "is_staff", "is_onboarded", "is_registered"])
 
         return Response(UserMeSerializer(user).data, status=status.HTTP_200_OK)
 
@@ -396,13 +413,10 @@ def _find_contract_or_arendator_by_code(raw_code: str):
         )
         if contract:
             return contract, contract.owner
-        arendator = (
-            User.objects.filter(
-                Q(tenant_code__iexact=code) | Q(invite_code__iexact=code),
-                role=User.RoleChoices.ARENDATOR,
-            )
-            .first()
-        )
+        arendator = User.objects.filter(
+            Q(tenant_code__iexact=code) | Q(invite_code__iexact=code),
+            role=User.RoleChoices.ARENDATOR,
+        ).first()
         if arendator:
             return None, arendator
     return None, None
@@ -414,6 +428,7 @@ class VerifyInviteCodeAPIView(APIView):
     Accepts: {"code": "CR4829"} (or {"invite_code": "..."}).
     Returns 200 with metadata if valid, or 400 with exact Uzbek error message if invalid.
     """
+
     authentication_classes = []
     permission_classes = [AllowAny]
     throttle_classes = [InviteCodeRateThrottle]
@@ -458,7 +473,9 @@ class VerifyInviteCodeAPIView(APIView):
         return Response(
             {
                 "valid": False,
-                "detail": "Kiritilgan maxsus kod xato! Iltimos, arendatoringizdan to'g'ri kodni so'rang.",
+                "detail": (
+                    "Kiritilgan maxsus kod xato! Iltimos, arendatoringizdan to'g'ri kodni so'rang."
+                ),
             },
             status=status.HTTP_400_BAD_REQUEST,
         )
@@ -469,20 +486,30 @@ class CompleteOnboardingAPIView(APIView):
     Completes user onboarding by setting role, saving verified phone,
     and linking Ijarachi to their Arendator/Contract.
     """
+
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
         user = request.user
         if getattr(user, "is_onboarded", False) and getattr(user, "is_registered", False):
             return Response(
-                {"detail": "Foydalanuvchi allaqachon ro'yxatdan o'tgan va rolni o'zgartirib bo'lmaydi."},
+                {
+                    "detail": (
+                        "Foydalanuvchi allaqachon ro'yxatdan o'tgan va rolni o'zgartirib "
+                        "bo'lmaydi."
+                    )
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         role = str(request.data.get("role") or "").strip().lower()
         if role not in (User.RoleChoices.ARENDATOR, User.RoleChoices.IJARACHI, "user", "owner"):
             return Response(
-                {"detail": "Noto'g'ri rol tanlandi. Iltimos, 'arendator' yoki 'ijarachi' tanlang."},
+                {
+                    "detail": (
+                        "Noto'g'ri rol tanlandi. Iltimos, 'arendator' yoki 'ijarachi' tanlang."
+                    )
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if role == "owner":
@@ -490,7 +517,9 @@ class CompleteOnboardingAPIView(APIView):
         elif role == "user":
             role = User.RoleChoices.IJARACHI
 
-        raw_phone = str(request.data.get("phone_number") or request.data.get("phone") or "").strip()
+        raw_phone = str(
+            request.data.get("phone_number") or request.data.get("phone") or ""
+        ).strip()
         digits = re.sub(r"\D", "", raw_phone)
         if len(digits) < 9:
             return Response(
@@ -498,9 +527,10 @@ class CompleteOnboardingAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         formatted_phone = format_uzbek_phone(raw_phone)
-        normalized_incoming = normalize_phone(raw_phone)
 
-        invite_code = str(request.data.get("invite_code") or request.data.get("code") or "").strip().upper()
+        invite_code = (
+            str(request.data.get("invite_code") or request.data.get("code") or "").strip().upper()
+        )
         full_name = str(request.data.get("full_name") or "").strip()
 
         if role == User.RoleChoices.IJARACHI:
@@ -533,7 +563,10 @@ class CompleteOnboardingAPIView(APIView):
                 return Response(
                     {
                         "valid": False,
-                        "detail": "Kiritilgan maxsus kod xato! Iltimos, arendatoringizdan to'g'ri kodni so'rang.",
+                        "detail": (
+                            "Kiritilgan maxsus kod xato! Iltimos, arendatoringizdan to'g'ri kodni "
+                            "so'rang."
+                        ),
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
@@ -546,7 +579,11 @@ class CompleteOnboardingAPIView(APIView):
                     if not contract.driver.phone:
                         contract.driver.phone = formatted_phone
                     contract.driver.save(update_fields=["user", "phone"])
-                if not User.objects.filter(invite_code__iexact=contract.invite_code).exclude(pk=user.pk).exists():
+                if (
+                    not User.objects.filter(invite_code__iexact=contract.invite_code)
+                    .exclude(pk=user.pk)
+                    .exists()
+                ):
                     user.invite_code = contract.invite_code
             # With only an arendator code, the driver record is linked by the bot once the
             # user shares a Telegram-verified contact (save_user_phone); the phone typed here
@@ -554,7 +591,7 @@ class CompleteOnboardingAPIView(APIView):
 
             user.role = User.RoleChoices.IJARACHI
 
-        else: # Arendator
+        else:  # Arendator
             user.role = User.RoleChoices.ARENDATOR
             user.linked_arendator = None
             user.parent_owner = None
@@ -578,20 +615,29 @@ class LogoutAPIView(APIView):
     Accessible without requiring authentication so that expired tokens or
     network errors never block users from logging out.
     """
+
     permission_classes = [AllowAny]
 
     def post(self, request):
         user = getattr(request, "user", None)
         if user and getattr(user, "is_authenticated", False):
             try:
-                invalidate_tenant_cache(getattr(user, "id", None), getattr(user, "telegram_id", None))
+                invalidate_tenant_cache(
+                    getattr(user, "id", None), getattr(user, "telegram_id", None)
+                )
             except Exception as e:
-                logger.warning("Failed to invalidate cache on logout for user %s: %s", user.id, e)
+                logger.warning(
+                    "Failed to invalidate cache on logout for user %s: %s",
+                    user.id,
+                    e,
+                    exc_info=True,
+                )
             try:
                 from django.contrib.auth import logout as django_logout
+
                 django_logout(request)
             except Exception:
-                pass
+                logger.warning("Session logout failed", exc_info=True)
 
         return Response(
             {"detail": "Muvaffaqiyatli chiqildi.", "success": True},
@@ -604,6 +650,7 @@ class SwitchRoleAPIView(APIView):
     Allows a user who mistakenly selected the wrong role or wishes to reset onboarding
     to reset their onboarding and role state safely, so they can re-select arendator or ijarachi.
     """
+
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -614,14 +661,20 @@ class SwitchRoleAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # If user is an arendator and has active contracts with real clients, block destructive switch
+        # If user is an arendator and has active contracts with real clients,
+        # block the destructive switch
         from apps.fleet.models import Contract
+
         if user.role == User.RoleChoices.ARENDATOR:
             active_contracts_count = Contract.objects.filter(owner=user, is_active=True).count()
             if active_contracts_count > 0:
                 return Response(
                     {
-                        "detail": f"Sizda {active_contracts_count} ta faol shartnoma mavjud bo'lgani sababli rolni bekor qilib bo'lmaydi. Avval shartnomalarni yopishingiz lozim."
+                        "detail": (
+                            f"Sizda {active_contracts_count} ta faol shartnoma mavjud "
+                            "bo'lgani sababli "
+                            "rolni bekor qilib bo'lmaydi. Avval shartnomalarni yopishingiz lozim."
+                        )
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
@@ -631,29 +684,41 @@ class SwitchRoleAPIView(APIView):
         user.linked_arendator = None
         user.parent_owner = None
         user.invite_code = None
-        user.save(update_fields=["is_onboarded", "is_registered", "linked_arendator", "parent_owner", "invite_code"])
+        user.save(
+            update_fields=[
+                "is_onboarded",
+                "is_registered",
+                "linked_arendator",
+                "parent_owner",
+                "invite_code",
+            ]
+        )
 
         invalidate_tenant_cache(user.id, getattr(user, "telegram_id", None))
 
         return Response(
             {
-                "detail": "Rol muvaffaqiyatli bekor qilindi. Boshlang'ich rol tanlash sahifasiga o'tishingiz mumkin.",
+                "detail": (
+                    "Rol muvaffaqiyatli bekor qilindi. Boshlang'ich rol tanlash sahifasiga "
+                    "o'tishingiz mumkin."
+                ),
                 "success": True,
             },
             status=status.HTTP_200_OK,
         )
 
 
-
 # =============================================================================
 # Superadmin Endpoints (Protected strictly by IsSuperAdmin)
 # =============================================================================
+
 
 class SuperadminArendatorsAPIView(APIView):
     """
     Lists all Arendators (lessors) with top KPI metrics, search, and status filter.
     GET /api/superadmin/arendators/?search=...&filter=all|standard|free|expired|frozen
     """
+
     permission_classes = [IsAuthenticated, IsSuperAdmin]
 
     def get(self, request):
@@ -671,7 +736,8 @@ class SuperadminArendatorsAPIView(APIView):
         )
 
         # Compute global KPIs across all registered Arendators and platform stats
-        from apps.fleet.models import Car, Contract, Driver
+        from apps.fleet.models import Car, Contract
+
         total_cars = Car.objects.count()
         total_contracts = Contract.objects.count()
         active_contracts = Contract.objects.filter(is_active=True).count()
@@ -726,26 +792,39 @@ class SuperadminArendatorsAPIView(APIView):
                 if search_q not in haystack:
                     continue
 
-            if filter_tab == "frozen" and not u.is_frozen:
-                continue
-            elif filter_tab == "expired" and (u.is_frozen or u.is_subscription_active):
+            if (
+                filter_tab == "frozen"
+                and not u.is_frozen
+                or filter_tab == "expired"
+                and (u.is_frozen or u.is_subscription_active)
+            ):
                 continue
             elif filter_tab == "standard":
                 p = (u.plan or "free").lower()
-                if u.is_frozen or not u.is_subscription_active or p not in ("standard", "basic", "pro"):
+                if (
+                    u.is_frozen
+                    or not u.is_subscription_active
+                    or p not in ("standard", "basic", "pro")
+                ):
                     continue
             elif filter_tab == "free":
                 p = (u.plan or "free").lower()
-                if u.is_frozen or not u.is_subscription_active or p in ("standard", "basic", "pro"):
+                if (
+                    u.is_frozen
+                    or not u.is_subscription_active
+                    or p in ("standard", "basic", "pro")
+                ):
                     continue
 
             filtered.append(u)
 
         serializer = SuperadminArendatorSerializer(filtered, many=True)
-        return Response({
-            "kpi": kpi,
-            "arendators": serializer.data,
-        })
+        return Response(
+            {
+                "kpi": kpi,
+                "arendators": serializer.data,
+            }
+        )
 
 
 class SuperadminToggleFreezeAPIView(APIView):
@@ -753,6 +832,7 @@ class SuperadminToggleFreezeAPIView(APIView):
     Freezes or unfreezes an Arendator account.
     POST /api/superadmin/arendators/<int:pk>/toggle-freeze/
     """
+
     permission_classes = [IsAuthenticated, IsSuperAdmin]
 
     def post(self, request, pk):
@@ -771,10 +851,12 @@ class SuperadminToggleFreezeAPIView(APIView):
             if target.is_frozen
             else f"▶️ {target.full_name or target.username} hisobi muzlatishdan chiqarildi."
         )
-        return Response({
-            "detail": msg,
-            "arendator": SuperadminArendatorSerializer(target).data,
-        })
+        return Response(
+            {
+                "detail": msg,
+                "arendator": SuperadminArendatorSerializer(target).data,
+            }
+        )
 
 
 class SuperadminToggleMonitoringAPIView(APIView):
@@ -782,6 +864,7 @@ class SuperadminToggleMonitoringAPIView(APIView):
     Toggles renter monitoring permission for an Arendator.
     POST /api/superadmin/arendators/<int:pk>/toggle-monitoring/
     """
+
     permission_classes = [IsAuthenticated, IsSuperAdmin]
 
     def post(self, request, pk):
@@ -795,10 +878,12 @@ class SuperadminToggleMonitoringAPIView(APIView):
             if target.can_monitor_renters
             else f"🚫 {target.full_name or target.username} uchun mijozlar monitoringi o'chirildi."
         )
-        return Response({
-            "detail": msg,
-            "arendator": SuperadminArendatorSerializer(target).data,
-        })
+        return Response(
+            {
+                "detail": msg,
+                "arendator": SuperadminArendatorSerializer(target).data,
+            }
+        )
 
 
 class SuperadminGrantSubscriptionAPIView(APIView):
@@ -806,6 +891,7 @@ class SuperadminGrantSubscriptionAPIView(APIView):
     Activates or extends an Arendator's Standart subscription (+30 days by default).
     POST /api/superadmin/arendators/<int:pk>/grant-subscription/
     """
+
     permission_classes = [IsAuthenticated, IsSuperAdmin]
 
     def post(self, request, pk):
@@ -818,10 +904,12 @@ class SuperadminGrantSubscriptionAPIView(APIView):
             days = 30
 
         grant_arendator_subscription(user=target, days=days, plan_type="standard", notify=True)
-        return Response({
-            "detail": f"✅ Standart obuna {days} kunga muvaffaqiyatli faollashtirildi!",
-            "arendator": SuperadminArendatorSerializer(target).data,
-        })
+        return Response(
+            {
+                "detail": f"✅ Standart obuna {days} kunga muvaffaqiyatli faollashtirildi!",
+                "arendator": SuperadminArendatorSerializer(target).data,
+            }
+        )
 
 
 class SuperadminSettingsAPIView(APIView):
@@ -829,16 +917,21 @@ class SuperadminSettingsAPIView(APIView):
     Reads and updates global SubscriptionSettings (pricing, Paynet URL, Paynet QR, card info).
     GET / PUT / PATCH /api/superadmin/settings/
     """
+
     permission_classes = [IsAuthenticated, IsSuperAdmin]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request):
         settings_obj = SubscriptionSettings.get_settings()
-        return Response(SubscriptionSettingsSerializer(settings_obj, context={"request": request}).data)
+        return Response(
+            SubscriptionSettingsSerializer(settings_obj, context={"request": request}).data
+        )
 
     def patch(self, request):
         settings_obj = SubscriptionSettings.get_settings()
-        serializer = SubscriptionSettingsUpdateSerializer(settings_obj, data=request.data, partial=True)
+        serializer = SubscriptionSettingsUpdateSerializer(
+            settings_obj, data=request.data, partial=True
+        )
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         updated = serializer.save()
@@ -853,6 +946,7 @@ class SuperadminSubscriptionRequestsAPIView(APIView):
     Lists incoming payment/subscription requests submitted by Arendators.
     GET /api/superadmin/requests/?status=pending|approved|rejected|all
     """
+
     permission_classes = [IsAuthenticated, IsSuperAdmin]
 
     def get(self, request):
@@ -869,21 +963,28 @@ class SuperadminApproveRequestAPIView(APIView):
     Approves a pending SubscriptionRequest from Superadmin Web UI.
     POST /api/superadmin/requests/<int:pk>/approve/
     """
+
     permission_classes = [IsAuthenticated, IsSuperAdmin]
 
     def post(self, request, pk):
         sub_req = get_object_or_404(SubscriptionRequest.objects.select_related("user"), pk=pk)
         if sub_req.status != SubscriptionRequest.Status.PENDING:
             return Response(
-                {"detail": f"Bu so'rov allaqachon ko'rib chiqilgan ({sub_req.get_status_display()})."},
+                {
+                    "detail": (
+                        f"Bu so'rov allaqachon ko'rib chiqilgan ({sub_req.get_status_display()})."
+                    )
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         reviewer = request.user.username or request.user.full_name or "Superadmin"
         process_subscription_approval(sub_request=sub_req, reviewer_label=reviewer)
-        return Response({
-            "detail": "✅ To'lov tasdiqlandi va Standart obuna (+30 kun) faollashtirildi!",
-            "request": SubscriptionRequestSerializer(sub_req).data,
-        })
+        return Response(
+            {
+                "detail": "✅ To'lov tasdiqlandi va Standart obuna (+30 kun) faollashtirildi!",
+                "request": SubscriptionRequestSerializer(sub_req).data,
+            }
+        )
 
 
 class SuperadminRejectRequestAPIView(APIView):
@@ -891,22 +992,29 @@ class SuperadminRejectRequestAPIView(APIView):
     Rejects a pending SubscriptionRequest from Superadmin Web UI.
     POST /api/superadmin/requests/<int:pk>/reject/
     """
+
     permission_classes = [IsAuthenticated, IsSuperAdmin]
 
     def post(self, request, pk):
         sub_req = get_object_or_404(SubscriptionRequest.objects.select_related("user"), pk=pk)
         if sub_req.status != SubscriptionRequest.Status.PENDING:
             return Response(
-                {"detail": f"Bu so'rov allaqachon ko'rib chiqilgan ({sub_req.get_status_display()})."},
+                {
+                    "detail": (
+                        f"Bu so'rov allaqachon ko'rib chiqilgan ({sub_req.get_status_display()})."
+                    )
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         reason = str(request.data.get("reason") or "").strip()
         reviewer = request.user.username or request.user.full_name or "Superadmin"
         process_subscription_rejection(sub_request=sub_req, reviewer_label=reviewer, reason=reason)
-        return Response({
-            "detail": "❌ To'lov so'rovi rad etildi.",
-            "request": SubscriptionRequestSerializer(sub_req).data,
-        })
+        return Response(
+            {
+                "detail": "❌ To'lov so'rovi rad etildi.",
+                "request": SubscriptionRequestSerializer(sub_req).data,
+            }
+        )
 
 
 class SuperadminTriggerNotificationsAPIView(APIView):
@@ -915,6 +1023,7 @@ class SuperadminTriggerNotificationsAPIView(APIView):
     Strictly protected by IsAuthenticated and IsSuperAdminOnly.
     POST /api/superadmin/trigger-notifications/
     """
+
     permission_classes = [IsAuthenticated, IsSuperAdminOnly]
 
     def post(self, request):
@@ -922,10 +1031,13 @@ class SuperadminTriggerNotificationsAPIView(APIView):
             send_daily_overdue_alerts_task,
             send_payment_notifications,
         )
+
         arendator_alerts = send_daily_overdue_alerts_task()
         ijarachi_alerts = send_payment_notifications()
-        return Response({
-            "detail": "Bildirishnoma yuborish vazifasi muvaffaqiyatli bajarildi.",
-            "arendator_alerts_sent": arendator_alerts,
-            "ijarachi_alerts_sent": ijarachi_alerts,
-        })
+        return Response(
+            {
+                "detail": "Bildirishnoma yuborish vazifasi muvaffaqiyatli bajarildi.",
+                "arendator_alerts_sent": arendator_alerts,
+                "ijarachi_alerts_sent": ijarachi_alerts,
+            }
+        )

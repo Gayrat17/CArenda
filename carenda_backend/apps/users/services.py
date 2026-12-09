@@ -1,5 +1,6 @@
-from datetime import timedelta
 import logging
+from datetime import timedelta
+
 from django.conf import settings
 from django.utils import timezone
 
@@ -32,7 +33,9 @@ def grant_arendator_subscription(
     new_expires = base_time + timedelta(days=days)
     user.subscription_expires_at = new_expires
     user.expires_at = new_expires
-    user.save(update_fields=["plan", "cars_limit", "is_frozen", "subscription_expires_at", "expires_at"])
+    user.save(
+        update_fields=["plan", "cars_limit", "is_frozen", "subscription_expires_at", "expires_at"]
+    )
 
     invalidate_tenant_cache(user.id, user.telegram_id)
 
@@ -40,7 +43,9 @@ def grant_arendator_subscription(
         bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", None)
         if bot_token and bot_token != "dev_bot_token_123456":
             import asyncio
+
             from aiogram import Bot
+
             from apps.bot.handlers import get_miniapp_inline_keyboard
 
             plan_name = "Standart" if user.plan == "standard" else "Pro (Premium)"
@@ -67,12 +72,14 @@ def grant_arendator_subscription(
             try:
                 asyncio.run(_send())
             except Exception as e:
-                logger.warning("Failed to notify user of subscription grant: %s", e)
+                logger.warning("Failed to notify user of subscription grant: %s", e, exc_info=True)
 
     return user
 
 
-def _claim_pending_request(sub_request: SubscriptionRequest, new_status: str, admin_note: str) -> bool:
+def _claim_pending_request(
+    sub_request: SubscriptionRequest, new_status: str, admin_note: str
+) -> bool:
     """
     Atomically moves a request out of PENDING. Only one caller can win, so a double tap,
     two admins, or the bot and the web panel acting at once cannot grant the subscription twice.
@@ -132,13 +139,15 @@ def process_subscription_rejection(
         bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", None)
         if bot_token and bot_token != "dev_bot_token_123456":
             import asyncio
+
             from aiogram import Bot
 
             plan_name = sub_request.get_plan_type_display()
             msg = (
                 f"❌ <b>Obuna to'lovi tasdiqlanmadi</b>\n\n"
-                f"Sizning <b>{plan_name}</b> tarifi uchun yuborgan to'lov so'rovingiz tasdiqlanmadi.\n"
-                f"Iltimos, to'lov muvaffaqiyatli amalga oshganini tekshiring yoki administrator bilan bog'laning."
+                f"Sizning <b>{plan_name}</b> tarifi uchun yuborgan to'lov so'rovingiz "
+                "tasdiqlanmadi.\nIltimos, to'lov muvaffaqiyatli amalga oshganini tekshiring yoki "
+                "administrator bilan bog'laning."
             )
 
             async def _send():
@@ -155,6 +164,8 @@ def process_subscription_rejection(
             try:
                 asyncio.run(_send())
             except Exception as e:
-                logger.warning("Failed to notify user of subscription rejection: %s", e)
+                logger.warning(
+                    "Failed to notify user of subscription rejection: %s", e, exc_info=True
+                )
 
     return True

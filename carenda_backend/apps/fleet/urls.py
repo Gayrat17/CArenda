@@ -4,6 +4,8 @@ from apps.fleet.views import (
     BootstrapAPIView,
     CarDetailAPIView,
     CarListCreateAPIView,
+    ClientContractExcelExportAPIView,
+    ClientDashboardAPIView,
     ContractCalculateAPIView,
     ContractCloseAPIView,
     ContractDetailAPIView,
@@ -17,43 +19,48 @@ from apps.fleet.views import (
     PaymentPayAPIView,
     PaymentPostponeAPIView,
     UserScheduleAPIView,
-    ClientDashboardAPIView,
-    ClientContractExcelExportAPIView,
 )
 
 urlpatterns = [
     # Bootstrap (Single-request initialization)
     path("bootstrap/", BootstrapAPIView.as_view(), name="fleet-bootstrap"),
-
     # Dashboard
     path("dashboard/", DashboardAPIView.as_view(), name="fleet-dashboard"),
-
     # Excel Export
     path("export/excel/", ExportExcelAPIView.as_view(), name="fleet-export-excel"),
-
     # Cars
     path("cars/", CarListCreateAPIView.as_view(), name="fleet-cars-list-create"),
     path("cars/<int:pk>/", CarDetailAPIView.as_view(), name="fleet-car-detail"),
-
     # Drivers
     path("drivers/", DriverListCreateAPIView.as_view(), name="fleet-drivers-list-create"),
     path("drivers/<int:pk>/", DriverDetailAPIView.as_view(), name="fleet-driver-detail"),
-
     # Contracts
-    path("contracts/calculate/", ContractCalculateAPIView.as_view(), name="fleet-contract-calculate"),
+    path(
+        "contracts/calculate/", ContractCalculateAPIView.as_view(), name="fleet-contract-calculate"
+    ),
     path("contracts/", ContractListCreateAPIView.as_view(), name="fleet-contracts-list-create"),
     path("contracts/<int:pk>/", ContractDetailAPIView.as_view(), name="fleet-contract-detail"),
     path("contracts/<int:pk>/close/", ContractCloseAPIView.as_view(), name="fleet-contract-close"),
-    path("contracts/<int:pk>/export/excel/", ContractExcelExportAPIView.as_view(), name="fleet-contract-export-excel"),
-
+    path(
+        "contracts/<int:pk>/export/excel/",
+        ContractExcelExportAPIView.as_view(),
+        name="fleet-contract-export-excel",
+    ),
     # Payments
     path("payments/overdue/", OverduePaymentsAPIView.as_view(), name="fleet-payments-overdue"),
     path("payments/<int:pk>/pay/", PaymentPayAPIView.as_view(), name="fleet-payment-pay"),
-    path("payments/<int:pk>/postpone/", PaymentPostponeAPIView.as_view(), name="fleet-payment-postpone"),
-
+    path(
+        "payments/<int:pk>/postpone/",
+        PaymentPostponeAPIView.as_view(),
+        name="fleet-payment-postpone",
+    ),
     # Client / User (Driver) Read-only Schedule & Dedicated Dashboard
     path("my-schedule/", UserScheduleAPIView.as_view(), name="my-schedule"),
     path("client/my-contracts/", UserScheduleAPIView.as_view(), name="client-my-contracts"),
     path("client/dashboard/", ClientDashboardAPIView.as_view(), name="client-dashboard"),
-    path("client/contracts/<int:pk>/export/excel/", ClientContractExcelExportAPIView.as_view(), name="client-contract-export-excel"),
+    path(
+        "client/contracts/<int:pk>/export/excel/",
+        ClientContractExcelExportAPIView.as_view(),
+        name="client-contract-export-excel",
+    ),
 ]

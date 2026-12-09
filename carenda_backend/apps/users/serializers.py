@@ -90,9 +90,7 @@ class UserMeSerializer(serializers.ModelSerializer):
     def get_parent_owner_name(self, obj: User) -> str | None:
         if obj.parent_owner:
             return (
-                obj.parent_owner.full_name
-                or obj.parent_owner.username
-                or str(obj.parent_owner.id)
+                obj.parent_owner.full_name or obj.parent_owner.username or str(obj.parent_owner.id)
             )
         return None
 
@@ -141,6 +139,7 @@ class UserMeSerializer(serializers.ModelSerializer):
         if owner.is_frozen:
             return 0
         from django.utils import timezone
+
         now = timezone.now()
         target = owner.subscription_expires_at or owner.trial_ends_at or owner.expires_at
         if not target or now > target:
@@ -339,6 +338,7 @@ class SuperadminArendatorSerializer(serializers.ModelSerializer):
         """Expiry as a local (Tashkent) calendar date "YYYY-MM-DD"; a raw UTC datetime
         was rendered verbatim in the superadmin lessor list."""
         from django.utils import timezone
+
         target = self._expires_at(obj)
         return timezone.localtime(target).date().isoformat() if target else None
 
@@ -351,6 +351,7 @@ class SuperadminArendatorSerializer(serializers.ModelSerializer):
 
     def get_days_delta(self, obj: User) -> int:
         from django.utils import timezone
+
         target = self._expires_at(obj)
         if not target:
             return 0

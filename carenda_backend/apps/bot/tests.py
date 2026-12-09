@@ -1,18 +1,14 @@
 from unittest.mock import AsyncMock, MagicMock
 
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 
 from apps.bot.handlers import (
     RegistrationStates,
-    find_owner_by_code,
     get_client_miniapp_inline_keyboard,
     get_contact_request_keyboard,
-    get_existing_user,
     get_main_reply_keyboard,
     get_miniapp_inline_keyboard,
-    get_phone_kb,
     get_role_selection_keyboard,
-    get_webapp_kb,
     handle_choose_owner,
     handle_choose_user,
     handle_contact,
@@ -20,8 +16,6 @@ from apps.bot.handlers import (
     handle_start,
     handle_user_contact,
     handle_user_tenant_code,
-    match_and_register_user_driver,
-    register_owner_user,
 )
 from apps.fleet.models import Driver
 from apps.users.models import User, UserSetting
@@ -70,9 +64,7 @@ class BotDualOnboardingTests(TestCase):
         message.answer.assert_called_once()
         args, kwargs = message.answer.call_args
         self.assertIn("telefon raqamingizni tasdiqlang", args[0].lower())
-        self.assertEqual(
-            await state.get_state(), RegistrationStates.waiting_for_owner_phone.state
-        )
+        self.assertEqual(await state.get_state(), RegistrationStates.waiting_for_owner_phone.state)
         reply_markup = kwargs.get("reply_markup")
         self.assertIsNotNone(reply_markup)
         buttons = [b.text for row in reply_markup.keyboard for b in row]
@@ -102,7 +94,8 @@ class BotDualOnboardingTests(TestCase):
         # First call removes any leftover reply keyboard
         self.assertGreaterEqual(message.answer.call_count, 2)
         clean_call_kwargs = message.answer.call_args_list[0][1]
-        from aiogram.types import ReplyKeyboardRemove, InlineKeyboardMarkup
+        from aiogram.types import InlineKeyboardMarkup, ReplyKeyboardRemove
+
         self.assertIsInstance(clean_call_kwargs.get("reply_markup"), ReplyKeyboardRemove)
 
         # Second call is welcome banner with Inline WebApp keyboard
@@ -136,9 +129,14 @@ class BotDualOnboardingTests(TestCase):
         await handle_start(message, state)
 
         self.assertGreaterEqual(message.answer.call_count, 2)
-        from aiogram.types import ReplyKeyboardRemove, InlineKeyboardMarkup
-        self.assertIsInstance(message.answer.call_args_list[0][1].get("reply_markup"), ReplyKeyboardRemove)
-        self.assertIsInstance(message.answer.call_args_list[1][1].get("reply_markup"), InlineKeyboardMarkup)
+        from aiogram.types import InlineKeyboardMarkup, ReplyKeyboardRemove
+
+        self.assertIsInstance(
+            message.answer.call_args_list[0][1].get("reply_markup"), ReplyKeyboardRemove
+        )
+        self.assertIsInstance(
+            message.answer.call_args_list[1][1].get("reply_markup"), InlineKeyboardMarkup
+        )
 
     async def test_owner_onboarding_flow(self):
         state = MockFSMContext()
@@ -154,6 +152,9 @@ class BotDualOnboardingTests(TestCase):
 
         # Step 2: User shares contact
         contact_mock = MagicMock()
+        contact_mock.user_id = (
+            self.tg_user_mock.id
+        )  # the share-phone button sends the sender's own id
         contact_mock.phone_number = "998901234567"
         message_contact = MagicMock()
         message_contact.from_user = self.tg_user_mock
@@ -179,9 +180,14 @@ class BotDualOnboardingTests(TestCase):
 
         # ReplyKeyboard removed and inline WebApp sent
         self.assertGreaterEqual(message_contact.answer.call_count, 2)
-        from aiogram.types import ReplyKeyboardRemove, InlineKeyboardMarkup
-        self.assertIsInstance(message_contact.answer.call_args_list[0][1].get("reply_markup"), ReplyKeyboardRemove)
-        self.assertIsInstance(message_contact.answer.call_args_list[1][1].get("reply_markup"), InlineKeyboardMarkup)
+        from aiogram.types import InlineKeyboardMarkup, ReplyKeyboardRemove
+
+        self.assertIsInstance(
+            message_contact.answer.call_args_list[0][1].get("reply_markup"), ReplyKeyboardRemove
+        )
+        self.assertIsInstance(
+            message_contact.answer.call_args_list[1][1].get("reply_markup"), InlineKeyboardMarkup
+        )
 
     async def test_user_driver_onboarding_flow_success(self):
         # Setup: Owner and pre-registered Driver in DB
@@ -226,6 +232,9 @@ class BotDualOnboardingTests(TestCase):
 
         # Step 3: Share phone matching the pre-registered driver
         contact_mock = MagicMock()
+        contact_mock.user_id = (
+            self.tg_user_mock.id
+        )  # the share-phone button sends the sender's own id
         contact_mock.phone_number = "998905554433"  # normalized match
         msg_phone = MagicMock()
         msg_phone.from_user = self.tg_user_mock
@@ -261,9 +270,7 @@ class BotDualOnboardingTests(TestCase):
         await handle_user_tenant_code(msg, state)
 
         msg.answer.assert_called_once()
-        self.assertIn(
-            "Bunday kodli arendator topilmadi", msg.answer.call_args[0][0]
-        )
+        self.assertIn("Bunday kodli arendator topilmadi", msg.answer.call_args[0][0])
         # Still in waiting_for_tenant_code state
         self.assertEqual(
             await state.get_state(),
@@ -289,6 +296,9 @@ class BotDualOnboardingTests(TestCase):
         await state.update_data(target_owner_id=owner.id)
 
         contact_mock = MagicMock()
+        contact_mock.user_id = (
+            self.tg_user_mock.id
+        )  # the share-phone button sends the sender's own id
         contact_mock.phone_number = "998979999999"  # Does not match driver
         msg = MagicMock()
         msg.from_user = self.tg_user_mock
@@ -298,13 +308,9 @@ class BotDualOnboardingTests(TestCase):
         await handle_user_contact(msg, state)
 
         msg.answer.assert_called_once()
-        self.assertIn(
-            "Bazada bunday foydalanuvchi yo'q", msg.answer.call_args[0][0]
-        )
+        self.assertIn("Bazada bunday foydalanuvchi yo'q", msg.answer.call_args[0][0])
         # Should not create user
-        user_exists = await User.objects.filter(
-            telegram_id=111222333
-        ).aexists()
+        user_exists = await User.objects.filter(telegram_id=111222333).aexists()
         self.assertFalse(user_exists)
 
     async def test_general_contact_saves_phone_and_clears_reply_keyboard(self):
@@ -333,12 +339,17 @@ class BotDualOnboardingTests(TestCase):
 
         # ReplyKeyboardRemove must be sent to destroy bottom keyboard
         self.assertEqual(message.answer.call_count, 2)
-        from aiogram.types import ReplyKeyboardRemove, InlineKeyboardMarkup
-        self.assertIsInstance(message.answer.call_args_list[0][1].get("reply_markup"), ReplyKeyboardRemove)
+        from aiogram.types import InlineKeyboardMarkup, ReplyKeyboardRemove
+
+        self.assertIsInstance(
+            message.answer.call_args_list[0][1].get("reply_markup"), ReplyKeyboardRemove
+        )
         self.assertIn("qabul qilindi", message.answer.call_args_list[0][0][0])
 
         # Inline WebApp button must be sent
-        self.assertIsInstance(message.answer.call_args_list[1][1].get("reply_markup"), InlineKeyboardMarkup)
+        self.assertIsInstance(
+            message.answer.call_args_list[1][1].get("reply_markup"), InlineKeyboardMarkup
+        )
 
     def test_keyboards_structure(self):
         role_kb = get_role_selection_keyboard()
@@ -362,11 +373,13 @@ class BotDualOnboardingTests(TestCase):
 
     async def test_contract_code_ijarachi_onboarding_and_fallbacks(self):
         from decimal import Decimal
-        from django.utils import timezone
+
         from asgiref.sync import sync_to_async
+        from django.utils import timezone
+
+        from apps.bot.handlers import handle_fallback_text, handle_user_phone_non_contact
         from apps.fleet.models import Car
         from apps.fleet.services import create_contract_service
-        from apps.bot.handlers import handle_fallback_text, handle_user_phone_non_contact
 
         owner = await User.objects.acreate(
             username="owner_contract_test",
@@ -447,9 +460,46 @@ class BotDualOnboardingTests(TestCase):
 
         self.assertIsNone(await state.get_state())
         self.assertEqual(msg_good_contact.answer.call_count, 2)
-        self.assertIn("Muvaffaqiyatli yakunlandi".lower(), msg_good_contact.answer.call_args_list[0][0][0].lower())
+        self.assertIn(
+            "Muvaffaqiyatli yakunlandi".lower(),
+            msg_good_contact.answer.call_args_list[0][0][0].lower(),
+        )
         kb_call = msg_good_contact.answer.call_args_list[1][1]["reply_markup"]
         self.assertTrue(kb_call.inline_keyboard[0][0].web_app.url.endswith("/client"))
+
+    async def test_contact_without_user_id_cannot_claim_a_driver(self):
+        """A contact card with no user_id (owner hides their number, or isn't on Telegram)
+        carries an unverified phone: it must not link the matching driver to the sender."""
+        from apps.bot.handlers import handle_general_contact, is_own_contact
+
+        owner = await User.objects.acreate(
+            username="victim_owner",
+            telegram_id=555000111,
+            role=User.RoleChoices.ARENDATOR,
+            is_onboarded=True,
+            is_registered=True,
+            phone="+998900000001",
+        )
+        driver = await Driver.objects.acreate(
+            owner=owner, full_name="Victim Driver", phone="+998907770011"
+        )
+
+        for user_id in (None, 999999999):
+            contact = MagicMock(spec=["phone_number", "user_id"])
+            contact.phone_number = "998907770011"
+            contact.user_id = user_id
+            msg = MagicMock()
+            msg.from_user = self.tg_user_mock
+            msg.contact = contact
+            msg.answer = AsyncMock()
+            self.assertFalse(is_own_contact(msg))
+
+            await handle_general_contact(msg, MockFSMContext())
+
+            self.assertIn("o'zingizning telefon raqamingizni", msg.answer.call_args[0][0])
+            await driver.arefresh_from_db()
+            self.assertIsNone(driver.user_id)
+        self.assertFalse(await User.objects.filter(telegram_id=self.tg_user_mock.id).aexists())
 
     async def test_general_contact_does_not_bypass_unfinished_webapp_onboarding(self):
         from apps.bot.handlers import handle_general_contact
@@ -482,6 +532,7 @@ class BotDualOnboardingTests(TestCase):
 
     async def test_admin_command_access_control(self):
         from django.test import override_settings
+
         from apps.bot.handlers import handle_admin_command
 
         msg_unauth = MagicMock()
@@ -508,7 +559,8 @@ class IjarachiPaymentNotificationTests(TestCase):
     def setUp(self):
         from datetime import date
         from decimal import Decimal
-        from apps.fleet.models import Car, Contract, Payment
+
+        from apps.fleet.models import Car
         from apps.fleet.services import create_contract_service
 
         self.today = date(2026, 4, 10)
@@ -568,6 +620,7 @@ class IjarachiPaymentNotificationTests(TestCase):
     async def test_7_days_before_sends_once_and_silent_on_days_6_to_1(self):
         from datetime import timedelta
         from decimal import Decimal
+
         from apps.bot.services import send_ijarachi_payment_notifications
 
         await self.p1.arefresh_from_db()
@@ -608,6 +661,7 @@ class IjarachiPaymentNotificationTests(TestCase):
 
     async def test_due_date_today_and_same_day_deduplication(self):
         from datetime import date
+
         from apps.bot.services import send_ijarachi_payment_notifications
 
         bot = MagicMock()
@@ -632,7 +686,9 @@ class IjarachiPaymentNotificationTests(TestCase):
     async def test_overdue_marks_status_sends_daily_and_stops_when_paid(self):
         from datetime import date
         from decimal import Decimal
+
         from asgiref.sync import sync_to_async
+
         from apps.bot.services import send_ijarachi_payment_notifications
         from apps.fleet.models import Payment
         from apps.fleet.services import record_payment_service
@@ -681,7 +737,9 @@ class IjarachiPaymentNotificationTests(TestCase):
     async def test_postpone_clears_overdue_and_stops_notifications(self):
         from datetime import date
         from unittest.mock import patch
+
         from asgiref.sync import sync_to_async
+
         from apps.bot.services import send_ijarachi_payment_notifications
         from apps.fleet.models import Payment
         from apps.fleet.services import postpone_contract_payments_service
@@ -706,7 +764,9 @@ class IjarachiPaymentNotificationTests(TestCase):
 
         # No overdue alert on following day
         bot.send_message.reset_mock()
-        self.assertEqual(await send_ijarachi_payment_notifications(bot, today=date(2026, 4, 20)), 0)
+        self.assertEqual(
+            await send_ijarachi_payment_notifications(bot, today=date(2026, 4, 20)), 0
+        )
         bot.send_message.assert_not_called()
 
         # Re-qualifies cleanly for 7-days-before alert on 2026-05-03
@@ -716,6 +776,7 @@ class IjarachiPaymentNotificationTests(TestCase):
     async def test_excludes_frozen_owner_closed_contract_paid_and_unonboarded(self):
         from datetime import date
         from decimal import Decimal
+
         from apps.bot.services import send_ijarachi_payment_notifications
         from apps.fleet.models import Payment
 
@@ -768,16 +829,15 @@ class IjarachiPaymentNotificationTests(TestCase):
         self.assertEqual(await send_ijarachi_payment_notifications(bot, today=due_day), 0)
 
 
-from django.test import TransactionTestCase
-
-
 class IjarachiCeleryTaskTests(TransactionTestCase):
     def test_celery_beat_schedule_and_send_payment_notifications_task(self):
         from datetime import date
         from decimal import Decimal
         from unittest.mock import patch
+
         from django.conf import settings
         from django.test import override_settings
+
         from apps.bot.tasks import send_payment_notifications
         from apps.fleet.models import Car
         from apps.fleet.services import create_contract_service
@@ -838,24 +898,25 @@ class IjarachiCeleryTaskTests(TransactionTestCase):
         payment.expected_amount = Decimal("500.00")
         payment.save(update_fields=["due_date", "expected_amount"])
 
-        with override_settings(TELEGRAM_BOT_TOKEN="123456:TEST_TOKEN"):
-            with (
-                patch("apps.bot.tasks.Bot") as mock_bot_cls,
-                patch("apps.bot.services.timezone.localdate", return_value=today),
-            ):
-                bot_inst = mock_bot_cls.return_value
-                bot_inst.send_message = AsyncMock()
-                bot_inst.session = MagicMock()
-                bot_inst.session.close = AsyncMock()
+        with (
+            override_settings(TELEGRAM_BOT_TOKEN="123456:TEST_TOKEN"),
+            patch("apps.bot.tasks.Bot") as mock_bot_cls,
+            patch("apps.bot.services.timezone.localdate", return_value=today),
+        ):
+            bot_inst = mock_bot_cls.return_value
+            bot_inst.send_message = AsyncMock()
+            bot_inst.session = MagicMock()
+            bot_inst.session.close = AsyncMock()
 
-                result = send_payment_notifications()
-                self.assertEqual(result, 1)
-                bot_inst.send_message.assert_called_once()
+            result = send_payment_notifications()
+            self.assertEqual(result, 1)
+            bot_inst.send_message.assert_called_once()
 
 
 class ArendatorOverdueAlertDedupTests(TestCase):
     def setUp(self):
         from datetime import timedelta
+
         from django.utils import timezone
 
         IjarachiPaymentNotificationTests.setUp(self)

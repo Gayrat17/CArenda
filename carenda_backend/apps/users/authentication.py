@@ -42,17 +42,18 @@ class TelegramWebAppAuthentication(BaseAuthentication):
         dev_tg_id_header = request.headers.get("X-Dev-Telegram-Id")
 
         # Local development fallback when DEBUG=True
-        if settings.DEBUG:
-            if (
-                auth_header in ("tma dev", "tma dev ", "Bearer tma dev")
-                or auth_header.startswith("tma dev")
-                or dev_tg_id_header
+        if settings.DEBUG and (
+            auth_header in ("tma dev", "tma dev ", "Bearer tma dev")
+            or auth_header.startswith("tma dev")
+            or dev_tg_id_header
+        ):
+            # Requests arriving through a Cloudflare tunnel come from the internet,
+            # where an unsigned dev login would let anyone act as any user.
+            if not getattr(settings, "DEV_AUTH_ENABLED", True) or request.headers.get(
+                "Cf-Connecting-Ip"
             ):
-                # Requests arriving through a Cloudflare tunnel come from the internet,
-                # where an unsigned dev login would let anyone act as any user.
-                if not getattr(settings, "DEV_AUTH_ENABLED", True) or request.headers.get("Cf-Connecting-Ip"):
-                    raise AuthenticationFailed("Dev autentifikatsiya bu muhitda o'chirilgan.")
-                return self._get_or_create_dev_user(dev_tg_id_header)
+                raise AuthenticationFailed("Dev autentifikatsiya bu muhitda o'chirilgan.")
+            return self._get_or_create_dev_user(dev_tg_id_header)
 
         if not auth_header:
             return None
@@ -84,16 +85,8 @@ class TelegramWebAppAuthentication(BaseAuthentication):
         if cached_user is not None:
             return (cached_user, None)
 
-        username = (
-            "demo_arendator"
-            if dev_tg_id == 999999999
-            else f"dev_tenant_{dev_tg_id}"
-        )
-        full_name = (
-            "Demo Arendator"
-            if dev_tg_id == 999999999
-            else f"Dev Tenant {dev_tg_id}"
-        )
+        username = "demo_arendator" if dev_tg_id == 999999999 else f"dev_tenant_{dev_tg_id}"
+        full_name = "Demo Arendator" if dev_tg_id == 999999999 else f"Dev Tenant {dev_tg_id}"
 
         safe_username = resolve_unique_username(username, dev_tg_id)
         try:
@@ -121,10 +114,12 @@ class TelegramWebAppAuthentication(BaseAuthentication):
             if user.full_name != full_name:
                 user.full_name = full_name
                 updated = True
-            if user.username != username:
-                if not User.objects.filter(username=username).exclude(pk=user.pk).exists():
-                    user.username = username
-                    updated = True
+            if (
+                user.username != username
+                and not User.objects.filter(username=username).exclude(pk=user.pk).exists()
+            ):
+                user.username = username
+                updated = True
             if not user.is_onboarded:
                 user.is_onboarded = True
                 updated = True
@@ -133,7 +128,15 @@ class TelegramWebAppAuthentication(BaseAuthentication):
                 user.phone_number = "+998901234567"
                 updated = True
             if updated:
-                user.save(update_fields=["full_name", "username", "is_onboarded", "phone", "phone_number"])
+                user.save(
+                    update_fields=[
+                        "full_name",
+                        "username",
+                        "is_onboarded",
+                        "phone",
+                        "phone_number",
+                    ]
+                )
 
         UserSetting.objects.get_or_create(owner=user)
         user = User.objects.select_related("settings", "parent_owner").get(pk=user.pk)
@@ -142,11 +145,9 @@ class TelegramWebAppAuthentication(BaseAuthentication):
 
     def _validate_telegram_init_data(self, init_data_raw: str):
         try:
-            parsed_items = urllib.parse.parse_qsl(
-                init_data_raw, keep_blank_values=True
-            )
-        except Exception as e:
-            raise AuthenticationFailed(f"Invalid initData format: {e}")
+            parsed_items = urllib.parse.parse_qsl(init_data_raw, keep_blank_values=True)
+        except (TypeError, ValueError) as e:
+            raise AuthenticationFailed(f"Invalid initData format: {e}") from e
 
         data_dict = dict(parsed_items)
         received_hash = data_dict.get("hash")
@@ -154,16 +155,12 @@ class TelegramWebAppAuthentication(BaseAuthentication):
             raise AuthenticationFailed("Invalid Telegram initData: hash missing")
 
         # Sort all keys except hash alphabetically
-        data_check_pairs = [
-            (k, v) for k, v in parsed_items if k != "hash"
-        ]
+        data_check_pairs = [(k, v) for k, v in parsed_items if k != "hash"]
         data_check_pairs.sort(key=lambda x: x[0])
         data_check_string = "\n".join(f"{k}={v}" for k, v in data_check_pairs)
 
         bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", "")
-        secret_key = hmac.new(
-            b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256
-        ).digest()
+        secret_key = hmac.new(b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256).digest()
         calculated_hash = hmac.new(
             secret_key, data_check_string.encode("utf-8"), hashlib.sha256
         ).hexdigest()
@@ -184,7 +181,9 @@ class TelegramWebAppAuthentication(BaseAuthentication):
         max_age = getattr(settings, "TELEGRAM_INIT_DATA_MAX_AGE", 3600)
         if max_age > 0:
             if now_ts - auth_date > max_age:
-                raise AuthenticationFailed("Telegram initData has expired (replay attack protection)")
+                raise AuthenticationFailed(
+                    "Telegram initData has expired (replay attack protection)"
+                )
             if auth_date - now_ts > 120:
                 raise AuthenticationFailed("Telegram initData auth_date is in the future")
 
@@ -194,8 +193,8 @@ class TelegramWebAppAuthentication(BaseAuthentication):
 
         try:
             user_data = json.loads(user_raw)
-        except Exception:
-            raise AuthenticationFailed("Invalid JSON in Telegram user field")
+        except (TypeError, ValueError) as e:
+            raise AuthenticationFailed("Invalid JSON in Telegram user field") from e
 
         telegram_id = user_data.get("id")
         if not telegram_id:
@@ -213,6 +212,7 @@ class TelegramWebAppAuthentication(BaseAuthentication):
 
         # Auto-registration on first login (role: owner, 60-day free trial)
         from apps.users.models import SubscriptionSettings
+
         sub_settings = SubscriptionSettings.get_settings()
         trial_end = timezone.now() + timedelta(days=sub_settings.free_duration_days)
 
@@ -256,10 +256,13 @@ class TelegramWebAppAuthentication(BaseAuthentication):
         if not created:
             fields_to_update = []
             raw_tg_username = user_data.get("username")
-            if raw_tg_username and user.username != raw_tg_username:
-                if not User.objects.filter(username=raw_tg_username).exclude(pk=user.pk).exists():
-                    user.username = raw_tg_username
-                    fields_to_update.append("username")
+            if (
+                raw_tg_username
+                and user.username != raw_tg_username
+                and not User.objects.filter(username=raw_tg_username).exclude(pk=user.pk).exists()
+            ):
+                user.username = raw_tg_username
+                fields_to_update.append("username")
             if full_name and user.full_name != full_name:
                 user.full_name = full_name
                 fields_to_update.append("full_name")

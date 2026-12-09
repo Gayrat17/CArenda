@@ -1,10 +1,14 @@
 import asyncio
+import logging
+
 from aiogram import Bot
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
 from apps.bot.services import send_daily_overdue_notifications
 from apps.bot.tasks import send_daily_overdue_alerts_task
+
+logger = logging.getLogger(__name__)
 
 
 async def execute_send():
@@ -17,7 +21,10 @@ async def execute_send():
 
 
 class Command(BaseCommand):
-    help = "Manually sends overdue payment notifications to all active tenants (directly or via Celery)."
+    help = (
+        "Manually sends overdue payment notifications to all active tenants (directly or via "
+        "Celery)."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -33,15 +40,20 @@ class Command(BaseCommand):
             try:
                 task = send_daily_overdue_alerts_task.delay()
                 from apps.bot.tasks import send_payment_notifications
+
                 client_task = send_payment_notifications.delay()
                 self.stdout.write(
                     self.style.SUCCESS(
-                        f"Tasks queued successfully: arendator={task.id}, ijarachi={client_task.id}"
+                        f"Tasks queued successfully: arendator={task.id}, "
+                        f"ijarachi={client_task.id}"
                     )
                 )
                 return
             except Exception as e:
-                self.stdout.write(self.style.WARNING(f"Celery queue failed ({e}), falling back to direct run..."))
+                logger.warning("Celery queue failed, running directly", exc_info=True)
+                self.stdout.write(
+                    self.style.WARNING(f"Celery queue failed ({e}), falling back to direct run...")
+                )
 
         self.stdout.write("Checking and dispatching overdue alerts to tenants...")
         count = asyncio.run(execute_send())

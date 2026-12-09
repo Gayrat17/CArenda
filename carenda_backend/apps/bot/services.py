@@ -24,7 +24,6 @@ def get_webapp_url() -> str:
     falling back to settings.WEBAPP_URL.
     """
     try:
-        from pathlib import Path
         import re
 
         env_file = settings.BASE_DIR / ".env"
@@ -33,10 +32,9 @@ def get_webapp_url() -> str:
             m = re.search(r"^WEBAPP_URL=['\"]?([^'\"\s]+)['\"]?", content, re.MULTILINE)
             if m and m.group(1).startswith("https://"):
                 return m.group(1).strip()
-    except Exception:
-        pass
+    except (OSError, ValueError):
+        logger.debug("Could not read WEBAPP_URL from .env", exc_info=True)
     return getattr(settings, "WEBAPP_URL", "http://localhost:3000")
-
 
 
 def build_overdue_summary_text(owner: User) -> str | None:
@@ -60,9 +58,7 @@ def build_overdue_summary_text(owner: User) -> str | None:
     if not overdue_qs.exists():
         return None
 
-    lines = [
-        "🚨 <b>Diqqat! To'lovi kechikkan / bugungi to'lovlar mavjud:</b>\n"
-    ]
+    lines = ["🚨 <b>Diqqat! To'lovi kechikkan / bugungi to'lovlar mavjud:</b>\n"]
 
     total_overdue = Decimal("0.00")
     for idx, p in enumerate(overdue_qs, start=1):
@@ -123,31 +119,39 @@ def format_ijarachi_payment_notification(
             return None
         return (
             "7days",
-            f"🔔 Eslatma!\n\n"
-            f"Hurmatli {client_name}, {car_model} ({car_plate}) avtomobili uchun navbatdagi to'lov sanasiga 7 kun qoldi.\n\n"
-            f"📅 To'lov sanasi: {payment.due_date}\n"
-            f"💵 To'lov summasi: ${remaining_str}\n"
-            f"👤 Arendator: {arendator_name} ({arendator_phone})",
+            (
+                f"🔔 Eslatma!\n\n"
+                f"Hurmatli {client_name}, {car_model} ({car_plate}) avtomobili uchun navbatdagi "
+                "to'lov sanasiga 7 kun qoldi.\n\n"
+                f"📅 To'lov sanasi: {payment.due_date}\n💵 To'lov summasi: ${remaining_str}\n"
+                f"👤 Arendator: {arendator_name} ({arendator_phone})"
+            ),
         )
 
     if payment.due_date == target_today:
         return (
             "today",
-            f"📅 Bugun to'lov kuni!\n\n"
-            f"Hurmatli {client_name}, bugun {car_model} ({car_plate}) avtomobili uchun oylik to'lovni amalga oshirish kuni.\n\n"
-            f"💵 To'lanishi kerak: ${remaining_str}\n"
-            f"👤 Arendator: {arendator_name} ({arendator_phone})",
+            (
+                f"📅 Bugun to'lov kuni!\n\n"
+                f"Hurmatli {client_name}, bugun {car_model} ({car_plate}) avtomobili uchun oylik "
+                "to'lovni amalga oshirish kuni.\n\n"
+                f"💵 To'lanishi kerak: ${remaining_str}\n"
+                f"👤 Arendator: {arendator_name} ({arendator_phone})"
+            ),
         )
 
     if payment.due_date < target_today:
         overdue_days = (target_today - payment.due_date).days
         return (
             "overdue",
-            f"⚠️ To'lov muddati o'tib ketdi!\n\n"
-            f"Hurmatli {client_name}, {car_model} ({car_plate}) avtomobili uchun {payment.due_date} sanadagi to'lovingiz {overdue_days} kunga kechikmoqda.\n\n"
-            f"❗ Qarzdorlik summasi: ${remaining_str}\n"
-            f"Iltimos, to'lovni tezroq amalga oshiring!\n"
-            f"👤 Arendator: {arendator_name} ({arendator_phone})",
+            (
+                f"⚠️ To'lov muddati o'tib ketdi!\n\n"
+                f"Hurmatli {client_name}, {car_model} ({car_plate}) avtomobili uchun "
+                f"{payment.due_date} sanadagi to'lovingiz {overdue_days} kunga kechikmoqda.\n\n"
+                f"❗ Qarzdorlik summasi: ${remaining_str}\n"
+                f"Iltimos, to'lovni tezroq amalga oshiring!\n"
+                f"👤 Arendator: {arendator_name} ({arendator_phone})"
+            ),
         )
 
     return None
@@ -189,9 +193,7 @@ def collect_ijarachi_payment_notifications(today: date | None = None) -> list[di
     for payment in payments_qs:
         driver_user = payment.contract.driver.user
         driver_phone = (
-            getattr(driver_user, "phone_number", None)
-            or getattr(driver_user, "phone", None)
-            or ""
+            getattr(driver_user, "phone_number", None) or getattr(driver_user, "phone", None) or ""
         ).strip()
         if not driver_phone:
             continue
@@ -257,9 +259,7 @@ def _release_payment_notification_sync(
         update_kwargs = {"last_notified_date": prev_date}
         if unmark_7days:
             update_kwargs["notified_7days_before"] = False
-        Payment.objects.filter(id=payment_id, last_notified_date=today).update(
-            **update_kwargs
-        )
+        Payment.objects.filter(id=payment_id, last_notified_date=today).update(**update_kwargs)
     finally:
         _close_idle_connections()
 
@@ -305,18 +305,17 @@ async def send_ijarachi_payment_notifications(
             )
             sent_count += 1
             await asyncio.sleep(0.05)
-        except Exception as e:
+        except Exception:
             await _release_payment_notification_sync(
                 item["payment_id"],
                 target_today,
                 item["prev_last_notified_date"],
                 is_7days,
             )
-            logger.error(
-                "Failed to send Ijarachi notification for payment %s to %s: %s",
+            logger.exception(
+                "Failed to send Ijarachi notification for payment %s to %s",
                 item["payment_id"],
                 item["telegram_id"],
-                e,
             )
 
     return sent_count
@@ -324,7 +323,10 @@ async def send_ijarachi_payment_notifications(
 
 @sync_to_async
 def _claim_arendator_alert_sync(user_id: int, today: date) -> bool:
-    """Atomically marks today's alert as taken, so the Celery beat and runbot schedulers never both send it."""
+    """Atomically marks today's alert as taken.
+
+    The Celery beat and runbot schedulers therefore never both send it.
+    """
     try:
         return (
             User.objects.filter(pk=user_id)
@@ -401,11 +403,9 @@ async def send_arendator_overdue_notifications(bot: Bot, today: date | None = No
             )
             notified_count += 1
             await asyncio.sleep(0.05)
-        except Exception as e:
+        except Exception:
             await _release_arendator_alert_sync(user_id, today, prev_date)
-            logger.error(
-                f"Failed to send overdue notification to {telegram_id}: {e}"
-            )
+            logger.exception("Failed to send overdue notification to %s", telegram_id)
 
     return notified_count
 

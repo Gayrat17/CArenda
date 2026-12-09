@@ -1,4 +1,6 @@
+import asyncio
 import calendar
+import logging
 import re
 from datetime import date, timedelta
 from decimal import Decimal
@@ -11,7 +13,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.permissions import BasePermission, IsAuthenticated
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -20,6 +22,12 @@ from apps.fleet.excel import (
     generate_tenant_excel_report,
 )
 from apps.fleet.models import Car, Contract, Driver, Payment
+from apps.fleet.permissions import (
+    IsActiveSubscriptionOrTrial,
+    IsArendatorOnly,
+    IsIjarachiOnly,
+    IsOnboarded,
+)
 from apps.fleet.serializers import (
     CalculateContractSerializer,
     CarCreateUpdateSerializer,
@@ -42,19 +50,11 @@ from apps.fleet.services import (
     postpone_contract_payments_service,
     record_payment_service,
 )
-from apps.fleet.permissions import (
-    IsActiveSubscriptionOrTrial,
-    IsArendator,
-    IsArendatorOnly,
-    IsIjarachi,
-    IsIjarachiOnly,
-    IsOnboarded,
-    IsSuperAdmin,
-    IsSuperAdminOnly,
-)
-from apps.users.throttling import SensitiveActionThrottle
 from apps.users.models import User, UserSetting
 from apps.users.serializers import UserMeSerializer
+from apps.users.throttling import SensitiveActionThrottle
+
+logger = logging.getLogger(__name__)
 
 
 def get_dashboard_data_for_owner(owner, today=None):
@@ -87,9 +87,7 @@ def get_dashboard_data_for_owner(owner, today=None):
     completed_contracts_count = contract_stats["completed"] or 0
 
     # Financial totals across active contracts
-    active_payments = Payment.objects.filter(
-        contract__owner=owner, contract__is_active=True
-    )
+    active_payments = Payment.objects.filter(contract__owner=owner, contract__is_active=True)
     # Whole-contract and current-calendar-month totals in a single query
     start_of_month = date(today.year, today.month, 1)
     last_day = calendar.monthrange(today.year, today.month)[1]
@@ -103,10 +101,7 @@ def get_dashboard_data_for_owner(owner, today=None):
     )
     total_expected_usd = sums["expected"] or Decimal("0.00")
     total_collected_usd = sums["paid"] or Decimal("0.00")
-    total_remaining_usd = max(
-        Decimal("0.00"), total_expected_usd - total_collected_usd
-    )
-
+    total_remaining_usd = max(Decimal("0.00"), total_expected_usd - total_collected_usd)
 
     this_month_expected_usd = sums["month_expected"] or Decimal("0.00")
     this_month_collected_usd = sums["month_paid"] or Decimal("0.00")
@@ -116,7 +111,10 @@ def get_dashboard_data_for_owner(owner, today=None):
 
     if this_month_expected_usd > Decimal("0.00"):
         collection_rate = float(
-            min(Decimal("100.0"), (this_month_collected_usd / this_month_expected_usd) * Decimal("100.0"))
+            min(
+                Decimal("100.0"),
+                (this_month_collected_usd / this_month_expected_usd) * Decimal("100.0"),
+            )
         )
     else:
         collection_rate = 100.0 if this_month_collected_usd > Decimal("0.00") else 0.0
@@ -216,28 +214,23 @@ def get_dashboard_data_for_owner(owner, today=None):
         "available_cars": available_cars,
         "rented_cars": rented_cars,
         "maintenance_cars": maintenance_cars,
-
         # Contract KPIs
         "active_contracts_count": active_contracts_count,
         "completed_contracts_count": completed_contracts_count,
         "total_contracts_count": total_contracts_count,
-
         # Portfolio Financials
         "total_expected_usd": f"{total_expected_usd:.2f}",
         "total_collected_usd": f"{total_collected_usd:.2f}",
         "total_remaining_usd": f"{total_remaining_usd:.2f}",
-
         # Current Month Collection Rate
         "this_month_expected_usd": f"{this_month_expected_usd:.2f}",
         "this_month_collected_usd": f"{this_month_collected_usd:.2f}",
         "this_month_remaining_usd": f"{this_month_remaining_usd:.2f}",
         "this_month_collection_rate": round(collection_rate, 1),
-
         # Overdue stats & list
         "overdue_count": len(overdue_payments_data),
         "total_overdue_usd": f"{total_overdue_usd:.2f}",
         "overdue_payments": overdue_payments_data,
-
         # Upcoming stats & list (next 7 days)
         "upcoming_count": len(upcoming_payments_data),
         "total_upcoming_usd": f"{total_upcoming_usd:.2f}",
@@ -260,30 +253,22 @@ def get_cars_data_for_owner(owner):
         .prefetch_related(
             Prefetch(
                 "payments",
-                queryset=Payment.objects.filter(
-                    status__in=Payment.OPEN_STATUSES
-                ).order_by("due_date"),
+                queryset=Payment.objects.filter(status__in=Payment.OPEN_STATUSES).order_by(
+                    "due_date"
+                ),
                 to_attr="pending_payments",
             )
         ),
         to_attr="active_contracts_list",
     )
-    cars = (
-        owner.cars.all()
-        .order_by("-created_at")
-        .prefetch_related(active_contracts_prefetch)
-    )
+    cars = owner.cars.all().order_by("-created_at").prefetch_related(active_contracts_prefetch)
     serializer = CarListSerializer(cars, many=True)
     cache.set(cache_key, serializer.data, 60)
     return serializer.data
 
 
 def get_user_schedule_data(user):
-    driver = (
-        Driver.objects.filter(user=user)
-        .select_related("owner")
-        .first()
-    )
+    driver = Driver.objects.filter(user=user).select_related("owner").first()
     # Deliberately no matching on user.phone here: the web onboarding form stores the
     # phone as typed (unverified), so matching on it would let anyone with an arendator
     # code claim another renter's contract. Phone-based linking happens only in the bot
@@ -317,9 +302,7 @@ def get_user_schedule_data(user):
         payments_qs = c.payments.all().order_by("month_number")
         paid_total = sum(p.paid_amount for p in payments_qs)
         remaining_total = sum(p.remaining_amount for p in payments_qs)
-        next_p = payments_qs.filter(
-            status__in=Payment.OPEN_STATUSES
-        ).first()
+        next_p = payments_qs.filter(status__in=Payment.OPEN_STATUSES).first()
 
         payments_list = []
         for p in payments_qs:
@@ -359,16 +342,14 @@ def get_user_schedule_data(user):
                 "principal_amount": f"{c.principal_amount:.2f}",
                 "total_amount": f"{c.total_amount:.2f}",
                 "monthly_amount": f"{c.monthly_amount:.2f}",
-                "annual_percent": f"{int(round(c.annual_percent))}",
+                "annual_percent": f"{round(c.annual_percent)}",
                 "months_count": c.months_count,
                 "payment_day": c.payment_day,
                 "start_date": str(c.start_date),
                 "paid_total_usd": f"{paid_total:.2f}",
                 "remaining_total_usd": f"{remaining_total:.2f}",
                 "next_due_date": str(next_p.due_date) if next_p else None,
-                "next_due_amount": (
-                    f"{next_p.remaining_amount:.2f}" if next_p else None
-                ),
+                "next_due_amount": (f"{next_p.remaining_amount:.2f}" if next_p else None),
                 "payments": payments_list,
             }
         )
@@ -384,6 +365,7 @@ class BootstrapAPIView(APIView):
     - cars: cached owner cars list (or [] for user role)
     - user_schedule: driver's contracts and payment schedule (or null for owner role)
     """
+
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -434,7 +416,12 @@ class DashboardAPIView(APIView):
 
 
 class CarListCreateAPIView(APIView):
-    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly, IsActiveSubscriptionOrTrial]
+    permission_classes = [
+        IsAuthenticated,
+        IsOnboarded,
+        IsArendatorOnly,
+        IsActiveSubscriptionOrTrial,
+    ]
 
     def get(self, request):
         owner = request.user.tenant_owner
@@ -470,7 +457,12 @@ class CarListCreateAPIView(APIView):
 
 
 class CarDetailAPIView(APIView):
-    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly, IsActiveSubscriptionOrTrial]
+    permission_classes = [
+        IsAuthenticated,
+        IsOnboarded,
+        IsArendatorOnly,
+        IsActiveSubscriptionOrTrial,
+    ]
 
     def get_object(self, request, pk):
         owner = request.user.tenant_owner
@@ -484,7 +476,10 @@ class CarDetailAPIView(APIView):
         owner = request.user.tenant_owner
         if owner.is_frozen:
             return Response(
-                {"detail": "Hisobingiz muzlatilgan. Iltimos, obunani faollashtiring.", "code": "account_frozen"},
+                {
+                    "detail": "Hisobingiz muzlatilgan. Iltimos, obunani faollashtiring.",
+                    "code": "account_frozen",
+                },
                 status=status.HTTP_403_FORBIDDEN,
             )
         car = self.get_object(request, pk)
@@ -493,12 +488,16 @@ class CarDetailAPIView(APIView):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         new_status = serializer.validated_data.get("status")
-        if new_status and new_status != car.status:
-            if car.status == Car.Status.RENTED and car.contracts.filter(is_active=True).exists():
-                return Response(
-                    {"detail": "Faol shartnomasi bor avtomobil holatini o'zgartirib bo'lmaydi."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+        if (
+            new_status
+            and new_status != car.status
+            and car.status == Car.Status.RENTED
+            and car.contracts.filter(is_active=True).exists()
+        ):
+            return Response(
+                {"detail": "Faol shartnomasi bor avtomobil holatini o'zgartirib bo'lmaydi."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         if "plate_number" in serializer.validated_data:
             serializer.validated_data["plate_number"] = (
@@ -523,7 +522,12 @@ class CarDetailAPIView(APIView):
 
 
 class DriverListCreateAPIView(APIView):
-    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly, IsActiveSubscriptionOrTrial]
+    permission_classes = [
+        IsAuthenticated,
+        IsOnboarded,
+        IsArendatorOnly,
+        IsActiveSubscriptionOrTrial,
+    ]
 
     def get(self, request):
         owner = request.user.tenant_owner
@@ -541,7 +545,12 @@ class DriverListCreateAPIView(APIView):
 
 
 class DriverDetailAPIView(APIView):
-    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly, IsActiveSubscriptionOrTrial]
+    permission_classes = [
+        IsAuthenticated,
+        IsOnboarded,
+        IsArendatorOnly,
+        IsActiveSubscriptionOrTrial,
+    ]
 
     def get_object(self, request, pk):
         owner = request.user.tenant_owner
@@ -594,13 +603,20 @@ class ContractCalculateAPIView(APIView):
 
 
 class ContractListCreateAPIView(APIView):
-    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly, IsActiveSubscriptionOrTrial]
+    permission_classes = [
+        IsAuthenticated,
+        IsOnboarded,
+        IsArendatorOnly,
+        IsActiveSubscriptionOrTrial,
+    ]
 
     def get(self, request):
         owner = request.user.tenant_owner
-        qs = Contract.objects.filter(owner=owner).select_related(
-            "car", "driver"
-        ).order_by("-created_at")
+        qs = (
+            Contract.objects.filter(owner=owner)
+            .select_related("car", "driver")
+            .order_by("-created_at")
+        )
 
         is_active_param = request.query_params.get("is_active")
         if is_active_param is not None:
@@ -663,9 +679,7 @@ class ContractListCreateAPIView(APIView):
             msg = e.messages[0] if hasattr(e, "messages") else str(e)
             return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
 
-        return Response(
-            ContractDetailSerializer(contract).data, status=status.HTTP_201_CREATED
-        )
+        return Response(ContractDetailSerializer(contract).data, status=status.HTTP_201_CREATED)
 
 
 class ContractDetailAPIView(APIView):
@@ -682,13 +696,21 @@ class ContractDetailAPIView(APIView):
 
 
 class ContractCloseAPIView(APIView):
-    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly, IsActiveSubscriptionOrTrial]
+    permission_classes = [
+        IsAuthenticated,
+        IsOnboarded,
+        IsArendatorOnly,
+        IsActiveSubscriptionOrTrial,
+    ]
 
     def post(self, request, pk):
         owner = request.user.tenant_owner
         if owner.is_frozen:
             return Response(
-                {"detail": "Hisobingiz muzlatilgan. Iltimos, obunani faollashtiring.", "code": "account_frozen"},
+                {
+                    "detail": "Hisobingiz muzlatilgan. Iltimos, obunani faollashtiring.",
+                    "code": "account_frozen",
+                },
                 status=status.HTTP_403_FORBIDDEN,
             )
         contract = get_object_or_404(Contract, pk=pk, owner=owner)
@@ -752,14 +774,21 @@ class OverduePaymentsAPIView(APIView):
                     "days_overdue": max(0, days_overdue),
                     "comment": p.comment or "",
                     "can_pay": not has_prior_unpaid,
-                    "is_postponed": bool(p.is_postponed or "[1 oyga surildi]" in (p.comment or "")),
+                    "is_postponed": bool(
+                        p.is_postponed or "[1 oyga surildi]" in (p.comment or "")
+                    ),
                 }
             )
         return Response(results)
 
 
 class PaymentPayAPIView(APIView):
-    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly, IsActiveSubscriptionOrTrial]
+    permission_classes = [
+        IsAuthenticated,
+        IsOnboarded,
+        IsArendatorOnly,
+        IsActiveSubscriptionOrTrial,
+    ]
     throttle_classes = [SensitiveActionThrottle]
 
     def post(self, request, pk):
@@ -788,7 +817,12 @@ class PaymentPayAPIView(APIView):
 
 
 class PaymentPostponeAPIView(APIView):
-    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly, IsActiveSubscriptionOrTrial]
+    permission_classes = [
+        IsAuthenticated,
+        IsOnboarded,
+        IsArendatorOnly,
+        IsActiveSubscriptionOrTrial,
+    ]
     throttle_classes = [SensitiveActionThrottle]
 
     def post(self, request, pk):
@@ -826,15 +860,15 @@ class ExportExcelAPIView(APIView):
         filename = "carenda_hisobot.xlsx"
 
         sent_to_bot = False
-        send_to_bot = (
-            request.query_params.get("send_to_bot") in ("1", "true", "True")
-            or bool(request.user.telegram_id and "tma " in request.headers.get("Authorization", "").lower())
+        send_to_bot = request.query_params.get("send_to_bot") in ("1", "true", "True") or bool(
+            request.user.telegram_id and "tma " in request.headers.get("Authorization", "").lower()
         )
         if send_to_bot and request.user.telegram_id:
             bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", None)
             if bot_token and bot_token != "dev_bot_token_123456":
                 try:
                     import asyncio
+
                     from aiogram import Bot
                     from aiogram.types import BufferedInputFile
 
@@ -858,8 +892,7 @@ class ExportExcelAPIView(APIView):
 
                     sent_to_bot = bool(asyncio.run(_send_doc()))
                 except Exception as e:
-                    import logging
-                    logging.getLogger(__name__).warning("Failed to send tenant excel to bot: %s", e)
+                    logger.warning("Failed to send tenant excel to bot: %s", e, exc_info=True)
 
         response = HttpResponse(
             excel_bytes,
@@ -894,15 +927,15 @@ class ContractExcelExportAPIView(APIView):
         filename = f"shartnoma_{clean_plate}_{contract.id}.xlsx"
 
         sent_to_bot = False
-        send_to_bot = (
-            request.query_params.get("send_to_bot") in ("1", "true", "True")
-            or bool(request.user.telegram_id and "tma " in request.headers.get("Authorization", "").lower())
+        send_to_bot = request.query_params.get("send_to_bot") in ("1", "true", "True") or bool(
+            request.user.telegram_id and "tma " in request.headers.get("Authorization", "").lower()
         )
         if send_to_bot and request.user.telegram_id:
             bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", None)
             if bot_token and bot_token != "dev_bot_token_123456":
                 try:
                     import asyncio
+
                     from aiogram import Bot
                     from aiogram.types import BufferedInputFile
 
@@ -911,7 +944,8 @@ class ContractExcelExportAPIView(APIView):
                         try:
                             doc = BufferedInputFile(excel_bytes, filename=filename)
                             caption = (
-                                f"📄 <b>Shartnoma hisoboti:</b> {contract.car.name} ({contract.car.plate_number})\n"
+                                f"📄 <b>Shartnoma hisoboti:</b> {contract.car.name} "
+                                f"({contract.car.plate_number})\n"
                                 f"👤 Mijoz: <b>{contract.driver.full_name}</b>\n"
                                 f"📅 Boshlangan sana: <b>{contract.start_date}</b>"
                             )
@@ -927,8 +961,7 @@ class ContractExcelExportAPIView(APIView):
 
                     sent_to_bot = bool(asyncio.run(_send_doc()))
                 except Exception as e:
-                    import logging
-                    logging.getLogger(__name__).warning("Failed to send contract excel to bot: %s", e)
+                    logger.warning("Failed to send contract excel to bot: %s", e, exc_info=True)
 
         response = HttpResponse(
             excel_bytes,
@@ -942,8 +975,10 @@ class ContractExcelExportAPIView(APIView):
 
 class UserScheduleAPIView(APIView):
     """
-    Read-only endpoint for User/Ijarachi clients to see their leased car contracts and payment schedules.
+    Read-only endpoint for User/Ijarachi clients to see their leased car contracts and
+    payment schedules.
     """
+
     permission_classes = [IsAuthenticated, IsOnboarded, IsIjarachiOnly]
 
     def get(self, request):
@@ -960,8 +995,10 @@ class ClientDashboardAPIView(APIView):
     Returns:
     - client: basic identity (full_name, phone, telegram_id, is_onboarded)
     - contracts: list of contracts with car info, financials, and payment schedule
-    - summary: total_contracts, active_contracts, total_paid_usd, total_remaining_usd, next_payment info
+    - summary: total_contracts, active_contracts, total_paid_usd, total_remaining_usd,
+      next_payment info
     """
+
     permission_classes = [IsAuthenticated, IsOnboarded, IsIjarachiOnly]
 
     def get(self, request):
@@ -977,8 +1014,8 @@ class ClientDashboardAPIView(APIView):
             try:
                 total_paid += Decimal(str(c.get("paid_total_usd", "0.00")))
                 total_remaining += Decimal(str(c.get("remaining_total_usd", "0.00")))
-            except Exception:
-                pass
+            except (ArithmeticError, ValueError, TypeError):
+                logger.warning("Bad totals in schedule of contract %s", c.get("id"), exc_info=True)
 
             if not next_payment and c.get("next_due_date"):
                 payments = c.get("payments", [])
@@ -987,11 +1024,10 @@ class ClientDashboardAPIView(APIView):
                         due_date_str = p.get("due_date")
                         days_diff = 0
                         try:
-                            from datetime import date
                             due_d = date.fromisoformat(due_date_str)
                             days_diff = (due_d - today).days
-                        except Exception:
-                            pass
+                        except (TypeError, ValueError):
+                            logger.warning("Bad due date %r", due_date_str, exc_info=True)
                         next_payment = {
                             "contract_id": c.get("id"),
                             "car_name": c.get("car_name"),
@@ -1015,21 +1051,29 @@ class ClientDashboardAPIView(APIView):
             "phone": user.phone_number or user.phone or "",
             "telegram_id": user.telegram_id,
             "is_onboarded": getattr(user, "is_onboarded", True),
-            "invite_code": getattr(user, "invite_code", "") or (contracts[0].get("invite_code") if contracts else "") or getattr(user, "tenant_code", "") or "",
-            "renter_code": getattr(user, "invite_code", "") or (contracts[0].get("invite_code") if contracts else "") or getattr(user, "tenant_code", "") or "",
+            "invite_code": getattr(user, "invite_code", "")
+            or (contracts[0].get("invite_code") if contracts else "")
+            or getattr(user, "tenant_code", "")
+            or "",
+            "renter_code": getattr(user, "invite_code", "")
+            or (contracts[0].get("invite_code") if contracts else "")
+            or getattr(user, "tenant_code", "")
+            or "",
         }
 
-        return Response({
-            "client": client_data,
-            "contracts": contracts,
-            "summary": {
-                "total_contracts": len(contracts),
-                "active_contracts": len([c for c in contracts if c.get("is_active")]),
-                "total_paid_usd": f"{total_paid:.2f}",
-                "total_remaining_usd": f"{total_remaining:.2f}",
-                "next_payment": next_payment,
-            },
-        })
+        return Response(
+            {
+                "client": client_data,
+                "contracts": contracts,
+                "summary": {
+                    "total_contracts": len(contracts),
+                    "active_contracts": len([c for c in contracts if c.get("is_active")]),
+                    "total_paid_usd": f"{total_paid:.2f}",
+                    "total_remaining_usd": f"{total_remaining:.2f}",
+                    "next_payment": next_payment,
+                },
+            }
+        )
 
 
 class ClientContractExcelExportAPIView(APIView):
@@ -1037,6 +1081,7 @@ class ClientContractExcelExportAPIView(APIView):
     Allows an Ijarachi (client) to download their own contract payment schedule as an Excel file,
     or have it sent directly to their Telegram bot chat.
     """
+
     permission_classes = [IsAuthenticated, IsOnboarded, IsIjarachiOnly]
 
     def get(self, request, pk):
@@ -1058,9 +1103,8 @@ class ClientContractExcelExportAPIView(APIView):
         filename = f"shartnoma_{clean_plate}_{contract.id}.xlsx"
 
         sent_to_bot = False
-        send_to_bot = (
-            request.query_params.get("send_to_bot") in ("1", "true", "True")
-            or bool(request.user.telegram_id and "tma " in request.headers.get("Authorization", "").lower())
+        send_to_bot = request.query_params.get("send_to_bot") in ("1", "true", "True") or bool(
+            request.user.telegram_id and "tma " in request.headers.get("Authorization", "").lower()
         )
         if send_to_bot and request.user.telegram_id:
             bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", None)
@@ -1073,8 +1117,10 @@ class ClientContractExcelExportAPIView(APIView):
                     try:
                         input_file = BufferedInputFile(excel_bytes, filename=filename)
                         caption = (
-                            f"📄 <b>Shartnoma to'lov jadvali:</b> {contract.car.name} ({contract.car.plate_number})\n\n"
-                            f"🏢 Arendator: <b>{contract.owner.full_name or contract.owner.username}</b>\n"
+                            f"📄 <b>Shartnoma to'lov jadvali:</b> {contract.car.name} "
+                            f"({contract.car.plate_number})\n\n"
+                            "🏢 Arendator: "
+                            f"<b>{contract.owner.full_name or contract.owner.username}</b>\n"
                             f"👤 Mijoz: <b>{contract.driver.full_name}</b>\n"
                             f"💵 Oylik to'lov: <b>${contract.monthly_amount:.2f}</b>\n\n"
                             f"<i>Faylni yuklab olib, to'lovlar jadvalini ko'rishingiz mumkin.</i>"
@@ -1086,16 +1132,16 @@ class ClientContractExcelExportAPIView(APIView):
                             parse_mode="HTML",
                         )
                         return True
-                    except Exception as e:
-                        logger.error(f"Failed to send client contract excel to bot: {e}")
+                    except Exception:
+                        logger.exception("Failed to send client contract excel to bot")
                         return False
                     finally:
                         await bot.session.close()
 
                 try:
                     sent_to_bot = asyncio.run(_send())
-                except Exception as e:
-                    logger.error(f"Error executing bot async delivery: {e}")
+                except Exception:
+                    logger.exception("Error executing bot async delivery")
                     sent_to_bot = False
 
         response = HttpResponse(

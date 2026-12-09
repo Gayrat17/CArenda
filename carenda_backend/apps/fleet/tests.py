@@ -1,8 +1,8 @@
+import io
 from datetime import date, timedelta
 from decimal import Decimal
-import io
-import openpyxl
 
+import openpyxl
 from django.contrib.admin.sites import site
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -10,14 +10,12 @@ from django.test import Client, TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.fleet.admin import ContractAdmin
 from apps.fleet.models import Car, Contract, Driver, Payment
 from apps.fleet.services import (
     calculate_contract_totals,
     close_contract_service,
     create_car_service,
     create_contract_service,
-    postpone_contract_payments_service,
     record_payment_service,
 )
 from apps.users.models import User, UserSetting
@@ -56,13 +54,12 @@ class FleetModelTests(TestCase):
         self.assertEqual(self.car.default_price, Decimal("18000.00"))
 
     def test_car_unique_owner_plate_constraint(self):
-        with transaction.atomic():
-            with self.assertRaises(IntegrityError):
-                Car.objects.create(
-                    owner=self.owner,
-                    name="Another Tracker",
-                    plate_number="01T777TT",
-                )
+        with transaction.atomic(), self.assertRaises(IntegrityError):
+            Car.objects.create(
+                owner=self.owner,
+                name="Another Tracker",
+                plate_number="01T777TT",
+            )
 
         other_owner = User.objects.create_user(
             username="other_arendator",
@@ -200,7 +197,8 @@ class FleetServiceTests(TestCase):
         )
 
     def test_calculate_contract_totals_benchmarks(self):
-        # Benchmark 1: 5000 - 2000 at 25% for 12 months -> principal=3000.00, total=3750.00, monthly=312.50
+        # Benchmark 1: 5000 - 2000 at 25% for 12 months
+        #   -> principal=3000.00, total=3750.00, monthly=312.50
         res1 = calculate_contract_totals(
             car_price=Decimal("5000.00"),
             initial_payment=Decimal("2000.00"),
@@ -211,7 +209,8 @@ class FleetServiceTests(TestCase):
         self.assertEqual(res1["total_amount"], Decimal("3750.00"))
         self.assertEqual(res1["monthly_amount"], Decimal("312.50"))
 
-        # Benchmark 2: 5000 - 2000 at 20% for 24 months -> principal=3000.00, total=4200.00, monthly=175.00
+        # Benchmark 2: 5000 - 2000 at 20% for 24 months
+        #   -> principal=3000.00, total=4200.00, monthly=175.00
         res2 = calculate_contract_totals(
             car_price=Decimal("5000.00"),
             initial_payment=Decimal("2000.00"),
@@ -455,17 +454,17 @@ class FleetServiceTests(TestCase):
 
     def _make_contract(self, plate, **overrides):
         car = create_car_service(owner=self.owner, name="Cobalt", plate_number=plate)
-        params = dict(
-            owner=self.owner,
-            car=car,
-            driver=self.driver,
-            car_price=Decimal("5000.00"),
-            initial_payment=Decimal("2000.00"),
-            annual_percent=Decimal("25.00"),
-            months_count=12,
-            payment_day=15,
-            start_date=date(2026, 1, 1),
-        )
+        params = {
+            "owner": self.owner,
+            "car": car,
+            "driver": self.driver,
+            "car_price": Decimal("5000.00"),
+            "initial_payment": Decimal("2000.00"),
+            "annual_percent": Decimal("25.00"),
+            "months_count": 12,
+            "payment_day": 15,
+            "start_date": date(2026, 1, 1),
+        }
         params.update(overrides)
         return create_contract_service(**params)
 
@@ -499,7 +498,9 @@ class FleetServiceTests(TestCase):
             annual_percent=Decimal("0.00"),
             months_count=3,
         )
-        amounts = list(contract.payments.order_by("month_number").values_list("expected_amount", flat=True))
+        amounts = list(
+            contract.payments.order_by("month_number").values_list("expected_amount", flat=True)
+        )
         self.assertEqual(amounts, [Decimal("333.33"), Decimal("333.33"), Decimal("333.34")])
         self.assertEqual(sum(amounts), contract.total_amount)
 
@@ -591,9 +592,7 @@ class FleetAPIIntegrationTests(TestCase):
             cars_limit=5,
             expires_at=timezone.now() + timedelta(days=60),
         )
-        UserSetting.objects.create(
-            owner=self.user_a, default_annual_percent=Decimal("20.00")
-        )
+        UserSetting.objects.create(owner=self.user_a, default_annual_percent=Decimal("20.00"))
         self.client_a.force_authenticate(user=self.user_a)
 
         self.client_b = APIClient()
@@ -605,9 +604,7 @@ class FleetAPIIntegrationTests(TestCase):
             cars_limit=5,
             expires_at=timezone.now() + timedelta(days=60),
         )
-        UserSetting.objects.create(
-            owner=self.user_b, default_annual_percent=Decimal("20.00")
-        )
+        UserSetting.objects.create(owner=self.user_b, default_annual_percent=Decimal("20.00"))
         self.client_b.force_authenticate(user=self.user_b)
 
     def test_full_fleet_api_lifecycle(self):
@@ -654,7 +651,9 @@ class FleetAPIIntegrationTests(TestCase):
                 "annual_percent": "25.00",
                 "months_count": 12,
                 "payment_day": 15,
-                "start_date": str(today - timedelta(days=75)),  # past start_date so month 2 is overdue
+                "start_date": str(
+                    today - timedelta(days=75)
+                ),  # past start_date so month 2 is overdue
             },
             format="json",
         )
@@ -670,9 +669,7 @@ class FleetAPIIntegrationTests(TestCase):
         car_detail_data = car_detail_resp.json()
         self.assertEqual(car_detail_data["status"], "rented")
         self.assertIsNotNone(car_detail_data["active_contract"])
-        self.assertEqual(
-            len(car_detail_data["active_contract"]["payments"]), 12
-        )
+        self.assertEqual(len(car_detail_data["active_contract"]["payments"]), 12)
 
         first_payment = car_detail_data["active_contract"]["payments"][0]
         first_payment_id = first_payment["id"]
@@ -768,22 +765,14 @@ class FleetAPIIntegrationTests(TestCase):
         payment_a = contract_a.payments.first()
 
         # Tenant B cannot access Tenant A's car
-        self.assertEqual(
-            self.client_b.get(f"/api/v1/cars/{car_a.id}/").status_code, 404
-        )
-        self.assertEqual(
-            self.client_b.delete(f"/api/v1/cars/{car_a.id}/").status_code, 404
-        )
+        self.assertEqual(self.client_b.get(f"/api/v1/cars/{car_a.id}/").status_code, 404)
+        self.assertEqual(self.client_b.delete(f"/api/v1/cars/{car_a.id}/").status_code, 404)
 
         # Tenant B cannot access Tenant A's driver
-        self.assertEqual(
-            self.client_b.get(f"/api/v1/drivers/{driver_a.id}/").status_code, 404
-        )
+        self.assertEqual(self.client_b.get(f"/api/v1/drivers/{driver_a.id}/").status_code, 404)
 
         # Tenant B cannot access Tenant A's contract
-        self.assertEqual(
-            self.client_b.get(f"/api/v1/contracts/{contract_a.id}/").status_code, 404
-        )
+        self.assertEqual(self.client_b.get(f"/api/v1/contracts/{contract_a.id}/").status_code, 404)
         self.assertEqual(
             self.client_b.post(f"/api/v1/contracts/{contract_a.id}/close/").status_code, 404
         )
@@ -873,7 +862,9 @@ class ExcelExportAndNotificationTests(TestCase):
 
     def test_generate_tenant_excel_report_and_export_view(self):
         import io
+
         import openpyxl
+
         from apps.fleet.excel import generate_tenant_excel_report
 
         excel_bytes = generate_tenant_excel_report(self.user_a)
@@ -1008,7 +999,9 @@ class ClientPortalAndPermissionTests(TestCase):
 
         # User driver cannot pay on behalf of owner
         payment = self.contract.payments.first()
-        pay_resp = self.client_api.post(f"/api/v1/payments/{payment.id}/pay/", {"amount": "100.00"}, format="json")
+        pay_resp = self.client_api.post(
+            f"/api/v1/payments/{payment.id}/pay/", {"amount": "100.00"}, format="json"
+        )
         self.assertEqual(pay_resp.status_code, 403)
 
         # User driver cannot export excel
@@ -1020,7 +1013,9 @@ class ClientPortalAndPermissionTests(TestCase):
         status_resp = self.client_api.get("/api/v1/subscriptions/status/")
         self.assertEqual(status_resp.status_code, 403)
 
-        req_resp = self.client_api.post("/api/v1/subscriptions/request/", {"plan_type": "standard"})
+        req_resp = self.client_api.post(
+            "/api/v1/subscriptions/request/", {"plan_type": "standard"}
+        )
         self.assertEqual(req_resp.status_code, 403)
 
     def test_arendator_is_forbidden_from_client_dashboard(self):
@@ -1032,6 +1027,7 @@ class ClientPortalAndPermissionTests(TestCase):
 
     def test_bootstrap_isolation_between_owner_and_ijarachi(self):
         from django.core.cache import cache
+
         cache.clear()
 
         # 1. Owner requests bootstrap: receives dashboard & cars
@@ -1052,10 +1048,7 @@ class ClientPortalAndPermissionTests(TestCase):
 class PerformanceAndCachingTests(TestCase):
     def setUp(self):
         from django.core.cache import cache
-        from apps.bot.tasks import (
-            send_daily_overdue_alerts_task,
-            send_payment_receipt_notification_task,
-        )
+
         cache.clear()
         self.owner = User.objects.create_user(
             username="perf_arendator",
@@ -1080,9 +1073,16 @@ class PerformanceAndCachingTests(TestCase):
 
     def test_dashboard_query_count_and_caching(self):
         from django.core.cache import cache
-        c1 = Car.objects.create(owner=self.owner, name="Car 1", plate_number="01A111AA", status=Car.Status.AVAILABLE)
-        c2 = Car.objects.create(owner=self.owner, name="Car 2", plate_number="01B222BB", status=Car.Status.RENTED)
-        c3 = Car.objects.create(owner=self.owner, name="Car 3", plate_number="01C333CC", status=Car.Status.MAINTENANCE)
+
+        c1 = Car.objects.create(
+            owner=self.owner, name="Car 1", plate_number="01A111AA", status=Car.Status.AVAILABLE
+        )
+        Car.objects.create(
+            owner=self.owner, name="Car 2", plate_number="01B222BB", status=Car.Status.RENTED
+        )
+        Car.objects.create(
+            owner=self.owner, name="Car 3", plate_number="01C333CC", status=Car.Status.MAINTENANCE
+        )
 
         create_contract_service(
             owner=self.owner,
@@ -1109,6 +1109,7 @@ class PerformanceAndCachingTests(TestCase):
 
     def test_cars_list_prefetch_no_n_plus_one(self):
         from django.core.cache import cache
+
         for i in range(5):
             car = Car.objects.create(
                 owner=self.owner,
@@ -1142,6 +1143,7 @@ class PerformanceAndCachingTests(TestCase):
 
     def test_cache_invalidation_on_car_mutation(self):
         from django.core.cache import cache
+
         cache.clear()
         self.client_api.get("/api/v1/cars/")
         self.assertIsNotNone(cache.get(f"tenant_cars_list:{self.owner.id}"))
@@ -1155,17 +1157,25 @@ class PerformanceAndCachingTests(TestCase):
 
     def test_celery_task_send_daily_overdue_alerts(self):
         from apps.bot.tasks import send_daily_overdue_alerts_task
+
         result = send_daily_overdue_alerts_task()
         self.assertIsInstance(result, int)
 
     def test_celery_task_send_payment_receipt(self):
         from apps.bot.tasks import send_payment_receipt_notification_task
+
         result = send_payment_receipt_notification_task(payment_id=999999, amount_paid="100.00")
         self.assertFalse(result)
 
     def test_bootstrap_endpoint_for_owner_and_caching(self):
         from django.core.cache import cache
-        c1 = Car.objects.create(owner=self.owner, name="Bootstrap Tracker", plate_number="01B999BB", status=Car.Status.AVAILABLE)
+
+        c1 = Car.objects.create(
+            owner=self.owner,
+            name="Bootstrap Tracker",
+            plate_number="01B999BB",
+            status=Car.Status.AVAILABLE,
+        )
         create_contract_service(
             owner=self.owner,
             car=c1,
@@ -1220,7 +1230,12 @@ class PerformanceAndCachingTests(TestCase):
         self.driver.user = driver_user
         self.driver.save(update_fields=["user"])
 
-        c = Car.objects.create(owner=self.owner, name="Driver Car", plate_number="01D111DD", status=Car.Status.AVAILABLE)
+        c = Car.objects.create(
+            owner=self.owner,
+            name="Driver Car",
+            plate_number="01D111DD",
+            status=Car.Status.AVAILABLE,
+        )
         create_contract_service(
             owner=self.owner,
             car=c,
@@ -1252,6 +1267,7 @@ class PerformanceAndCachingTests(TestCase):
 class InlineCarContractCreationTests(TestCase):
     def setUp(self):
         from django.core.cache import cache
+
         cache.clear()
         self.owner = User.objects.create_user(
             username="inline_owner",
@@ -1472,7 +1488,9 @@ class PaymentRecordingAndPostponeTests(TestCase):
             "amount": "150.00",
             "comment": "Naqd berildi",
         }
-        res = self.client_owner.post(f"/api/v1/payments/{payment_id}/pay/", pay_payload, format="json")
+        res = self.client_owner.post(
+            f"/api/v1/payments/{payment_id}/pay/", pay_payload, format="json"
+        )
         self.assertEqual(res.status_code, 200)
 
         # 2. Verify directly in PostgreSQL/ORM
@@ -1500,7 +1518,9 @@ class PaymentRecordingAndPostponeTests(TestCase):
             "amount": str(remaining),
             "comment": "To'liq yakunlandi",
         }
-        res_full = self.client_owner.post(f"/api/v1/payments/{payment_id}/pay/", pay_full_payload, format="json")
+        res_full = self.client_owner.post(
+            f"/api/v1/payments/{payment_id}/pay/", pay_full_payload, format="json"
+        )
         self.assertEqual(res_full.status_code, 200)
 
         # Verify full payment in DB
@@ -1595,7 +1615,9 @@ class PaymentRecordingAndPostponeTests(TestCase):
             format="json",
         )
         self.assertEqual(res.status_code, 400)
-        self.assertIn("undan oldingi oylarning to'lovi to'liq yopilishi kerak", res.json()["detail"])
+        self.assertIn(
+            "undan oldingi oylarning to'lovi to'liq yopilishi kerak", res.json()["detail"]
+        )
 
         # Fully pay month 1
         record_payment_service(
@@ -1623,7 +1645,9 @@ class PaymentRecordingAndPostponeTests(TestCase):
             format="json",
         )
         self.assertEqual(res.status_code, 400)
-        self.assertIn("undan oldingi oylarning to'lovi to'liq yopilishi kerak", res.json()["detail"])
+        self.assertIn(
+            "undan oldingi oylarning to'lovi to'liq yopilishi kerak", res.json()["detail"]
+        )
 
     def test_postpone_allowed_only_once_per_month(self):
         payments = list(self.contract.payments.order_by("month_number"))
@@ -1829,7 +1853,9 @@ class SingleContractExcelExportTests(TestCase):
         self.assertAlmostEqual(float(ws["C21"].value), expected_total, places=2)
 
         # Ensure NO data from Contract B is present
-        all_text = " ".join(str(cell.value) for row in ws.iter_rows() for cell in row if cell.value)
+        all_text = " ".join(
+            str(cell.value) for row in ws.iter_rows() for cell in row if cell.value
+        )
         self.assertNotIn("Kia K5", all_text)
         self.assertNotIn("01 B 888 BB", all_text)
         self.assertNotIn("Bekzod Boboev", all_text)
@@ -1848,7 +1874,9 @@ class SingleContractExcelExportTests(TestCase):
         self.assertEqual(res.status_code, 403)
 
     def test_send_to_bot_query_param(self):
-        res = self.client_a.get(f"/api/v1/contracts/{self.contract_a.id}/export/excel/?send_to_bot=1")
+        res = self.client_a.get(
+            f"/api/v1/contracts/{self.contract_a.id}/export/excel/?send_to_bot=1"
+        )
         self.assertEqual(res.status_code, 200)
         self.assertEqual(
             res["Content-Type"],
@@ -1863,6 +1891,7 @@ class SingleContractExcelExportTests(TestCase):
 class UzbekSmartValidationSerializerTests(TestCase):
     def test_validate_phone_valid_operators(self):
         from apps.fleet.serializers import validate_phone
+
         valid_numbers = [
             "+998901234567",
             "+998911234567",
@@ -1886,8 +1915,10 @@ class UzbekSmartValidationSerializerTests(TestCase):
             self.assertTrue(validate_phone(phone).startswith("+998"))
 
     def test_validate_phone_invalid_operators(self):
-        from apps.fleet.serializers import validate_phone
         from rest_framework.exceptions import ValidationError
+
+        from apps.fleet.serializers import validate_phone
+
         invalid_numbers = [
             "+998001234567",
             "+998121234567",
@@ -1903,6 +1934,7 @@ class UzbekSmartValidationSerializerTests(TestCase):
 
     def test_validate_car_number_valid_regions_and_formats(self):
         from apps.fleet.serializers import validate_car_number
+
         valid_plates = [
             "01 A 777 AA",
             "10 B 123 BB",
@@ -1928,14 +1960,16 @@ class UzbekSmartValidationSerializerTests(TestCase):
             self.assertTrue(bool(validate_car_number(plate)))
 
     def test_validate_car_number_invalid_regions_and_formats(self):
-        from apps.fleet.serializers import validate_car_number
         from rest_framework.exceptions import ValidationError
+
+        from apps.fleet.serializers import validate_car_number
+
         invalid_plates = [
             "15 A 777 AA",  # Invalid region 15
             "99 A 777 AA",  # Invalid region 99
             "00 A 777 AA",  # Invalid region 00
-            "01 123 AA",    # Invalid format
-            "01 AA 777 AA", # Invalid format
+            "01 123 AA",  # Invalid format
+            "01 AA 777 AA",  # Invalid format
             "01 7777 AAA",  # 4 digits for legal
             "",
         ]
@@ -1945,41 +1979,37 @@ class UzbekSmartValidationSerializerTests(TestCase):
 
     def test_contract_serializer_validation(self):
         from apps.fleet.serializers import ContractCreateSerializer, ContractSerializer
+
         self.assertIs(ContractSerializer, ContractCreateSerializer)
 
         # Invalid phone should fail
-        serializer = ContractCreateSerializer(data={
-            "car_name": "Gentra",
-            "plate_number": "01 A 777 AA",
-            "driver_full_name": "Vali",
-            "driver_phone": "+998121234567",  # Invalid operator
-            "car_price": "10000.00",
-            "months_count": 12,
-            "payment_day": 5,
-            "start_date": "2026-01-01",
-        })
+        serializer = ContractCreateSerializer(
+            data={
+                "car_name": "Gentra",
+                "plate_number": "01 A 777 AA",
+                "driver_full_name": "Vali",
+                "driver_phone": "+998121234567",  # Invalid operator
+                "car_price": "10000.00",
+                "months_count": 12,
+                "payment_day": 5,
+                "start_date": "2026-01-01",
+            }
+        )
         self.assertFalse(serializer.is_valid())
         self.assertIn("driver_phone", serializer.errors)
 
         # Invalid plate should fail
-        serializer2 = ContractCreateSerializer(data={
-            "car_name": "Gentra",
-            "plate_number": "15 A 777 AA",  # Invalid region
-            "driver_full_name": "Vali",
-            "driver_phone": "+998901234567",
-            "car_price": "10000.00",
-            "months_count": 12,
-            "payment_day": 5,
-            "start_date": "2026-01-01",
-        })
+        serializer2 = ContractCreateSerializer(
+            data={
+                "car_name": "Gentra",
+                "plate_number": "15 A 777 AA",  # Invalid region
+                "driver_full_name": "Vali",
+                "driver_phone": "+998901234567",
+                "car_price": "10000.00",
+                "months_count": 12,
+                "payment_day": 5,
+                "start_date": "2026-01-01",
+            }
+        )
         self.assertFalse(serializer2.is_valid())
         self.assertIn("plate_number", serializer2.errors)
-
-
-
-
-
-
-
-
-

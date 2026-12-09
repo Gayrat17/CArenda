@@ -14,11 +14,11 @@ def health_check(request):
 
 
 urlpatterns = [
-    path('admin/', admin.site.urls),
-    path('api/v1/health/', health_check, name='health-check'),
-    path('api/v1/', include('apps.users.urls')),
-    path('api/v1/', include('apps.fleet.urls')),
-    path('api/', include('apps.users.urls')),
-    path('api/', include('apps.fleet.urls')),
-    re_path(r'^media/(?P<path>.*)$', serve, {'document_root': settings.MEDIA_ROOT}),
+    path("admin/", admin.site.urls),
+    path("api/v1/health/", health_check, name="health-check"),
+    path("api/v1/", include("apps.users.urls")),
+    path("api/v1/", include("apps.fleet.urls")),
+    path("api/", include("apps.users.urls")),
+    path("api/", include("apps.fleet.urls")),
+    re_path(r"^media/(?P<path>.*)$", serve, {"document_root": settings.MEDIA_ROOT}),
 ]

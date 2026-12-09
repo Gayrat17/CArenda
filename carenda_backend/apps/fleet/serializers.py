@@ -1,20 +1,29 @@
 import re
 from decimal import Decimal
+
 from rest_framework import serializers
 
 from apps.fleet.models import Car, Contract, Driver, Payment
 
-UZBEK_PHONE_REGEX = re.compile(
-    r"^\+998(90|91|93|94|95|97|98|99|33|50|55|71|77|78|88)\d{7}$"
-)
+UZBEK_PHONE_REGEX = re.compile(r"^\+998(90|91|93|94|95|97|98|99|33|50|55|71|77|78|88)\d{7}$")
 
 UZBEK_CAR_NUMBER_REGEX = re.compile(
     r"^(01|10|20|25|30|40|50|60|70|75|80|85|90|95)\s?([A-Z]\s?\d{3}\s?[A-Z]{2}|\d{3}\s?[A-Z]{3})$"
 )
 
 CYRILLIC_TO_LATIN = {
-    "А": "A", "В": "B", "С": "C", "Е": "E", "Н": "H", "К": "K",
-    "М": "M", "О": "O", "Р": "P", "Т": "T", "Х": "X", "У": "Y",
+    "А": "A",
+    "В": "B",
+    "С": "C",
+    "Е": "E",
+    "Н": "H",
+    "К": "K",
+    "М": "M",
+    "О": "O",
+    "Р": "P",
+    "Т": "T",
+    "Х": "X",
+    "У": "Y",
 }
 
 
@@ -30,7 +39,8 @@ def validate_phone(value: str) -> str:
         clean = "+" + clean
     if not UZBEK_PHONE_REGEX.match(clean):
         raise serializers.ValidationError(
-            "Telefon raqami noto'g'ri. Namuna: +998901234567 (haqiqiy O'zbekiston operator kodi bilan)."
+            "Telefon raqami noto'g'ri. Namuna: +998901234567 (haqiqiy O'zbekiston operator kodi "
+            "bilan)."
         )
     return clean
 
@@ -81,9 +91,7 @@ class DriverSerializer(serializers.ModelSerializer):
 
 
 class PaymentSerializer(serializers.ModelSerializer):
-    remaining_amount = serializers.DecimalField(
-        max_digits=12, decimal_places=2, read_only=True
-    )
+    remaining_amount = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     is_postponed = serializers.SerializerMethodField()
 
     class Meta:
@@ -121,7 +129,9 @@ class PaymentSerializer(serializers.ModelSerializer):
 class ContractSummarySerializer(serializers.ModelSerializer):
     driver_name = serializers.CharField(source="driver.full_name", read_only=True)
     driver_phone = serializers.CharField(source="driver.phone", read_only=True)
-    driver_secondary_phone = serializers.CharField(source="driver.secondary_phone", read_only=True, default="")
+    driver_secondary_phone = serializers.CharField(
+        source="driver.secondary_phone", read_only=True, default=""
+    )
     car_name = serializers.CharField(source="car.name", read_only=True)
     plate_number = serializers.CharField(source="car.plate_number", read_only=True)
     car_year = serializers.IntegerField(source="car.year", read_only=True, default=None)
@@ -187,32 +197,20 @@ class CarListSerializer(serializers.ModelSerializer):
             return None
 
         if hasattr(obj, "active_contracts_list"):
-            active_contract = (
-                obj.active_contracts_list[0]
-                if obj.active_contracts_list
-                else None
-            )
+            active_contract = obj.active_contracts_list[0] if obj.active_contracts_list else None
         else:
-            active_contract = (
-                obj.contracts.filter(is_active=True)
-                .select_related("driver")
-                .first()
-            )
+            active_contract = obj.contracts.filter(is_active=True).select_related("driver").first()
 
         if not active_contract:
             return None
 
         if hasattr(active_contract, "pending_payments"):
             next_payment = (
-                active_contract.pending_payments[0]
-                if active_contract.pending_payments
-                else None
+                active_contract.pending_payments[0] if active_contract.pending_payments else None
             )
         else:
             next_payment = (
-                active_contract.payments.filter(
-                    status__in=Payment.OPEN_STATUSES
-                )
+                active_contract.payments.filter(status__in=Payment.OPEN_STATUSES)
                 .order_by("due_date")
                 .first()
             )
@@ -286,7 +284,9 @@ class CarCreateUpdateSerializer(serializers.ModelSerializer):
 
 
 class CalculateContractSerializer(serializers.Serializer):
-    car_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    car_price = serializers.DecimalField(
+        max_digits=12, decimal_places=2, min_value=Decimal("0.01")
+    )
     initial_payment = serializers.DecimalField(
         max_digits=12, decimal_places=2, default=Decimal("0.00"), min_value=Decimal("0.00")
     )
@@ -301,13 +301,19 @@ class ContractCreateSerializer(serializers.Serializer):
     car_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
     plate_number = serializers.CharField(max_length=30, required=False, allow_blank=True)
     car_year = serializers.IntegerField(required=False, allow_null=True)
-    car_notes = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="")
+    car_notes = serializers.CharField(
+        max_length=1000, required=False, allow_blank=True, default=""
+    )
     driver_id = serializers.IntegerField(required=False, allow_null=True)
     driver_full_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
     driver_phone = serializers.CharField(max_length=25, required=False, allow_blank=True)
-    driver_secondary_phone = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    driver_secondary_phone = serializers.CharField(
+        max_length=150, required=False, allow_blank=True, default=""
+    )
 
-    car_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    car_price = serializers.DecimalField(
+        max_digits=12, decimal_places=2, min_value=Decimal("0.01")
+    )
     initial_payment = serializers.DecimalField(
         max_digits=12, decimal_places=2, default=Decimal("0.00"), min_value=Decimal("0.00")
     )
@@ -347,7 +353,8 @@ class ContractCreateSerializer(serializers.Serializer):
         if not car_id:
             if not car_name or not plate_number:
                 raise serializers.ValidationError(
-                    "Mashina tanlang yoki yangi mashina ma'lumotlarini (nomi va davlat raqami) kiriting."
+                    "Mashina tanlang yoki yangi mashina ma'lumotlarini (nomi va davlat raqami) "
+                    "kiriting."
                 )
             data["plate_number"] = validate_car_number(plate_number)
 
@@ -358,7 +365,8 @@ class ContractCreateSerializer(serializers.Serializer):
         if not driver_id:
             if not full_name or not phone:
                 raise serializers.ValidationError(
-                    "Mavjud haydovchini tanlang yoki yangi haydovchi ism-familiyasi va telefon raqamini kiriting."
+                    "Mavjud haydovchini tanlang yoki yangi haydovchi ism-familiyasi va telefon "
+                    "raqamini kiriting."
                 )
             data["driver_phone"] = validate_phone(phone)
 
@@ -379,4 +387,6 @@ class RecordPaymentSerializer(serializers.Serializer):
 
 
 class CloseContractSerializer(serializers.Serializer):
-    close_note = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    close_note = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, default=""
+    )

@@ -13,7 +13,9 @@ class OfflineTelegramTestRunner(DiscoverRunner):
         from aiogram.exceptions import TelegramNetworkError
 
         async def _offline_request(session, bot, method, timeout=None):
-            raise TelegramNetworkError(method=method, message="Telegram API is disabled during tests")
+            raise TelegramNetworkError(
+                method=method, message="Telegram API is disabled during tests"
+            )
 
         self._telegram_patch = mock.patch.object(AiohttpSession, "make_request", _offline_request)
         self._telegram_patch.start()

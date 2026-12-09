@@ -1,6 +1,5 @@
-import random
-import secrets
 import re
+import secrets
 import string
 from decimal import Decimal
 
@@ -13,6 +12,7 @@ from django.db import IntegrityError, models, transaction
 def generate_contract_invite_code() -> str:
     """Generate a unique 8-character invite code for contract (e.g. CR7K29QX)."""
     from apps.fleet.models import Contract
+
     while True:
         suffix = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
         code = f"CR{suffix}"
@@ -114,9 +114,7 @@ class Driver(models.Model):
         default="",
         verbose_name="Secondary Phone Number(s)",
     )
-    passport_info = models.CharField(
-        max_length=50, blank=True, verbose_name="Passport Info"
-    )
+    passport_info = models.CharField(max_length=50, blank=True, verbose_name="Passport Info")
     notes = models.TextField(blank=True, verbose_name="Notes")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Created At")
 
@@ -182,9 +180,7 @@ class Contract(models.Model):
         decimal_places=2,
         verbose_name="Annual Percent (%)",
     )
-    months_count = models.PositiveSmallIntegerField(
-        verbose_name="Duration (Months)"
-    )
+    months_count = models.PositiveSmallIntegerField(verbose_name="Duration (Months)")
     payment_day = models.PositiveSmallIntegerField(
         validators=[MinValueValidator(1), MaxValueValidator(31)],
         verbose_name="Payment Day (1-31)",
@@ -215,9 +211,7 @@ class Contract(models.Model):
 
     # Status & Dates
     start_date = models.DateField(verbose_name="Start Date")
-    is_active = models.BooleanField(
-        default=True, db_index=True, verbose_name="Is Active"
-    )
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name="Is Active")
     invite_code = models.CharField(
         max_length=12,
         unique=True,
@@ -235,12 +229,8 @@ class Contract(models.Model):
         editable=False,
         verbose_name="Shartnoma kodi (CRD-YYYY-XXXXX)",
     )
-    closed_at = models.DateTimeField(
-        null=True, blank=True, verbose_name="Closed At"
-    )
-    close_note = models.CharField(
-        max_length=255, blank=True, verbose_name="Close Note"
-    )
+    closed_at = models.DateTimeField(null=True, blank=True, verbose_name="Closed At")
+    close_note = models.CharField(max_length=255, blank=True, verbose_name="Close Note")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Created At")
 
     class Meta:
@@ -258,15 +248,25 @@ class Contract(models.Model):
             initial = self.initial_payment or Decimal("0.00")
             if not self.principal_amount or self.principal_amount == Decimal("0.00"):
                 self.principal_amount = max(Decimal("0.00"), self.car_price - initial)
-            if (not self.total_amount or self.total_amount == Decimal("0.00")) and self.months_count and self.annual_percent is not None:
+            if (
+                (not self.total_amount or self.total_amount == Decimal("0.00"))
+                and self.months_count
+                and self.annual_percent is not None
+            ):
                 interest = (
                     self.principal_amount
                     * (self.annual_percent / Decimal("100.00"))
                     * (Decimal(self.months_count) / Decimal("12.00"))
                 )
                 self.total_amount = (self.principal_amount + interest).quantize(Decimal("0.01"))
-            if (not self.monthly_amount or self.monthly_amount == Decimal("0.00")) and self.total_amount and self.months_count:
-                self.monthly_amount = (self.total_amount / Decimal(self.months_count)).quantize(Decimal("0.01"))
+            if (
+                (not self.monthly_amount or self.monthly_amount == Decimal("0.00"))
+                and self.total_amount
+                and self.months_count
+            ):
+                self.monthly_amount = (self.total_amount / Decimal(self.months_count)).quantize(
+                    Decimal("0.01")
+                )
 
     def save(self, *args, **kwargs):
         if not self.invite_code:
@@ -275,7 +275,9 @@ class Contract(models.Model):
 
         # Enforce immutability on subsequent updates
         if self.pk:
-            orig = Contract.objects.filter(pk=self.pk).values_list("contract_code", flat=True).first()
+            orig = (
+                Contract.objects.filter(pk=self.pk).values_list("contract_code", flat=True).first()
+            )
             if orig and self.contract_code != orig:
                 raise ValidationError("contract_code is immutable and cannot be modified.")
 
@@ -303,8 +305,7 @@ class Contract(models.Model):
             except IntegrityError:
                 if attempt == max_retries - 1:
                     raise RuntimeError(
-                        f"Could not generate a unique contract_code after "
-                        f"{max_retries} attempts."
+                        f"Could not generate a unique contract_code after {max_retries} attempts."
                     )
 
     def __str__(self):
@@ -331,9 +332,7 @@ class Payment(models.Model):
         related_name="payments",
         verbose_name="Contract",
     )
-    month_number = models.PositiveSmallIntegerField(
-        verbose_name="Month Number"
-    )
+    month_number = models.PositiveSmallIntegerField(verbose_name="Month Number")
     due_date = models.DateField(db_index=True, verbose_name="Due Date")
     expected_amount = models.DecimalField(
         max_digits=12,
@@ -353,12 +352,8 @@ class Payment(models.Model):
         db_index=True,
         verbose_name="Status",
     )
-    paid_at = models.DateTimeField(
-        null=True, blank=True, verbose_name="Paid At"
-    )
-    comment = models.CharField(
-        max_length=255, blank=True, verbose_name="Comment"
-    )
+    paid_at = models.DateTimeField(null=True, blank=True, verbose_name="Paid At")
+    comment = models.CharField(max_length=255, blank=True, verbose_name="Comment")
     is_postponed = models.BooleanField(
         default=False,
         db_index=True,
@@ -392,4 +387,7 @@ class Payment(models.Model):
         return max(Decimal("0.00"), self.expected_amount - self.paid_amount)
 
     def __str__(self):
-        return f"Payment #{self.month_number} for Contract #{self.contract_id} (${self.expected_amount} - {self.get_status_display()})"
+        return (
+            f"Payment #{self.month_number} for Contract #{self.contract_id} "
+            f"(${self.expected_amount} - {self.get_status_display()})"
+        )

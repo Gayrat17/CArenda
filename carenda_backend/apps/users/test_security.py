@@ -1,9 +1,9 @@
-from datetime import date, timedelta
-from decimal import Decimal
-import hmac
 import hashlib
+import hmac
 import json
 import urllib.parse
+from datetime import UTC, date, timedelta
+from decimal import Decimal
 
 from django.conf import settings
 from django.test import TestCase, override_settings
@@ -11,15 +11,17 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from apps.users.models import User
-from apps.fleet.models import Car, Contract, Driver, Payment
 from apps.bot.services import (
     collect_ijarachi_payment_notifications,
     format_ijarachi_payment_notification,
 )
+from apps.fleet.models import Car, Contract, Driver, Payment
+from apps.users.models import User
 
 
-def make_tg_init_data(user_dict: dict, bot_token: str | None = None, auth_date: int | None = None) -> str:
+def make_tg_init_data(
+    user_dict: dict, bot_token: str | None = None, auth_date: int | None = None
+) -> str:
     if bot_token is None:
         bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", "dev_bot_token_123456")
     user_json = json.dumps(user_dict, separators=(",", ":"))
@@ -33,8 +35,13 @@ def make_tg_init_data(user_dict: dict, bot_token: str | None = None, auth_date: 
     params.sort(key=lambda x: x[0])
     data_check_string = "\n".join(f"{k}={v}" for k, v in params)
     secret_key = hmac.new(b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256).digest()
-    hash_value = hmac.new(secret_key, data_check_string.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"auth_date={auth_date}&hash={hash_value}&query_id=AAG_test_query_id&user={urllib.parse.quote(user_json)}"
+    hash_value = hmac.new(
+        secret_key, data_check_string.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    return (
+        f"auth_date={auth_date}&hash={hash_value}&query_id=AAG_test_query_id"
+        f"&user={urllib.parse.quote(user_json)}"
+    )
 
 
 @override_settings(SUPERADMIN_TELEGRAM_IDS=[999000111])
@@ -103,7 +110,9 @@ class SecurityRBACAndPermissionsTests(TestCase):
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
         res = self.client_aren.get("/api/v1/superadmin/settings/")
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
-        res = self.client_aren.post(f"/api/v1/superadmin/arendators/{self.arendator.id}/toggle-monitoring/")
+        res = self.client_aren.post(
+            f"/api/v1/superadmin/arendators/{self.arendator.id}/toggle-monitoring/"
+        )
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_superadmin_can_trigger_notifications(self):
@@ -114,7 +123,9 @@ class SecurityRBACAndPermissionsTests(TestCase):
 
     def test_superadmin_can_toggle_monitoring(self):
         self.assertTrue(self.arendator.can_monitor_renters)
-        res = self.client_super.post(f"/api/v1/superadmin/arendators/{self.arendator.id}/toggle-monitoring/")
+        res = self.client_super.post(
+            f"/api/v1/superadmin/arendators/{self.arendator.id}/toggle-monitoring/"
+        )
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.arendator.refresh_from_db()
         self.assertFalse(self.arendator.can_monitor_renters)
@@ -174,16 +185,22 @@ class SecurityIDORProtectionTests(TestCase):
         self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
 
         # Arendator A trying to close Contract B
-        res = self.client_a.post(f"/api/v1/contracts/{self.contract_b.id}/close/", {"close_note": "Hacked"})
+        res = self.client_a.post(
+            f"/api/v1/contracts/{self.contract_b.id}/close/", {"close_note": "Hacked"}
+        )
         self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_cross_tenant_idor_payment_pay_and_postpone_returns_404(self):
         # Arendator A trying to record payment on Payment B
-        res = self.client_a.post(f"/api/v1/payments/{self.payment_b.id}/pay/", {"amount": "500.00"})
+        res = self.client_a.post(
+            f"/api/v1/payments/{self.payment_b.id}/pay/", {"amount": "500.00"}
+        )
         self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
 
         # Arendator A trying to postpone Payment B
-        res = self.client_a.post(f"/api/v1/payments/{self.payment_b.id}/postpone/", {"comment": "Postponed"})
+        res = self.client_a.post(
+            f"/api/v1/payments/{self.payment_b.id}/postpone/", {"comment": "Postponed"}
+        )
         self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_cross_tenant_idor_car_and_driver_returns_404(self):
@@ -192,7 +209,9 @@ class SecurityIDORProtectionTests(TestCase):
         self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
 
         # Arendator A trying to modify Driver B
-        res = self.client_a.patch(f"/api/v1/drivers/{self.driver_b.id}/", {"full_name": "Hacked Driver"})
+        res = self.client_a.patch(
+            f"/api/v1/drivers/{self.driver_b.id}/", {"full_name": "Hacked Driver"}
+        )
         self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
 
 
@@ -243,7 +262,9 @@ class SecurityTelegramInitDataReplayTests(TestCase):
             auth_date=old_auth_date,
         )
 
-        res = self.client.post("/api/v1/auth/telegram/", {"initData": expired_init_data}, format="json")
+        res = self.client.post(
+            "/api/v1/auth/telegram/", {"initData": expired_init_data}, format="json"
+        )
         self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertIn("expired", res.json().get("detail", "").lower())
 
@@ -330,7 +351,8 @@ class SecurityNotificationSchedulerRulesTests(TestCase):
             status=Payment.Status.OVERDUE,
         )
 
-        # 4. Paid installment (due_date = today, paid_amount >= expected_amount) -> MUST NEVER NOTIFY
+        # 4. Paid installment (due_date = today, paid_amount >= expected_amount)
+        #    -> MUST NEVER NOTIFY
         p_paid = Payment.objects.create(
             contract=self.contract,
             month_number=4,
@@ -358,7 +380,11 @@ class SecurityNotificationSchedulerRulesTests(TestCase):
         self.assertIn(p_today.id, notif_payment_ids)
         self.assertIn(p_overdue.id, notif_payment_ids)
         self.assertNotIn(p_paid.id, notif_payment_ids, "Paid installment must NEVER be notified")
-        self.assertNotIn(p_dedup.id, notif_payment_ids, "Already notified today installment must be deduplicated")
+        self.assertNotIn(
+            p_dedup.id,
+            notif_payment_ids,
+            "Already notified today installment must be deduplicated",
+        )
 
         # Verify formatting
         fmt_7 = format_ijarachi_payment_notification(p_7days, self.today)
@@ -433,7 +459,10 @@ class SubscriptionApprovalRaceTests(TestCase):
         from apps.users.services import process_subscription_approval
 
         user = User.objects.create_user(
-            username="race_aren", telegram_id=555000111, role=User.RoleChoices.ARENDATOR, phone="+998901234500"
+            username="race_aren",
+            telegram_id=555000111,
+            role=User.RoleChoices.ARENDATOR,
+            phone="+998901234500",
         )
         req = SubscriptionRequest.objects.create(user=user, amount=100000)
         # Two handlers loaded the same pending request before either saved it.
@@ -454,25 +483,48 @@ class RenterScheduleDateFormatTests(TestCase):
         from apps.fleet.views import get_user_schedule_data
 
         aren = User.objects.create_user(
-            username="aren_dates", telegram_id=880555001, role=User.RoleChoices.ARENDATOR, phone="+998901230001"
+            username="aren_dates",
+            telegram_id=880555001,
+            role=User.RoleChoices.ARENDATOR,
+            phone="+998901230001",
         )
         renter = User.objects.create_user(
-            username="renter_dates", telegram_id=880555002, role=User.RoleChoices.IJARACHI, phone="+998901230002"
+            username="renter_dates",
+            telegram_id=880555002,
+            role=User.RoleChoices.IJARACHI,
+            phone="+998901230002",
         )
-        driver = Driver.objects.create(owner=aren, full_name="R", phone="+998901230002", user=renter)
+        driver = Driver.objects.create(
+            owner=aren, full_name="R", phone="+998901230002", user=renter
+        )
         car = Car.objects.create(owner=aren, name="Nexia", plate_number="01D555DD")
         contract = Contract.objects.create(
-            owner=aren, car=car, driver=driver, car_price=Decimal("1000.00"), initial_payment=Decimal("0.00"),
-            annual_percent=Decimal("0.00"), months_count=1, payment_day=1, principal_amount=Decimal("1000.00"),
-            total_amount=Decimal("1000.00"), monthly_amount=Decimal("1000.00"), start_date=date.today(), is_active=True,
+            owner=aren,
+            car=car,
+            driver=driver,
+            car_price=Decimal("1000.00"),
+            initial_payment=Decimal("0.00"),
+            annual_percent=Decimal("0.00"),
+            months_count=1,
+            payment_day=1,
+            principal_amount=Decimal("1000.00"),
+            total_amount=Decimal("1000.00"),
+            monthly_amount=Decimal("1000.00"),
+            start_date=date.today(),
+            is_active=True,
         )
         # 22:30 UTC is already the next day in Tashkent (UTC+5)
-        from datetime import datetime, timezone as dt_timezone
+        from datetime import datetime
 
-        paid_at = datetime(2026, 12, 9, 22, 30, tzinfo=dt_timezone.utc)
+        paid_at = datetime(2026, 12, 9, 22, 30, tzinfo=UTC)
         Payment.objects.create(
-            contract=contract, month_number=1, due_date=date.today(), expected_amount=Decimal("1000.00"),
-            paid_amount=Decimal("1000.00"), status=Payment.Status.PAID, paid_at=paid_at,
+            contract=contract,
+            month_number=1,
+            due_date=date.today(),
+            expected_amount=Decimal("1000.00"),
+            paid_amount=Decimal("1000.00"),
+            status=Payment.Status.PAID,
+            paid_at=paid_at,
         )
         data = get_user_schedule_data(renter)
         value = data[0]["payments"][0]["paid_at"]

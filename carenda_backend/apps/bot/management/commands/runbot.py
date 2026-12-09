@@ -18,19 +18,26 @@ def get_fsm_storage():
     if getattr(settings, "REDIS_ONLINE", False):
         try:
             from aiogram.fsm.storage.redis import RedisStorage
+
             redis_url = getattr(settings, "REDIS_URL", "redis://127.0.0.1:6379/0")
             storage = RedisStorage.from_url(redis_url)
             logger.info("Bot FSM storage initialized with RedisStorage (%s).", redis_url)
             return storage
         except Exception as e:
-            logger.warning("Failed to initialize RedisStorage (%s), falling back to MemoryStorage.", e)
+            logger.warning(
+                "Failed to initialize RedisStorage (%s), falling back to MemoryStorage.",
+                e,
+                exc_info=True,
+            )
     return MemoryStorage()
 
 
 async def ensure_bot_profile_photo(bot: Bot):
     """Sets official Carenda logo as the Telegram bot profile avatar if available."""
     import os
+
     from aiogram.types import FSInputFile, InputProfilePhotoStatic
+
     logo_path = os.path.join(settings.BASE_DIR, "apps", "bot", "assets", "logo.jpg")
     if os.path.exists(logo_path):
         try:
@@ -38,7 +45,9 @@ async def ensure_bot_profile_photo(bot: Bot):
             await bot.set_my_profile_photo(photo=InputProfilePhotoStatic(photo=photo))
             logger.info("Bot profile photo successfully synchronized from %s", logo_path)
         except Exception as e:
-            logger.debug("Bot profile photo update skipped or already current: %s", e)
+            logger.debug(
+                "Bot profile photo update skipped or already current: %s", e, exc_info=True
+            )
 
 
 async def main():
@@ -58,7 +67,7 @@ async def main():
     try:
         await bot.delete_webhook(drop_pending_updates=False)
     except Exception as e:
-        logger.warning("Could not delete webhook before polling: %s", e)
+        logger.warning("Could not delete webhook before polling: %s", e, exc_info=True)
 
     # Synchronize bot profile avatar (logo)
     await ensure_bot_profile_photo(bot)

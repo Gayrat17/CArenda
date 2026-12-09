@@ -1,4 +1,5 @@
-from rest_framework.permissions import BasePermission, SAFE_METHODS
+from rest_framework.permissions import SAFE_METHODS, BasePermission
+
 from apps.users.models import User, is_superadmin_telegram_id
 
 
@@ -8,13 +9,16 @@ class IsOnboarded(BasePermission):
     or has not provided/confirmed their phone number.
     Superusers and Superadmins bypass this check.
     """
+
     message = "Iltimos, avval ro'yxatdan o'tish (onboarding) jarayonini yakunlang."
 
     def has_permission(self, request, view):
         user = getattr(request, "user", None)
         if not user or not user.is_authenticated:
             return False
-        if getattr(user, "is_superuser", False) or is_superadmin_telegram_id(getattr(user, "telegram_id", None)):
+        if getattr(user, "is_superuser", False) or is_superadmin_telegram_id(
+            getattr(user, "telegram_id", None)
+        ):
             return True
         phone = getattr(user, "phone_number", None) or getattr(user, "phone", None)
         if not phone:
@@ -30,13 +34,18 @@ class IsArendatorOnly(BasePermission):
     Allows access strictly to Arendator owners (blocks user / ijarachi drivers).
     Superadmins can access.
     """
-    message = "Ushbu bo'lim faqat arendatorlar uchun mo'ljallangan. Ijarachilar uchun ruxsat etilmagan."
+
+    message = (
+        "Ushbu bo'lim faqat arendatorlar uchun mo'ljallangan. Ijarachilar uchun ruxsat etilmagan."
+    )
 
     def has_permission(self, request, view):
         user = getattr(request, "user", None)
         if not user or not user.is_authenticated:
             return False
-        if getattr(user, "is_superuser", False) or is_superadmin_telegram_id(getattr(user, "telegram_id", None)):
+        if getattr(user, "is_superuser", False) or is_superadmin_telegram_id(
+            getattr(user, "telegram_id", None)
+        ):
             return True
         role = (getattr(user, "role", "") or "").lower()
         if role in (User.RoleChoices.IJARACHI, User.RoleChoices.USER):
@@ -52,7 +61,10 @@ class IsIjarachiOnly(BasePermission):
     Strictly restricts endpoints to Ijarachi accounts in read-only (SAFE_METHODS) mode.
     Mutating methods (POST, PUT, PATCH, DELETE) are rejected.
     """
-    message = "Ushbu bo'lim faqat mijozlar (ijarachilar) uchun faqat ko'rish rejimida mo'ljallangan."
+
+    message = (
+        "Ushbu bo'lim faqat mijozlar (ijarachilar) uchun faqat ko'rish rejimida mo'ljallangan."
+    )
 
     def has_permission(self, request, view):
         user = getattr(request, "user", None)
@@ -60,7 +72,9 @@ class IsIjarachiOnly(BasePermission):
             return False
         if request.method not in SAFE_METHODS:
             return False
-        if getattr(user, "is_superuser", False) or is_superadmin_telegram_id(getattr(user, "telegram_id", None)):
+        if getattr(user, "is_superuser", False) or is_superadmin_telegram_id(
+            getattr(user, "telegram_id", None)
+        ):
             return True
         role = (getattr(user, "role", "") or "").lower()
         return role in (User.RoleChoices.IJARACHI, User.RoleChoices.USER)
@@ -72,8 +86,9 @@ IsIjarachi = IsIjarachiOnly
 class IsSuperAdminUser(BasePermission):
     """
     Allows access strictly to verified Superadmins:
-    bool(request.user and request.user.is_authenticated and (request.user.is_superuser or request.user.role == 'superadmin'))
+    request.user is authenticated and is_superuser, or has role == 'superadmin'.
     """
+
     message = "Ushbu bo'lim faqat vakolatli Superadmin uchun mo'ljallangan."
 
     def has_permission(self, request, view):
@@ -99,13 +114,19 @@ class IsActiveSubscriptionOrTrial(BasePermission):
     Read-only (SAFE_METHODS) requests are allowed so the lessor can view existing data.
     Superusers bypass this check.
     """
-    message = "Hisobingiz muzlatilgan yoki obuna muddati tugagan. Ushbu amalni bajarish uchun obunani yangilang."
+
+    message = (
+        "Hisobingiz muzlatilgan yoki obuna muddati tugagan. Ushbu amalni bajarish uchun obunani "
+        "yangilang."
+    )
 
     def has_permission(self, request, view):
         user = getattr(request, "user", None)
         if not user or not user.is_authenticated:
             return False
-        if getattr(user, "is_superuser", False) or is_superadmin_telegram_id(getattr(user, "telegram_id", None)):
+        if getattr(user, "is_superuser", False) or is_superadmin_telegram_id(
+            getattr(user, "telegram_id", None)
+        ):
             return True
         if request.method in SAFE_METHODS:
             return True
@@ -113,4 +134,3 @@ class IsActiveSubscriptionOrTrial(BasePermission):
         if getattr(owner, "is_frozen", False):
             return False
         return bool(getattr(owner, "is_subscription_active", False))
-

@@ -1,6 +1,7 @@
 import calendar
+import logging
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 
 from dateutil.relativedelta import relativedelta
 from django.core.cache import cache
@@ -9,9 +10,10 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.bot.tasks import send_payment_receipt_notification_task
-from apps.fleet.contract_code import generate_contract_code
-from apps.fleet.models import Car, Contract, Driver, Payment, RentalContract
+from apps.fleet.models import Car, Contract, Driver, Payment
 from apps.users.models import User, UserSetting
+
+logger = logging.getLogger(__name__)
 
 
 def invalidate_tenant_cache(owner_id: int, telegram_id: int | None = None) -> None:
@@ -33,14 +35,12 @@ def invalidate_tenant_cache(owner_id: int, telegram_id: int | None = None) -> No
             cache.delete(k)
 
         if hasattr(cache, "delete_pattern"):
-            try:
-                cache.delete_pattern(f"tenant_dashboard:{owner_id}:*")
-                cache.delete_pattern(f"tenant_bootstrap:{owner_id}:*")
-                cache.delete_pattern("user_bootstrap:*")
-            except Exception:
-                pass
+            cache.delete_pattern(f"tenant_dashboard:{owner_id}:*")
+            cache.delete_pattern(f"tenant_bootstrap:{owner_id}:*")
+            cache.delete_pattern("user_bootstrap:*")
     except Exception:
-        pass
+        # Cache is an optimisation: a failing backend must never break the write itself.
+        logger.warning("Tenant cache invalidation failed for owner %s", owner_id, exc_info=True)
 
 
 def calculate_contract_totals(
@@ -51,7 +51,8 @@ def calculate_contract_totals(
     months_count: int,
 ) -> dict:
     """
-    Calculates principal amount, total markup, total contract amount, and monthly payment amount in USD.
+    Calculates principal amount, total markup, total contract amount and monthly payment
+    amount in USD.
     Quantizes values to 2 decimal places using ROUND_HALF_UP.
     """
     if car_price <= Decimal("0.00"):
@@ -234,7 +235,8 @@ def create_contract_service(
     car.status = Car.Status.RENTED
     car.save(update_fields=["status"])
 
-    # The final installment absorbs the rounding remainder so the schedule sums to total_amount exactly.
+    # The final installment absorbs the rounding remainder so the schedule sums to
+    # total_amount exactly.
     last_amount = totals["total_amount"] - totals["monthly_amount"] * (months_count - 1)
 
     payments = []
@@ -293,14 +295,19 @@ def record_payment_service(
         raise ValidationError("To'langan yoki bekor qilingan to'lovga pul qabul qilib bo'lmaydi.")
 
     # Ensure all previous installments for this contract are paid
-    has_unpaid_prior_months = Payment.objects.filter(
-        contract_id=payment.contract_id,
-        month_number__lt=payment.month_number,
-    ).exclude(status=Payment.Status.PAID).exists()
+    has_unpaid_prior_months = (
+        Payment.objects.filter(
+            contract_id=payment.contract_id,
+            month_number__lt=payment.month_number,
+        )
+        .exclude(status=Payment.Status.PAID)
+        .exists()
+    )
 
     if has_unpaid_prior_months:
         raise ValidationError(
-            f"{payment.month_number}-oy to'lovini amalga oshirishdan oldin undan oldingi oylarning to'lovi to'liq yopilishi kerak."
+            f"{payment.month_number}-oy to'lovini amalga oshirishdan oldin undan oldingi "
+            "oylarning to'lovi to'liq yopilishi kerak."
         )
 
     total_remaining = sum((p.remaining_amount for p in open_payments), Decimal("0.00"))
@@ -318,7 +325,9 @@ def record_payment_service(
         share = min(left, p.remaining_amount)
         p.paid_amount += share
         left -= share
-        p.status = Payment.Status.PAID if p.paid_amount >= p.expected_amount else Payment.Status.PARTIAL
+        p.status = (
+            Payment.Status.PAID if p.paid_amount >= p.expected_amount else Payment.Status.PARTIAL
+        )
         p.paid_at = now
         if p.pk == payment.pk and comment:
             p.comment = comment.strip()
@@ -327,22 +336,20 @@ def record_payment_service(
     payment = open_payments[0]
     invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
 
-    try:
-        payment_id = payment.id
-        amount_str = str(amount)
+    payment_id = payment.id
+    amount_str = str(amount)
 
-        def _safe_dispatch():
-            try:
-                send_payment_receipt_notification_task.apply_async(
-                    args=(payment_id, amount_str),
-                    retry=False,
-                )
-            except Exception:
-                pass
+    def _safe_dispatch():
+        try:
+            send_payment_receipt_notification_task.apply_async(
+                args=(payment_id, amount_str),
+                retry=False,
+            )
+        except Exception:
+            # The payment is already committed; a broker outage only skips the receipt.
+            logger.warning("Could not queue the receipt for payment %s", payment_id, exc_info=True)
 
-        transaction.on_commit(_safe_dispatch)
-    except Exception:
-        pass
+    transaction.on_commit(_safe_dispatch)
 
     return payment
 
@@ -366,29 +373,39 @@ def postpone_contract_payments_service(
         raise ValidationError("Yopilgan shartnoma to'lovlarini surib bo'lmaydi.")
 
     if payment.status in (Payment.Status.PAID, Payment.Status.CANCELLED):
-        raise ValidationError("Faqat kutilayotgan yoki qisman to'langan to'lovlarni surish mumkin.")
+        raise ValidationError(
+            "Faqat kutilayotgan yoki qisman to'langan to'lovlarni surish mumkin."
+        )
 
     if payment.is_postponed or "[1 oyga surildi]" in (payment.comment or ""):
         raise ValidationError(
-            "Ushbu oy to'lovi allaqachon 1 marta surilgan. Har bir oy to'lovini faqat bir marta surishga ruxsat berilgan."
+            "Ushbu oy to'lovi allaqachon 1 marta surilgan. Har bir oy to'lovini faqat bir marta "
+            "surishga ruxsat berilgan."
         )
 
-    has_unpaid_prior_months = Payment.objects.filter(
-        contract=payment.contract,
-        month_number__lt=payment.month_number,
-    ).exclude(status=Payment.Status.PAID).exists()
+    has_unpaid_prior_months = (
+        Payment.objects.filter(
+            contract=payment.contract,
+            month_number__lt=payment.month_number,
+        )
+        .exclude(status=Payment.Status.PAID)
+        .exists()
+    )
 
     if has_unpaid_prior_months:
         raise ValidationError(
-            f"{payment.month_number}-oy to'lovini surishdan oldin undan oldingi oylarning to'lovi to'liq yopilishi kerak."
+            f"{payment.month_number}-oy to'lovini surishdan oldin undan oldingi oylarning to'lovi "
+            "to'liq yopilishi kerak."
         )
 
     payments_to_shift = list(
-        Payment.objects.select_for_update().filter(
+        Payment.objects.select_for_update()
+        .filter(
             contract=payment.contract,
             status__in=Payment.OPEN_STATUSES,
             month_number__gte=payment.month_number,
-        ).order_by("month_number")
+        )
+        .order_by("month_number")
     )
 
     if not payments_to_shift:
@@ -444,9 +461,9 @@ def close_contract_service(
     if not contract.is_active:
         raise ValidationError("Shartnoma allaqachon yopilgan.")
 
-    contract.payments.filter(
-        status__in=Payment.OPEN_STATUSES
-    ).update(status=Payment.Status.CANCELLED)
+    contract.payments.filter(status__in=Payment.OPEN_STATUSES).update(
+        status=Payment.Status.CANCELLED
+    )
 
     contract.is_active = False
     contract.closed_at = timezone.now()

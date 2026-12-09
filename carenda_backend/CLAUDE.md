@@ -28,7 +28,7 @@ uv run python manage.py trigger_notifications   # fire payment notifications man
 uv run python manage.py send_alerts
 ```
 
-Tests need a running PostgreSQL (there is no SQLite fallback). `config/test_runner.OfflineTelegramTestRunner` (set as `TEST_RUNNER`) makes every aiogram request fail fast, so tests never reach Telegram with the real token. There is no configured linter/formatter.
+Tests need a running PostgreSQL (there is no SQLite fallback). `config/test_runner.OfflineTelegramTestRunner` (set as `TEST_RUNNER`) makes every aiogram request fail fast, so tests never reach Telegram with the real token. Lint and format with ruff (config in `pyproject.toml`: PEP 8 checks, 99-column lines, migrations excluded): `uv run ruff check .` and `uv run ruff format .` must both stay clean.
 
 Whole local stack in one command, from the repo root: `./start.sh` (backend, Celery worker if Redis is up, bot, Next.js dev, and a Cloudflare quick tunnel whose URL is written to `WEBAPP_URL` in both `.env` files and set as the bot's menu button). Flags: `--prod` (build + start frontend), `--no-tunnel`. Logs go to `../.logs/`.
 

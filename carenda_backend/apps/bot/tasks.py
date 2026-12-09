@@ -1,7 +1,8 @@
 import asyncio
 import logging
-from celery import shared_task
+
 from aiogram import Bot
+from celery import shared_task
 from django.conf import settings
 
 from apps.bot.services import (
@@ -28,8 +29,8 @@ def _run_with_bot(coro_factory, task_name: str) -> int:
 
     try:
         return asyncio.run(_runner())
-    except Exception as e:
-        logger.error("Error executing %s: %s", task_name, e)
+    except Exception:
+        logger.exception("Error executing %s", task_name)
         return 0
 
 
@@ -60,8 +61,8 @@ def send_payment_receipt_notification_task(payment_id: int, amount_paid: str) ->
     """
     Asynchronously delivers a receipt message to the driver (user) when a payment is recorded.
     """
-    from apps.fleet.models import Payment
     from apps.bot.handlers import get_client_miniapp_inline_keyboard
+    from apps.fleet.models import Payment
 
     try:
         payment = Payment.objects.select_related(
@@ -81,8 +82,12 @@ def send_payment_receipt_notification_task(payment_id: int, amount_paid: str) ->
         return False
 
     # Only send receipt notification if driver has completed full onboarding and has phone
-    if not getattr(driver_user, "is_onboarded", False) or not (getattr(driver_user, "phone_number", None) or getattr(driver_user, "phone", None)):
-        logger.info(f"Driver user {driver_user.id} has not completed onboarding; skipping receipt alert.")
+    if not getattr(driver_user, "is_onboarded", False) or not (
+        getattr(driver_user, "phone_number", None) or getattr(driver_user, "phone", None)
+    ):
+        logger.info(
+            f"Driver user {driver_user.id} has not completed onboarding; skipping receipt alert."
+        )
         return False
 
     bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", None)
@@ -94,10 +99,8 @@ def send_payment_receipt_notification_task(payment_id: int, amount_paid: str) ->
     owner_name = payment.contract.owner.full_name or payment.contract.owner.username
 
     text = (
-        f"💳 <b>To'lov qabul qilindi!</b>\n\n"
-        f"🚗 Avtomobil: <b>{car_name} ({plate_number})</b>\n"
-        f"🏢 Arendator: <b>{owner_name}</b>\n"
-        f"💵 Qabul qilingan summa: <b>${amount_paid}</b>\n"
+        f"💳 <b>To'lov qabul qilindi!</b>\n\n🚗 Avtomobil: <b>{car_name} ({plate_number})</b>\n"
+        f"🏢 Arendator: <b>{owner_name}</b>\n💵 Qabul qilingan summa: <b>${amount_paid}</b>\n"
         f"📅 Sana: <b>{payment.month_number}-oy to'lovi ({payment.due_date})</b>\n"
         f"📊 Qolgan qarzdorlik: <b>${payment.remaining_amount:.2f}</b>\n\n"
         f"<i>To'lovlar jadvali bilan shaxsiy kabinetingizda tanishishingiz mumkin.</i>"
@@ -118,6 +121,6 @@ def send_payment_receipt_notification_task(payment_id: int, amount_paid: str) ->
 
     try:
         return asyncio.run(_send())
-    except Exception as e:
-        logger.error(f"Failed to send payment receipt notification for payment {payment_id}: {e}")
+    except Exception:
+        logger.exception("Failed to send payment receipt notification for payment %s", payment_id)
         return False
