@@ -15,7 +15,7 @@ import {
 } from "@/types/fleet";
 import { BottomNav, NavTab } from "@/components/BottomNav";
 import { DashboardTab } from "@/components/DashboardTab";
-import { CarsTab } from "@/components/CarsTab";
+import { CarsTab, type ContractFilter } from "@/components/CarsTab";
 import { ContractTab } from "@/components/ContractTab";
 import { SettingsTab } from "@/components/SettingsTab";
 import { PaymentModal } from "@/components/PaymentModal";
@@ -26,6 +26,13 @@ import { RefreshCw, WifiOff } from "lucide-react";
 export function CarendaApp() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
+  // Filter the contracts tab opens with; the dashboard KPI cards deep-link into it.
+  const [contractsFilter, setContractsFilter] = useState<ContractFilter>("all");
+
+  // Each tab opens at its top; otherwise the previous tab's scroll position carries over.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [activeTab, contractsFilter]);
 
   // Immediate synchronous cache hydration from memory / localStorage
   const [cachedBoot] = useState<BootstrapResponse | null>(() => getCachedBootstrapSync());
@@ -258,11 +265,18 @@ export function CarendaApp() {
           onPaymentClick={handleOpenOverduePayment}
           onRefresh={loadData}
           onNavigateTab={setActiveTab}
+          onOpenContracts={(filter) => {
+            setContractsFilter(filter);
+            setActiveTab("cars");
+          }}
         />
       )}
 
       {activeTab === "cars" && (
         <CarsTab
+          key={contractsFilter}
+          initialFilter={contractsFilter}
+          closedContractsCount={dashboard?.completed_contracts_count || 0}
           cars={cars}
           loading={loading}
           overdueContractIds={overdueContractIds}
@@ -301,6 +315,7 @@ export function CarendaApp() {
           if (tab !== "contract") {
             setSelectedCarForRent(null);
           }
+          setContractsFilter("all");
           setActiveTab(tab);
         }}
         overdueCount={overdueCount}

@@ -312,14 +312,14 @@ export function ContractTab({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Title */}
       <div>
         <h1 className="text-xl font-bold text-slate-900 leading-tight">
           Yangi Shartnoma
         </h1>
         <p className="text-xs text-slate-500">
-          Avtomobilni kiritish, ijaraga berish va to&apos;lov grafigini shakllantirish
+          Mashina, haydovchi va to&apos;lov grafigi
         </p>
       </div>
 
@@ -352,7 +352,7 @@ export function ContractTab({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className="space-y-3">
         {error && (
           <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -443,10 +443,10 @@ export function ContractTab({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-[7.5rem_1fr] gap-2.5">
             <div>
               <label className="block text-[12px] font-medium text-slate-600 mb-1">
-                Ishlab chiqarilgan yili (ixtiyoriy)
+                Yili (ixtiyoriy)
               </label>
               <input
                 type="number"
@@ -464,7 +464,7 @@ export function ContractTab({
 
             <div>
               <label className="block text-[12px] font-medium text-slate-600 mb-1">
-                Alohida belgilari / Izoh (ixtiyoriy)
+                Izoh (ixtiyoriy)
               </label>
               <input
                 type="text"
@@ -473,7 +473,7 @@ export function ContractTab({
                   setCarNotes(e.target.value);
                   if (carId) setCarId("");
                 }}
-                placeholder="Gaz o'rnatilgan, oq rang"
+                placeholder="Oq rang, gaz"
                 className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
               />
             </div>

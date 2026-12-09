@@ -11,7 +11,6 @@ import {
   Wrench,
   Clock,
   ArrowLeft,
-  User,
   FileSpreadsheet,
   MessageSquare,
   Lock,
@@ -125,20 +124,7 @@ export function CarDetailModal({
     fetchDetail();
   }, [fetchDetail, refreshTrigger]);
 
-  // Support native Telegram WebApp BackButton
-  useEffect(() => {
-    const tg = typeof window !== "undefined" ? (window.Telegram?.WebApp as unknown as { BackButton?: { show: () => void; hide: () => void; onClick: (cb: () => void) => void; offClick: (cb: () => void) => void } }) : null;
-    const backBtn = tg?.BackButton;
-    if (backBtn) {
-      backBtn.show();
-      const handleBack = () => onClose();
-      backBtn.onClick(handleBack);
-      return () => {
-        backBtn.offClick(handleBack);
-        backBtn.hide();
-      };
-    }
-  }, [onClose]);
+  // Telegram "orqaga" tugmasi DialogA11y orqali boshqariladi (eng ustki oynani yopadi).
 
   if (!carId) return null;
 
@@ -317,42 +303,33 @@ export function CarDetailModal({
 
               {/* STATUS: RENTED (Active Contract & Full Schedule) */}
               {car.status === "rented" && activeContract && (
-                <div className="space-y-4">
+                <div className="space-y-3">
                   {/* Driver Card with Multiple Phones */}
-                  <div className="p-4 bg-blue-50/70 border border-blue-100 rounded-2xl space-y-2.5 shadow-2xs">
-                    <div className="flex items-center justify-between">
-                      <div>
+                  <div className="px-4 py-3 bg-blue-50/70 border border-blue-100 rounded-2xl space-y-2 shadow-2xs">
+                    {/* Name + primary phone + call button in one row */}
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
                         <p className="text-[12px] font-semibold text-blue-600 uppercase tracking-wide">
                           Mijoz / Haydovchi
                         </p>
-                        <h4 className="font-bold text-slate-900 text-base mt-0.5 capitalize">
+                        <h4 className="font-bold text-slate-900 text-base mt-0.5 capitalize truncate">
                           {activeContract.driver_name}
                         </h4>
+                        <span className="text-xs text-slate-700 font-mono font-bold">
+                          {activeContract.driver_phone}
+                        </span>
                       </div>
-                      <div className="w-9 h-9 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center">
-                        <User className="w-5 h-5" />
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5 pt-1">
-                      {/* Primary Phone */}
                       <a
                         href={`tel:${cleanPhoneNumber(activeContract.driver_phone)}`}
-                        className="flex items-center justify-between bg-white px-3 py-2.5 rounded-xl border border-blue-100/80 shadow-2xs hover:border-blue-300 transition cursor-pointer active:scale-98"
+                        className="p-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-2xs transition active:scale-95 shrink-0"
+                        title="Qo'ng'iroq qilish"
+                        aria-label="Asosiy raqamga qo'ng'iroq qilish"
                       >
-                        <div>
-                          <span className="text-[12px] text-slate-400 block font-medium">Asosiy raqam</span>
-                          <span className="text-xs text-slate-800 font-mono font-bold">
-                            {activeContract.driver_phone}
-                          </span>
-                        </div>
-                        <div
-                          className="p-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-2xs transition active:scale-95 shrink-0"
-                          title="Qo'ng'iroq qilish"
-                        >
-                          <Phone className="w-3.5 h-3.5" />
-                        </div>
+                        <Phone className="w-4 h-4" />
                       </a>
+                    </div>
+
+                    <div className="space-y-1.5">
 
                       {/* Secondary Phone if available */}
                       {activeContract.driver_secondary_phone ? (
@@ -491,7 +468,7 @@ export function CarDetailModal({
                   </div>
 
                   {/* Contract Financial Breakdown */}
-                  <div className="p-4 bg-white border border-slate-200/80 rounded-2xl space-y-2.5 text-xs shadow-2xs">
+                  <div className="px-4 py-3 bg-white border border-slate-200/80 rounded-2xl space-y-2 text-xs shadow-2xs">
                     <div className="flex justify-between items-center">
                       <span className="text-slate-500">Shartnoma boshlangan sana:</span>
                       <span className="font-semibold text-slate-900">{formatDate(activeContract.start_date)}</span>
@@ -564,7 +541,7 @@ export function CarDetailModal({
                         return (
                           <div
                             key={p.id}
-                            className={`p-3.5 rounded-2xl flex items-center justify-between gap-2.5 text-xs transition shadow-2xs ${
+                            className={`px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-2.5 text-xs transition shadow-2xs ${
                               isLocked
                                 ? "bg-slate-50/75 border border-slate-200/60 opacity-80"
                                 : "bg-white border border-slate-200/80 hover:border-slate-300"
@@ -575,6 +552,10 @@ export function CarDetailModal({
                                 <span className={`inline-flex items-center gap-1 font-bold whitespace-nowrap shrink-0 select-none ${isLocked ? "text-slate-600" : "text-slate-900"}`}>
                                   {isLocked && <Lock className="w-3 h-3 text-amber-600 shrink-0" />}
                                   <span>{p.month_number}&#8209;oy</span>
+                                </span>
+                                <span className="text-[12px] text-slate-500 flex items-center gap-1 whitespace-nowrap shrink-0">
+                                  <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                                  {formatDate(p.due_date)}
                                 </span>
                                 <span
                                   className={`text-[12px] px-2 py-0.5 rounded-full font-semibold whitespace-nowrap shrink-0 ${pInfo.bg} ${pInfo.text}`}
@@ -587,10 +568,6 @@ export function CarDetailModal({
                                   </span>
                                 )}
                               </div>
-                              <p className="text-[12px] text-slate-500 flex items-center gap-1 whitespace-nowrap">
-                                <Clock className="w-3 h-3 text-slate-400 shrink-0" />
-                                {formatDate(p.due_date)}
-                              </p>
                               <div className="text-[12px] text-slate-600 whitespace-nowrap">
                                 To&apos;langan:{" "}
                                 <span className="text-emerald-600 font-semibold">

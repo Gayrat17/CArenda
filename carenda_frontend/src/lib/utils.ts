@@ -410,16 +410,17 @@ export function getContractStatusInfo(
   hasActiveContract: boolean,
   isOverdue: boolean
 ): {
-  key: "active" | "overdue" | "closed";
+  key: "active" | "overdue" | "free";
   label: string;
   bg: string;
   text: string;
   border: string;
 } {
+  // A car without an active contract is simply free; closed *contracts* are listed separately.
   if (!hasActiveContract) {
     return {
-      key: "closed",
-      label: "Yopilgan",
+      key: "free",
+      label: "Bo'sh",
       bg: "bg-slate-100",
       text: "text-slate-600",
       border: "border-slate-200",

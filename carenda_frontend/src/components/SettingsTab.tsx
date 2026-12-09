@@ -3,7 +3,6 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  User as UserIcon,
   Shield,
   Check,
   Save,
@@ -92,7 +91,7 @@ export function SettingsTab({ user, onRefreshUser }: SettingsTabProps) {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Title */}
       <div>
         <h1 className="text-xl font-bold text-slate-900 leading-tight">
@@ -104,8 +103,8 @@ export function SettingsTab({ user, onRefreshUser }: SettingsTabProps) {
       </div>
 
       {/* Top Profile Identity Card */}
-      <div className="bg-white p-4 rounded-3xl border border-slate-100 shadow-xs flex items-center justify-between gap-3">
-        <div className="space-y-1">
+      <div className="bg-white px-4 py-3.5 rounded-3xl border border-slate-100 shadow-xs">
+        <div className="space-y-1.5 min-w-0">
           {/* Line 1 (Primary): Profile Name + Role Badge */}
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-base font-extrabold text-slate-900 leading-tight">
@@ -116,9 +115,9 @@ export function SettingsTab({ user, onRefreshUser }: SettingsTabProps) {
             </span>
           </div>
 
-          {/* Line 2 (Directly below name, above ID): Telegram Username formatted as @username */}
-          <div>
-            {identity.username ? (
+          {/* Line 2: @username, Telegram ID and phone share one wrapping row */}
+          <div className="flex items-center gap-2 flex-wrap">
+            {identity.username && (
               <a
                 href={`https://t.me/${identity.username}`}
                 target="_blank"
@@ -128,41 +127,29 @@ export function SettingsTab({ user, onRefreshUser }: SettingsTabProps) {
               >
                 <span>@{identity.username}</span>
               </a>
-            ) : (
-              <span className="text-xs font-medium text-slate-500">
-                {identity.fullName}
-              </span>
             )}
-          </div>
-
-          {/* Line 3 (Directly underneath username): Subtle monospace ID badge + Phone */}
-          <div className="flex items-center gap-2 text-[12px] font-mono text-slate-400 flex-wrap pt-0.5">
             {identity.telegramId && (
-              <span className="bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md font-semibold">
+              <span className="text-[12px] font-mono bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md font-semibold">
                 ID: {identity.telegramId}
               </span>
             )}
             {identity.phone && (
-              <span className="text-slate-500 font-sans font-medium">
+              <span className="text-[12px] text-slate-500 font-medium">
                 📞 {identity.phone}
               </span>
             )}
           </div>
-        </div>
-
-        <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center font-bold text-base shadow-xs shrink-0">
-          <UserIcon className="w-5 h-5" />
         </div>
       </div>
 
       {/* Subscription & Role Status Card */}
       <div
         onClick={() => router.push("/subscription")}
-        className="bg-gradient-to-br from-indigo-900 to-slate-900 text-white p-5 rounded-3xl shadow-sm space-y-3 cursor-pointer hover:shadow-md transition active:scale-[0.99] group relative overflow-hidden"
+        className="bg-gradient-to-br from-indigo-900 to-slate-900 text-white px-4 py-3.5 rounded-3xl shadow-sm space-y-2.5 cursor-pointer hover:shadow-md transition active:scale-[0.99] group relative overflow-hidden"
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="p-2 bg-indigo-500/20 text-indigo-300 rounded-full">
+            <div className="p-1.5 bg-indigo-500/20 text-indigo-300 rounded-full">
               <Shield className="w-5 h-5" />
             </div>
             <div>
@@ -186,9 +173,6 @@ export function SettingsTab({ user, onRefreshUser }: SettingsTabProps) {
             >
               {user?.is_frozen ? "Muzlatilgan" : user?.is_subscription_active ? "Faol" : "Muddati tugagan"}
             </span>
-            <span className="text-[12px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white/10 text-indigo-200">
-              Arendator (Egasi)
-            </span>
           </div>
         </div>
 
@@ -209,25 +193,19 @@ export function SettingsTab({ user, onRefreshUser }: SettingsTabProps) {
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-indigo-200 pt-1 border-t border-white/10 group-hover:text-white transition">
-          <span className="text-[12px] font-medium">Tariflarni ko&apos;rish va obuna bo&apos;lish</span>
+        <div className="flex items-center justify-end text-xs text-indigo-200 group-hover:text-white transition">
           <span className="text-xs font-bold flex items-center gap-0.5">
-            Batafsil <ChevronRight className="w-3.5 h-3.5" />
+            Tariflar va obuna <ChevronRight className="w-3.5 h-3.5" />
           </span>
         </div>
       </div>
 
       {/* Tenant Code Card for Arendator */}
       {(user?.role === "arendator" || user?.role === "owner") && (user?.invite_code || user?.tenant_code) && (
-        <div className="bg-blue-50 border border-blue-200 p-4 rounded-2xl shadow-xs space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-blue-900 uppercase tracking-wide">
-              Arendator Kodingiz (Maxsus Kod)
-            </span>
-            <span className="text-[12px] bg-blue-100 text-blue-800 font-semibold px-2 py-0.5 rounded-full">
-              Mijozlar uchun
-            </span>
-          </div>
+        <div className="bg-blue-50 border border-blue-200 px-4 py-3 rounded-2xl shadow-xs space-y-2">
+          <span className="block text-xs font-bold text-blue-900 uppercase tracking-wide">
+            Arendator kodingiz
+          </span>
           <div className="flex items-center justify-between bg-white px-3.5 py-2.5 rounded-xl border border-blue-200">
             <span className="font-mono font-extrabold text-lg tracking-wider text-blue-700">
               {user.invite_code || user.tenant_code}
@@ -242,7 +220,7 @@ export function SettingsTab({ user, onRefreshUser }: SettingsTabProps) {
             </button>
           </div>
           <p className="text-[12px] text-blue-700 leading-relaxed">
-            Mijozlaringiz (ijarachilar) tizimga kirganda shartnomalarini ko&apos;rish uchun ushbu maxsus kodni kiritishi lozim.
+            Mijozlar (ijarachilar) shartnomasini ko&apos;rish uchun shu kodni kiritadi.
           </p>
         </div>
       )}

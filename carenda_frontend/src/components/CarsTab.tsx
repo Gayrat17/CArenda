@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, FileText, Calendar, User, ChevronRight } from "lucide-react";
 import { CarListItem } from "@/types/fleet";
+import { getContracts } from "@/lib/api";
 import { formatDate, formatUSD, getContractStatusInfo } from "@/lib/utils";
+import type { ContractSummary } from "@/types/fleet";
 
 export type ContractFilter = "all" | "active" | "overdue" | "closed";
 
@@ -13,6 +15,10 @@ interface CarsTabProps {
   overdueContractIds?: Set<number>;
   onNavigateTab: (tab: "dashboard" | "cars" | "contract" | "settings") => void;
   onSelectCar: (carId: number) => void;
+  /** Filter to open with (e.g. "closed" when coming from the dashboard's "Yopilgan" card). */
+  initialFilter?: ContractFilter;
+  /** Closed contracts count from the dashboard, shown before the list is fetched. */
+  closedContractsCount?: number;
 }
 
 // Shared default: a fresh `new Set()` per render would bust every memo below.
@@ -24,8 +30,28 @@ export function CarsTab({
   overdueContractIds = NO_OVERDUE_IDS,
   onNavigateTab,
   onSelectCar,
+  initialFilter = "all",
+  closedContractsCount = 0,
 }: CarsTabProps) {
-  const [filter, setFilter] = useState<ContractFilter>("all");
+  const [filter, setFilter] = useState<ContractFilter>(initialFilter);
+  // Closed contracts live on their own: a car can be re-rented, so the car list can't show them.
+  const [closedContracts, setClosedContracts] = useState<ContractSummary[] | null>(null);
+  const [closedError, setClosedError] = useState(false);
+
+  useEffect(() => {
+    if (filter !== "closed" || closedContracts !== null) return;
+    let cancelled = false;
+    getContracts(false, { forceRefresh: true })
+      .then((rows) => {
+        if (!cancelled) setClosedContracts(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setClosedError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filter, closedContracts]);
 
   // Determine contract status for each car item
   const getItemStatus = useCallback((car: CarListItem) => {
@@ -44,26 +70,25 @@ export function CarsTab({
   const counts = useMemo(() => {
     let active = 0;
     let overdue = 0;
-    let closed = 0;
 
     for (const car of cars) {
       const status = getItemStatus(car);
       if (status.key === "active") active++;
       else if (status.key === "overdue") overdue++;
-      else if (status.key === "closed") closed++;
     }
 
     return {
       all: cars.length,
       active,
       overdue,
-      closed,
+      closed: closedContracts ? closedContracts.length : closedContractsCount,
     };
-  }, [cars, getItemStatus]);
+  }, [cars, getItemStatus, closedContracts, closedContractsCount]);
 
   // Filtered cars list
   const filteredCars = useMemo(() => {
     if (filter === "all") return cars;
+    if (filter === "closed") return [];
     return cars.filter((car) => getItemStatus(car).key === filter);
   }, [cars, filter, getItemStatus]);
 
@@ -75,7 +100,7 @@ export function CarsTab({
           Shartnomalar
         </h1>
         <p className="text-xs text-slate-500">
-          Jami {cars.length} ta shartnoma
+          {cars.length} ta mashina · {counts.active + counts.overdue} ta faol shartnoma
         </p>
       </div>
 
@@ -131,8 +156,68 @@ export function CarsTab({
         </button>
       </div>
 
-      {/* Contract / Cars List */}
-      {loading ? (
+      {/* Closed contracts (separate source: a re-rented car hides its old contract) */}
+      {filter === "closed" ? (
+        closedContracts === null ? (
+          <div className="py-16 flex flex-col items-center justify-center text-slate-400 gap-2" role="status">
+            {closedError ? (
+              <p className="text-xs text-rose-600">Yopilgan shartnomalarni yuklab bo&apos;lmadi.</p>
+            ) : (
+              <>
+                <div className="w-7 h-7 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                <p className="text-xs">Yuklanmoqda...</p>
+              </>
+            )}
+          </div>
+        ) : closedContracts.length === 0 ? (
+          <div className="flex items-center gap-3 px-4 py-3 bg-white border border-slate-100 rounded-2xl shadow-xs">
+            <div className="w-9 h-9 bg-slate-100 text-slate-500 rounded-full flex items-center justify-center shrink-0">
+              <FileText className="w-5 h-5" />
+            </div>
+            <p className="text-sm font-semibold text-slate-900">Yopilgan shartnoma yo&apos;q</p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {closedContracts.map((c) => (
+              <div
+                key={c.id}
+                className="bg-white px-4 py-3 rounded-2xl border border-slate-100 shadow-xs space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h3 className="font-bold text-base text-slate-900 truncate">{c.car_name}</h3>
+                    <span className="shrink-0 font-mono text-xs bg-slate-100 border border-slate-200 px-2 py-0.5 rounded text-slate-800 font-medium">
+                      {c.plate_number}
+                    </span>
+                  </div>
+                  <span className="shrink-0 text-xs px-2.5 py-0.5 rounded-full font-semibold border bg-slate-100 text-slate-600 border-slate-200">
+                    Yopilgan
+                  </span>
+                </div>
+                <div className="border-t border-slate-100" />
+                <div className="flex items-center justify-between text-xs gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span className="capitalize font-medium text-slate-800 truncate">{c.driver_name}</span>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="font-bold text-slate-700 text-sm">{formatUSD(c.total_amount)}</div>
+                    <div className="text-xs text-slate-500 flex items-center justify-end gap-1 mt-0.5">
+                      <Calendar className="w-3 h-3 text-slate-400" />
+                      <span>
+                        {formatDate(c.start_date)} – {c.closed_at ? formatDate(c.closed_at) : "—"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                {c.close_note && (
+                  <p className="text-xs text-slate-500 italic">{c.close_note}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        )
+      ) : loading ? (
         <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-2">
           <div className="w-7 h-7 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
           <p className="text-xs">Shartnomalar yuklanmoqda...</p>
@@ -172,19 +257,17 @@ export function CarsTab({
               <div
                 key={car.id}
                 onClick={() => onSelectCar(car.id)}
-                className="bg-white p-4 rounded-2xl border border-slate-100 hover:border-blue-200 cursor-pointer shadow-xs transition space-y-2 group"
+                className="bg-white px-4 py-3 rounded-2xl border border-slate-100 hover:border-blue-200 cursor-pointer shadow-xs transition space-y-1.5 group"
               >
-                {/* Top Row: Car Model + Year badge (Left) | Status Badge + Chevron (Right) */}
+                {/* Top Row: Car Model + plate (Left) | Status Badge + Chevron (Right) */}
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
                     <h3 className="font-bold text-base text-slate-900 truncate group-hover:text-blue-600 transition">
                       {car.name}
                     </h3>
-                    {car.year && (
-                      <span className="shrink-0 bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded-md font-medium">
-                        {car.year}
-                      </span>
-                    )}
+                    <span className="shrink-0 font-mono text-xs bg-slate-100 border border-slate-200 px-2 py-0.5 rounded text-slate-800 font-medium">
+                      {car.plate_number}
+                    </span>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -197,20 +280,24 @@ export function CarsTab({
                   </div>
                 </div>
 
-                {/* Middle Row: License Plate badge + optional notes badge */}
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-mono text-xs bg-slate-100 border border-slate-200 px-2 py-0.5 rounded text-slate-800 font-medium">
-                    {car.plate_number}
-                  </span>
-                  {car.notes && (
-                    <span className="text-[12px] text-slate-500 bg-slate-50 border border-slate-100 px-2 py-0.5 rounded-full truncate max-w-[140px]">
-                      {car.notes}
-                    </span>
-                  )}
-                </div>
+                {/* Optional row: year + notes (only when present) */}
+                {(car.year || car.notes) && (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {car.year && (
+                      <span className="shrink-0 bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded-md font-medium">
+                        {car.year}
+                      </span>
+                    )}
+                    {car.notes && (
+                      <span className="text-[12px] text-slate-500 bg-slate-50 border border-slate-100 px-2 py-0.5 rounded-full truncate max-w-[200px]">
+                        {car.notes}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {/* Divider */}
-                <div className="border-t border-slate-100 my-2.5" />
+                <div className="border-t border-slate-100" />
 
                 {/* Bottom Row: Client Full Name (Left) | Monthly & Next Payment (Right) */}
                 {car.status === "rented" && activeContract ? (
@@ -235,7 +322,7 @@ export function CarsTab({
                   </div>
                 ) : (
                   <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span className="italic text-slate-400">Shartnoma yakunlangan</span>
+                    <span className="italic text-slate-400">Faol shartnoma yo&apos;q</span>
                     <span className="font-semibold text-slate-600">
                       Standart: {formatUSD(car.default_price)}
                     </span>

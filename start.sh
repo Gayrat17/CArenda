@@ -155,15 +155,35 @@ fi
 TUNNEL_URL=""
 if [ "$TUNNEL" -eq 1 ]; then
     info "Cloudflare vaqtinchalik tunneli ochilmoqda..."
-    start_service "tunnel" "$LOG_DIR/tunnel.log" "$ROOT" cloudflared tunnel --url http://localhost:3000
-    TUNNEL_PID="${PIDS[${#PIDS[@]}-1]}"
-    for ((i = 0; i < 45; i++)); do
-        kill -0 "$TUNNEL_PID" 2>/dev/null || { cat "$LOG_DIR/tunnel.log"; die "cloudflared to'xtab qoldi."; }
-        TUNNEL_URL=$(grep -o 'https://[-a-zA-Z0-9.]*\.trycloudflare\.com' "$LOG_DIR/tunnel.log" | head -n 1 || true)
+    # trycloudflare.com ba'zan bo'sh javob qaytaradi ("invalid UUID length: 0") —
+    # bu Cloudflare tomonidagi vaqtinchalik nosozlik, shuning uchun bir necha marta urinamiz.
+    TUNNEL_ATTEMPTS=4
+    for ((attempt = 1; attempt <= TUNNEL_ATTEMPTS; attempt++)); do
+        start_service "tunnel" "$LOG_DIR/tunnel.log" "$ROOT" cloudflared tunnel --url http://localhost:3000
+        TUNNEL_PID="${PIDS[${#PIDS[@]}-1]}"
+        tunnel_died=0
+        for ((i = 0; i < 45; i++)); do
+            if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then tunnel_died=1; break; fi
+            TUNNEL_URL=$(grep -o 'https://[-a-zA-Z0-9.]*\.trycloudflare\.com' "$LOG_DIR/tunnel.log" | head -n 1 || true)
+            [ -n "$TUNNEL_URL" ] && break
+            sleep 1
+        done
         [ -n "$TUNNEL_URL" ] && break
-        sleep 1
+        # Muvaffaqiyatsiz urinishni ro'yxatdan olib tashlash (aks holda kuzatuvchi
+        # o'lik jarayonni "kutilmaganda to'xtadi" deb hisoblaydi).
+        kill "$TUNNEL_PID" 2>/dev/null || true
+        last=$((${#PIDS[@]} - 1))
+        NAMES=("${NAMES[@]:0:$last}"); PIDS=("${PIDS[@]:0:$last}"); LOGS=("${LOGS[@]:0:$last}")
+        if [ "$attempt" -lt "$TUNNEL_ATTEMPTS" ]; then
+            reason=$([ "$tunnel_died" -eq 1 ] && echo "to'xtab qoldi" || echo "45 soniyada havola bermadi")
+            warn "cloudflared $reason (urinish $attempt/$TUNNEL_ATTEMPTS) — $((attempt * 3)) soniyadan keyin qayta urinamiz..."
+            sleep $((attempt * 3))
+        fi
     done
-    [ -n "$TUNNEL_URL" ] || { cat "$LOG_DIR/tunnel.log"; die "Tunnel havolasi 45 soniyada olinmadi."; }
+    if [ -z "$TUNNEL_URL" ]; then
+        cat "$LOG_DIR/tunnel.log"
+        die "Cloudflare tunneli $TUNNEL_ATTEMPTS urinishda ham ochilmadi. Birozdan keyin qayta urining yoki: ./start.sh --no-tunnel"
+    fi
     ok "Tunnel: ${BOLD}$TUNNEL_URL${NC}"
 
     # WEBAPP_URL ni .env larga yozish va bot menyu tugmasini yangilash.

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import type { ContractFilter } from "@/components/CarsTab";
 import { useRouter } from "next/navigation";
 import {
   TrendingUp,
@@ -42,6 +43,8 @@ interface DashboardTabProps {
   onPaymentClick: (payment: OverduePaymentItem | UpcomingPaymentItem) => void;
   onRefresh: () => void;
   onNavigateTab: (tab: "dashboard" | "cars" | "contract" | "settings") => void;
+  /** Opens the contracts tab pre-filtered (KPI cards deep-link into it). */
+  onOpenContracts: (filter: ContractFilter) => void;
 }
 
 export function DashboardTab({
@@ -49,11 +52,35 @@ export function DashboardTab({
   dashboard,
   onPaymentClick,
   onNavigateTab,
+  onOpenContracts,
 }: DashboardTabProps) {
   const router = useRouter();
   const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [activeListTab, setActiveListTab] = useState<"overdue" | "upcoming">("overdue");
+
+  // Clickable KPI cards behave like buttons for keyboard and screen-reader users too.
+  const cardProps = (action: () => void) => ({
+    onClick: action,
+    role: "button" as const,
+    tabIndex: 0,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        action();
+      }
+    },
+  });
+
+  // KPI cards switch the list below and bring it into view; the list sits under the fold.
+  const showList = (tab: "overdue" | "upcoming") => {
+    setActiveListTab(tab);
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById("attention-list")?.scrollIntoView({
+      behavior: reduceMotion ? "auto" : "smooth",
+      block: "start",
+    });
+  };
 
   const handleCopyTenantCode = async () => {
     if (!user?.tenant_code) return;
@@ -100,77 +127,20 @@ export function DashboardTab({
   );
 
   return (
-    <div className="space-y-4 pb-28">
-      {/* 1. Top Header Bar & User Identity */}
-      <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-xs space-y-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="space-y-1">
-            <span className="text-[12px] font-semibold text-blue-600 uppercase tracking-wider block">
-              Carenda Platformasi
+    <div className="space-y-3 pb-28">
+      {/* 1. Top Header: brand row doubles as the subscription row, then identity */}
+      <div className="bg-white px-4 py-3.5 rounded-3xl border border-slate-100 shadow-xs space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[12px] font-semibold text-blue-600 uppercase tracking-wider">
+            Carenda
+          </span>
+          {/* Subscription badge + contract limit */}
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-[12px] text-slate-500 font-medium">
+              {(user?.plan || "free").toLowerCase() === "standard"
+                ? `${dashboard?.active_contracts_count || 0} ta (Cheksiz)`
+                : `${dashboard?.active_contracts_count || 0} / 3 shartnoma`}
             </span>
-
-            {/* Profile Name + Role Badge + Tenant Code */}
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1
-                suppressHydrationWarning
-                className="text-xl font-extrabold text-slate-900 leading-tight"
-              >
-                {identity.fullName}
-              </h1>
-              <span
-                suppressHydrationWarning
-                className="px-2 py-0.5 text-[12px] font-bold uppercase bg-blue-100 text-blue-800 rounded-md"
-              >
-                Arendator
-              </span>
-              {user?.tenant_code && (
-                <button
-                  type="button"
-                  onClick={handleCopyTenantCode}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-mono font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg transition active:scale-95"
-                  title="Arendator kodi (nusxalash uchun bosing)"
-                >
-                  {copiedCode ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  <span>{user.tenant_code}</span>
-                </button>
-              )}
-            </div>
-
-            {/* Telegram Username */}
-            <div>
-              {identity.username ? (
-                <a
-                  href={`https://t.me/${identity.username}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-bold text-sky-700 hover:text-sky-800 bg-sky-50 hover:bg-sky-100 px-2.5 py-0.5 rounded-lg border border-sky-200/80 transition"
-                  title="Telegram profili"
-                >
-                  <span>@{identity.username}</span>
-                </a>
-              ) : (
-                <span className="text-xs font-medium text-slate-500">
-                  {identity.fullName}
-                </span>
-              )}
-            </div>
-
-            {/* Phone */}
-            {identity.phone && (
-              <div className="flex items-center gap-2 text-[12px] text-slate-400 flex-wrap pt-0.5">
-                <span className="text-slate-500 font-sans font-medium">
-                  📞 {identity.phone}
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Subscription Badge + Superadmin Switcher */}
-          <div className="flex flex-col items-end gap-1 shrink-0">
             <button
               type="button"
               onClick={() => router.push("/subscription")}
@@ -192,12 +162,50 @@ export function DashboardTab({
               </span>
               <span className="text-[12px] opacity-70 font-bold">›</span>
             </button>
-            <span className="text-[12px] text-slate-500 font-medium">
-              {(user?.plan || "free").toLowerCase() === "standard"
-                ? `${dashboard?.active_contracts_count || 0} ta (Cheksiz)`
-                : `${dashboard?.active_contracts_count || 0} / 3 shartnoma`}
-            </span>
           </div>
+        </div>
+
+        <h1
+          suppressHydrationWarning
+          className="text-xl font-extrabold text-slate-900 leading-tight truncate"
+        >
+          {identity.fullName}
+        </h1>
+
+        {/* Role badge, tenant code and Telegram username share one wrapping row */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span
+            suppressHydrationWarning
+            className="px-2 py-0.5 text-[12px] font-bold uppercase bg-blue-100 text-blue-800 rounded-md"
+          >
+            Arendator
+          </span>
+          {user?.tenant_code && (
+            <button
+              type="button"
+              onClick={handleCopyTenantCode}
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-mono font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg transition active:scale-95"
+              title="Arendator kodi (nusxalash uchun bosing)"
+            >
+              {copiedCode ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>{user.tenant_code}</span>
+            </button>
+          )}
+          {identity.username && (
+            <a
+              href={`https://t.me/${identity.username}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs font-bold text-sky-700 hover:text-sky-800 bg-sky-50 hover:bg-sky-100 px-2.5 py-0.5 rounded-lg border border-sky-200/80 transition"
+              title="Telegram profili"
+            >
+              <span>@{identity.username}</span>
+            </a>
+          )}
         </div>
       </div>
 
@@ -262,7 +270,7 @@ export function DashboardTab({
       ) : (
         <>
           {/* 2. Primary Financial Hero Card (All-time Collected & Portfolio Overview) */}
-          <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-blue-950 text-white p-5 rounded-3xl shadow-md border border-indigo-900/40 space-y-3.5">
+          <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-blue-950 text-white px-4 py-4 rounded-3xl shadow-md border border-indigo-900/40 space-y-2.5">
             <div className="flex items-center justify-between text-xs text-indigo-200 font-medium">
               <span className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[12px] text-blue-300">
                 <TrendingUp className="w-4 h-4 text-emerald-400" />
@@ -275,10 +283,10 @@ export function DashboardTab({
 
             {/* Collected amount across all contracts */}
             <div>
-              <p className="text-3xl font-black tracking-tight text-white">
+              <p className="text-3xl font-black tracking-tight text-white leading-tight">
                 {formatUSD(dashboard.total_collected_usd)}
               </p>
-              <div className="flex items-center justify-between text-[12px] text-indigo-200/80 pt-1 flex-wrap gap-1">
+              <div className="flex items-center justify-between text-[12px] text-indigo-200/80 pt-0.5 flex-wrap gap-x-3 gap-y-0.5">
                 <span>
                   Jami shartnoma qiymati: <strong className="text-white font-bold">{formatUSD(dashboard.total_expected_usd)}</strong>
                 </span>
@@ -289,51 +297,43 @@ export function DashboardTab({
             </div>
 
             {/* Overall Progress Bar */}
-            <div className="space-y-1">
-              <div className="w-full bg-white/10 rounded-full h-2.5 overflow-hidden">
-                <div
-                  className="bg-gradient-to-r from-emerald-400 to-cyan-400 h-2.5 rounded-full transition-all duration-500"
-                  style={{ width: `${overallProgress}%` }}
-                />
-              </div>
+            <div
+              className="w-full bg-white/10 rounded-full h-2 overflow-hidden"
+              role="progressbar"
+              aria-valuenow={overallProgress}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Yig'ilgan ulush"
+            >
+              <div
+                className="bg-gradient-to-r from-emerald-400 to-cyan-400 h-2 rounded-full transition-all duration-500"
+                style={{ width: `${overallProgress}%` }}
+              />
             </div>
 
-            {/* Sub-row: Active contracts & This month's schedule info if available */}
-            <div className="pt-2.5 border-t border-white/10 flex items-center justify-between text-xs text-indigo-200/90 flex-wrap gap-2">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12px] text-indigo-300">Faol shartnomalar:</span>
-                <span className="font-bold text-white">
-                  {dashboard.active_contracts_count || 0} ta
+            {/* This month's expectation (active count is already on its KPI card) */}
+            {thisMonthExpectedNum > 0 && (
+              <div className="flex items-center gap-1.5 text-[12px]">
+                <span className="text-indigo-300">Bu oy kutilmoqda:</span>
+                <span className="font-bold text-emerald-300">
+                  {formatUSD(dashboard.this_month_expected_usd || "0.00")}
                 </span>
               </div>
-
-              {thisMonthExpectedNum > 0 ? (
-                <div className="flex items-center gap-1.5 text-[12px]">
-                  <span className="text-indigo-300">Bu oy kutilmoqda:</span>
-                  <span className="font-bold text-emerald-300">
-                    {formatUSD(dashboard.this_month_expected_usd || "0.00")}
-                  </span>
-                </div>
-              ) : (
-                <span className="text-[12px] text-indigo-300/80">
-                  Bu oyda to&apos;lov muddati yo&apos;q
-                </span>
-              )}
-            </div>
+            )}
           </div>
 
           {/* 3. KPI Summary Grid (2x2) */}
           <div className="grid grid-cols-2 gap-2.5">
             {/* Card 1: Active Contracts */}
             <div
-              onClick={() => onNavigateTab("cars")}
-              className="bg-white p-3.5 rounded-2xl border border-slate-100 shadow-xs space-y-1 cursor-pointer transition active:scale-98 hover:border-blue-200"
+              {...cardProps(() => onOpenContracts("active"))}
+              className="bg-white px-3 py-2.5 rounded-2xl border border-slate-100 shadow-xs space-y-0.5 cursor-pointer transition active:scale-98 hover:border-blue-200"
             >
-              <div className="flex items-center justify-between text-slate-500 text-xs">
-                <span className="font-semibold text-slate-700">Faol shartnomalar</span>
-                <div className="p-1.5 bg-blue-50 text-blue-600 rounded-lg">
-                  <FileText className="w-3.5 h-3.5" />
-                </div>
+              <div className="flex items-center text-xs">
+                <span className="font-semibold text-slate-700 flex items-center gap-1.5 min-w-0">
+                  <FileText className="w-4 h-4 text-blue-600 shrink-0" aria-hidden />
+                  <span className="truncate">Faol shartnomalar</span>
+                </span>
               </div>
               <p className="text-xl font-extrabold text-slate-900">
                 {dashboard.active_contracts_count || 0} ta
@@ -348,18 +348,18 @@ export function DashboardTab({
 
             {/* Card 2: Overdue Payments */}
             <div
-              onClick={() => setActiveListTab("overdue")}
-              className={`p-3.5 rounded-2xl border shadow-xs space-y-1 cursor-pointer transition active:scale-98 ${
+              {...cardProps(() => showList("overdue"))}
+              className={`px-3 py-2.5 rounded-2xl border shadow-xs space-y-0.5 cursor-pointer transition active:scale-98 ${
                 overdueCount > 0
                   ? "bg-rose-50/70 border-rose-200/80 hover:border-rose-300"
                   : "bg-white border-slate-100 hover:border-slate-200"
               }`}
             >
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-rose-800">Muddati o&apos;tgan</span>
-                <div className="p-1.5 bg-rose-100 text-rose-600 rounded-lg">
-                  <AlertCircle className="w-3.5 h-3.5" />
-                </div>
+              <div className="flex items-center text-xs">
+                <span className="font-semibold text-rose-800 flex items-center gap-1.5 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" aria-hidden />
+                  <span className="truncate">Muddati o&apos;tgan</span>
+                </span>
               </div>
               <p className="text-xl font-extrabold text-rose-600">
                 {overdueCount} ta
@@ -371,18 +371,18 @@ export function DashboardTab({
 
             {/* Card 3: Upcoming Payments (Next 7 Days) */}
             <div
-              onClick={() => setActiveListTab("upcoming")}
-              className={`p-3.5 rounded-2xl border shadow-xs space-y-1 cursor-pointer transition active:scale-98 ${
+              {...cardProps(() => showList("upcoming"))}
+              className={`px-3 py-2.5 rounded-2xl border shadow-xs space-y-0.5 cursor-pointer transition active:scale-98 ${
                 upcomingCount > 0
                   ? "bg-amber-50/70 border-amber-200/80 hover:border-amber-300"
                   : "bg-white border-slate-100 hover:border-slate-200"
               }`}
             >
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-amber-800">Yaqin 7 kunda</span>
-                <div className="p-1.5 bg-amber-100 text-amber-700 rounded-lg">
-                  <CalendarClock className="w-3.5 h-3.5" />
-                </div>
+              <div className="flex items-center text-xs">
+                <span className="font-semibold text-amber-800 flex items-center gap-1.5 min-w-0">
+                  <CalendarClock className="w-4 h-4 text-amber-700 shrink-0" aria-hidden />
+                  <span className="truncate">Yaqin 7 kunda</span>
+                </span>
               </div>
               <p className="text-xl font-extrabold text-amber-800">
                 {upcomingCount} ta
@@ -393,18 +393,24 @@ export function DashboardTab({
             </div>
 
             {/* Card 4: Completed Contracts */}
-            <div className="bg-emerald-50/60 p-3.5 rounded-2xl border border-emerald-100 shadow-xs space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-emerald-800">Yopilgan</span>
-                <div className="p-1.5 bg-emerald-100 text-emerald-600 rounded-lg">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                </div>
+            <div
+              {...cardProps(() => onOpenContracts("closed"))}
+              className="bg-emerald-50/60 px-3 py-2.5 rounded-2xl border border-emerald-100 shadow-xs space-y-0.5 cursor-pointer transition active:scale-98 hover:border-emerald-200"
+            >
+              <div className="flex items-center text-xs">
+                <span className="font-semibold text-emerald-800 flex items-center gap-1.5 min-w-0">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden />
+                  <span className="truncate">Yopilgan</span>
+                </span>
               </div>
               <p className="text-xl font-extrabold text-emerald-800">
                 {dashboard.completed_contracts_count || 0} ta
               </p>
-              <p className="text-[12px] text-emerald-700/80 font-medium">
-                To&apos;liq to&apos;langan
+              <p className="text-[12px] text-emerald-700/80 font-medium flex items-center justify-between">
+                <span>To&apos;liq to&apos;langan</span>
+                <span className="text-emerald-700 font-semibold flex items-center">
+                  Ko&apos;rish <ChevronRight className="w-2.5 h-2.5" />
+                </span>
               </p>
             </div>
           </div>
@@ -434,7 +440,7 @@ export function DashboardTab({
           </div>
 
           {/* 5. "Diqqat talab qiladi" Actionable Section with Segmented Tabs */}
-          <div className="space-y-3 pt-1">
+          <div id="attention-list" className="space-y-2.5 pt-1 scroll-mt-4">
             <div className="flex items-center justify-between px-1">
               <h2 className="text-base font-extrabold text-slate-900">
                 Diqqat talab qiladi
@@ -492,16 +498,18 @@ export function DashboardTab({
             {activeListTab === "overdue" && (
               <div className="space-y-2.5">
                 {overdueList.length === 0 ? (
-                  <div className="p-6 bg-white border border-slate-100 rounded-3xl text-center space-y-2 shadow-xs">
-                    <div className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
-                      <ShieldCheck className="w-6 h-6" />
+                  <div className="flex items-center gap-3 px-4 py-3 bg-white border border-slate-100 rounded-2xl shadow-xs">
+                    <div className="w-9 h-9 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center shrink-0">
+                      <ShieldCheck className="w-5 h-5" />
                     </div>
-                    <h3 className="font-semibold text-slate-900 text-sm">
-                      Qarzdorliklar mavjud emas
-                    </h3>
-                    <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                      Barcha to&apos;lovlar o&apos;z vaqtida amalga oshirilgan.
-                    </p>
+                    <div className="min-w-0">
+                      <h3 className="font-semibold text-slate-900 text-sm">
+                        Qarzdorliklar mavjud emas
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Barcha to&apos;lovlar o&apos;z vaqtida amalga oshirilgan.
+                      </p>
+                    </div>
                   </div>
                 ) : (
                   overdueList.map((item) => (
@@ -610,16 +618,18 @@ export function DashboardTab({
             {activeListTab === "upcoming" && (
               <div className="space-y-2.5">
                 {upcomingList.length === 0 ? (
-                  <div className="p-6 bg-white border border-slate-100 rounded-3xl text-center space-y-2 shadow-xs">
-                    <div className="w-12 h-12 bg-amber-100 text-amber-700 rounded-full flex items-center justify-center mx-auto">
-                      <Calendar className="w-6 h-6" />
+                  <div className="flex items-center gap-3 px-4 py-3 bg-white border border-slate-100 rounded-2xl shadow-xs">
+                    <div className="w-9 h-9 bg-amber-100 text-amber-700 rounded-full flex items-center justify-center shrink-0">
+                      <Calendar className="w-5 h-5" />
                     </div>
-                    <h3 className="font-semibold text-slate-900 text-sm">
-                      Yaqin to&apos;lovlar yo&apos;q
-                    </h3>
-                    <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                      Keyingi 7 kun ichida kutilayotgan to&apos;lovlar mavjud emas.
-                    </p>
+                    <div className="min-w-0">
+                      <h3 className="font-semibold text-slate-900 text-sm">
+                        Yaqin to&apos;lovlar yo&apos;q
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Keyingi 7 kun ichida kutilayotgan to&apos;lovlar mavjud emas.
+                      </p>
+                    </div>
                   </div>
                 ) : (
                   upcomingList.map((item) => (
@@ -731,26 +741,24 @@ export function DashboardTab({
 
           {/* 6. Empty State if No Contracts exist at all */}
           {totalContracts === 0 && (
-            <div className="p-8 bg-white border border-slate-100 rounded-3xl text-center space-y-3 shadow-xs">
-              <div className="w-14 h-14 bg-blue-50 text-blue-600 rounded-3xl flex items-center justify-center mx-auto shadow-2xs">
-                <FileText className="w-7 h-7" />
+            <button
+              type="button"
+              onClick={() => onNavigateTab("contract")}
+              className="w-full flex items-center gap-3 px-4 py-3 bg-blue-50/60 border border-blue-100 rounded-2xl text-left transition hover:border-blue-200 active:scale-98 cursor-pointer"
+            >
+              <div className="w-9 h-9 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center shrink-0">
+                <FileText className="w-5 h-5" />
               </div>
-              <h3 className="font-bold text-slate-900 text-base">
-                Shartnomalar mavjud emas
-              </h3>
-              <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
-                Platformada hali birorta shartnoma ro&apos;yxatdan o&apos;tkazilmagan.
-                Birinchi shartnomani tuzib, hisob-kitoblarni boshlang.
-              </p>
-              <button
-                type="button"
-                onClick={() => onNavigateTab("contract")}
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
-              >
-                <PlusCircle className="w-4 h-4" />
-                <span>Birinchi shartnomani tuzish</span>
-              </button>
-            </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="font-bold text-slate-900 text-sm">
+                  Hali shartnoma yo&apos;q
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Birinchi shartnomani tuzib, hisob-kitoblarni boshlang.
+                </p>
+              </div>
+              <ChevronRight className="w-4 h-4 text-blue-600 shrink-0" />
+            </button>
           )}
         </>
       )}

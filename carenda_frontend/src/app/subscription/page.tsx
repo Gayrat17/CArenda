@@ -95,7 +95,11 @@ export default function SubscriptionPage() {
     const backBtn = tg?.BackButton;
     if (backBtn) {
       backBtn.show();
-      const handleBack = () => router.push("/");
+      // While a dialog is open, DialogA11y owns "back" (it closes the dialog instead).
+      const handleBack = () => {
+        if (document.documentElement.dataset.dialogOpen) return;
+        router.push("/");
+      };
       backBtn.onClick(handleBack);
       return () => {
         backBtn.offClick(handleBack);
