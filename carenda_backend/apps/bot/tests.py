@@ -944,3 +944,57 @@ class ArendatorOverdueAlertDedupTests(TestCase):
         bot = MagicMock()
         bot.send_message = AsyncMock()
         self.assertEqual(await send_arendator_overdue_notifications(bot), 1)
+
+
+class RunbotDailySchedulerTests(TestCase):
+    def _schedule(self, hour):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+        from apps.bot.management.commands.runbot import schedule_daily_alerts
+
+        scheduler = AsyncIOScheduler(timezone="Asia/Tashkent")
+        now = datetime(2026, 12, 10, hour, 30, tzinfo=ZoneInfo("Asia/Tashkent"))
+        schedule_daily_alerts(scheduler, MagicMock(), now=now)
+        return {job.id: job for job in scheduler.get_jobs()}
+
+    def test_daily_job_runs_at_0900_tashkent_with_misfire_grace(self):
+        jobs = self._schedule(hour=7)
+        job = jobs["daily_overdue_alerts"]
+        fields = {f.name: str(f) for f in job.trigger.fields}
+        self.assertEqual((fields["hour"], fields["minute"]), ("9", "0"))
+        self.assertEqual(str(job.trigger.timezone), "Asia/Tashkent")
+        self.assertGreaterEqual(job.misfire_grace_time, 3600)
+        self.assertTrue(job.coalesce)
+        self.assertEqual(job.max_instances, 1)
+
+    def test_no_catchup_before_0900(self):
+        self.assertNotIn("daily_overdue_alerts_catchup", self._schedule(hour=8))
+
+    def test_catchup_run_when_started_after_0900(self):
+        jobs = self._schedule(hour=11)
+        self.assertIn("daily_overdue_alerts_catchup", jobs)
+        self.assertGreaterEqual(jobs["daily_overdue_alerts_catchup"].misfire_grace_time, 3600)
+
+
+class DailyOverdueNotificationsIsolationTests(TestCase):
+    async def test_ijarachi_part_runs_when_arendator_part_fails(self):
+        from unittest.mock import patch
+
+        from apps.bot.services import send_daily_overdue_notifications
+
+        with (
+            patch(
+                "apps.bot.services.send_arendator_overdue_notifications",
+                AsyncMock(side_effect=RuntimeError("db down")),
+            ),
+            patch(
+                "apps.bot.services.send_ijarachi_payment_notifications",
+                AsyncMock(return_value=2),
+            ) as ijarachi,
+            self.assertLogs("apps.bot.services", level="ERROR"),
+        ):
+            self.assertEqual(await send_daily_overdue_notifications(MagicMock()), 2)
+        ijarachi.assert_awaited_once()

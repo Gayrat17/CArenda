@@ -1,5 +1,7 @@
 import asyncio
 import logging
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -50,6 +52,46 @@ async def ensure_bot_profile_photo(bot: Bot):
             )
 
 
+DAILY_ALERT_TZ = "Asia/Tashkent"
+DAILY_ALERT_HOUR = 9
+# Fire a run that was missed (sleeping laptop, busy loop, restart) up to 3 hours late.
+DAILY_ALERT_MISFIRE_GRACE = 3 * 3600
+
+
+def schedule_daily_alerts(scheduler, bot: Bot, now: datetime | None = None) -> None:
+    """Registers the daily 09:00 alert job, plus a one-off catch-up run when started later.
+
+    The catch-up is safe to run repeatedly: notifications are claimed per day
+    (``last_notified_date`` / ``last_overdue_alert_date``), so nothing is sent twice.
+    """
+    tz = ZoneInfo(DAILY_ALERT_TZ)
+    now = (now or datetime.now(tz)).astimezone(tz)
+    job_options = {
+        "args": [bot],
+        "replace_existing": True,
+        "misfire_grace_time": DAILY_ALERT_MISFIRE_GRACE,
+        "coalesce": True,
+        "max_instances": 1,
+    }
+    scheduler.add_job(
+        send_daily_overdue_notifications,
+        trigger="cron",
+        hour=DAILY_ALERT_HOUR,
+        minute=0,
+        id="daily_overdue_alerts",
+        **job_options,
+    )
+    if now.hour >= DAILY_ALERT_HOUR:
+        scheduler.add_job(
+            send_daily_overdue_notifications,
+            trigger="date",
+            run_date=now,
+            id="daily_overdue_alerts_catchup",
+            **job_options,
+        )
+        logger.info("Started after %02d:00; running today's alerts now.", DAILY_ALERT_HOUR)
+
+
 async def main():
     logging.basicConfig(level=logging.INFO)
 
@@ -73,16 +115,8 @@ async def main():
     await ensure_bot_profile_photo(bot)
 
     # Initialize APScheduler for daily 09:00 alerts in Tashkent timezone
-    scheduler = AsyncIOScheduler(timezone="Asia/Tashkent")
-    scheduler.add_job(
-        send_daily_overdue_notifications,
-        trigger="cron",
-        hour=9,
-        minute=0,
-        args=[bot],
-        id="daily_overdue_alerts",
-        replace_existing=True,
-    )
+    scheduler = AsyncIOScheduler(timezone=DAILY_ALERT_TZ)
+    schedule_daily_alerts(scheduler, bot)
     scheduler.start()
     logger.info("APScheduler started: Daily overdue alerts scheduled at 09:00 Asia/Tashkent.")
 

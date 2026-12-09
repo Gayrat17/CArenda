@@ -414,6 +414,13 @@ async def send_daily_overdue_notifications(bot: Bot) -> int:
     """
     Dispatches daily overdue and reminder alerts to both Arendators and Ijarachi clients.
     """
-    arendator_count = await send_arendator_overdue_notifications(bot)
-    ijarachi_count = await send_ijarachi_payment_notifications(bot)
+    arendator_count = ijarachi_count = 0
+    try:
+        arendator_count = await send_arendator_overdue_notifications(bot)
+    except Exception:
+        logger.exception("Daily arendator overdue alerts failed")
+    try:
+        ijarachi_count = await send_ijarachi_payment_notifications(bot)
+    except Exception:
+        logger.exception("Daily ijarachi payment notifications failed")
     return arendator_count + ijarachi_count
