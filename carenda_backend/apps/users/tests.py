@@ -12,7 +12,8 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from apps.fleet.models import Car
-from apps.users.models import User, UserSetting
+from apps.users.models import SubscriptionSettings, User, UserSetting
+from apps.users.serializers import UserMeSerializer
 
 
 def make_tg_init_data(
@@ -52,7 +53,7 @@ class UserModelTests(TestCase):
             phone="+998901234567",
             telegram_id=123456789,
             role=User.RoleChoices.ARENDATOR,
-            plan=User.Plan.TRIAL,
+            plan=User.Plan.FREE,
             cars_limit=2,
             expires_at=timezone.now() + timedelta(days=14),
         )
@@ -61,7 +62,7 @@ class UserModelTests(TestCase):
         self.assertIn("Alisher Navoiy", str(self.user))
         self.assertEqual(self.user.telegram_id, 123456789)
         self.assertEqual(self.user.role, User.RoleChoices.ARENDATOR)
-        self.assertEqual(self.user.plan, "trial")
+        self.assertEqual(self.user.plan, "free")
         self.assertEqual(self.user.cars_limit, 2)
         self.assertTrue(self.user.is_owner)
         self.assertTrue(self.user.is_arendator)
@@ -156,7 +157,7 @@ class TelegramAuthenticationTests(TestCase):
         self.assertEqual(data["telegram_id"], 777888999)
         self.assertEqual(data["full_name"], "Sardor")
         self.assertEqual(data["role"], "arendator")
-        self.assertIn(data["plan"], ("free", "trial"))
+        self.assertEqual(data["plan"], "free")
 
         # Verify User and UserSetting created in DB
         user = User.objects.get(telegram_id=777888999)
@@ -319,7 +320,7 @@ class SubscriptionFlowTests(TestCase):
         self.owner = User.objects.create_user(
             username="owner_sub_test",
             role=User.RoleChoices.ARENDATOR,
-            plan=User.Plan.TRIAL,
+            plan=User.Plan.FREE,
             cars_limit=2,
             full_name="Test Arendator",
             phone="+998901234567",
@@ -345,7 +346,7 @@ class SubscriptionFlowTests(TestCase):
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         data = res.json()
         self.assertIn("standard_plan_price", data)
-        self.assertIn("pro_plan_price", data)
+        self.assertNotIn("pro_plan_price", data)
         self.assertIn("card_number", data)
 
     def test_payment_settings_patch_restricted_to_superadmin(self):
@@ -378,12 +379,14 @@ class SubscriptionFlowTests(TestCase):
         # 1. Create first pending request
         res = self.client_owner.post(
             "/api/v1/subscriptions/request/",
-            {"plan_type": "pro", "note": "To'lov qilindi"},
+            {"plan_type": "pro", "amount": 1, "note": "To'lov qilindi"},
             format="json",
         )
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         data = res.json()
-        self.assertEqual(data["plan_type"], "pro")
+        # Only Standart can be bought, always at the configured price
+        self.assertEqual(data["plan_type"], "standard")
+        self.assertEqual(data["amount"], SubscriptionSettings.get_settings().standart_price)
         self.assertEqual(data["status"], "pending")
 
         # 2. Second request while first is pending must fail with 400
@@ -401,7 +404,7 @@ class SubscriptionFlowTests(TestCase):
 
         sub_req = SubscriptionRequest.objects.create(
             user=self.owner,
-            plan_type="pro",
+            plan_type="standard",
             amount=250000,
             status=SubscriptionRequest.Status.PENDING,
         )
@@ -415,7 +418,7 @@ class SubscriptionFlowTests(TestCase):
         self.assertEqual(sub_req.status, SubscriptionRequest.Status.APPROVED)
 
         self.owner.refresh_from_db()
-        self.assertEqual(self.owner.plan, "pro")
+        self.assertEqual(self.owner.plan, "standard")
         self.assertEqual(self.owner.cars_limit, 9999)
         self.assertGreater(self.owner.expires_at, old_expiry)
         # Should be roughly 30 days added
@@ -1020,6 +1023,26 @@ class SuperadminDashboardAPITests(TestCase):
         self.expired_arendator.refresh_from_db()
         self.assertEqual(self.expired_arendator.plan, User.Plan.STANDARD)
         self.assertTrue(self.expired_arendator.is_subscription_active)
+
+    def test_changed_free_limit_reaches_existing_free_users(self):
+        free, paid = self.free_arendator, self.expired_arendator
+        User.objects.filter(pk=free.pk).update(plan=User.Plan.FREE, cars_limit=3)
+        User.objects.filter(pk=paid.pk).update(plan=User.Plan.STANDARD, cars_limit=3)
+        custom = User.objects.create_user(
+            username="custom_limit", password="pass", plan=User.Plan.FREE, cars_limit=1
+        )
+
+        res = self.client_super.patch(
+            "/api/v1/superadmin/settings/", {"free_max_contracts": 5}, format="json"
+        )
+        self.assertEqual(res.status_code, 200)
+
+        for user in (free, paid, custom):
+            user.refresh_from_db()
+        self.assertEqual(free.cars_limit, 5)
+        self.assertEqual(paid.cars_limit, 3)
+        self.assertEqual(custom.cars_limit, 1)
+        self.assertEqual(UserMeSerializer(free).data["free_max_contracts"], 5)
 
     def test_auth_logout_endpoint(self):
         # Anonymous logout call

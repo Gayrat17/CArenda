@@ -57,7 +57,8 @@ export function DashboardTab({
   const router = useRouter();
   const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
-  const [activeListTab, setActiveListTab] = useState<"overdue" | "upcoming">("overdue");
+  // null until the user picks a tab; until then the first non-empty list is shown.
+  const [pickedListTab, setActiveListTab] = useState<"overdue" | "upcoming" | null>(null);
 
   // Clickable KPI cards behave like buttons for keyboard and screen-reader users too.
   const cardProps = (action: () => void) => ({
@@ -109,6 +110,8 @@ export function DashboardTab({
   const upcomingList = dashboard?.upcoming_payments || [];
   const overdueCount = dashboard?.overdue_count ?? overdueList.length;
   const upcomingCount = dashboard?.upcoming_count ?? upcomingList.length;
+  const activeListTab =
+    pickedListTab ?? (overdueCount === 0 && upcomingCount > 0 ? "upcoming" : "overdue");
 
   const totalContracts =
     dashboard?.total_contracts_count ??
@@ -122,8 +125,9 @@ export function DashboardTab({
       ? Math.min(100, Math.round((totalCollectedNum / totalExpectedNum) * 1000) / 10)
       : 0;
 
-  const thisMonthExpectedNum = parseFloat(
-    dashboard?.this_month_expected_usd || "0"
+  // Still to be collected this month (what is already paid is not "kutilmoqda").
+  const thisMonthRemainingNum = parseFloat(
+    dashboard?.this_month_remaining_usd || "0"
   );
 
   return (
@@ -137,9 +141,9 @@ export function DashboardTab({
           {/* Subscription badge + contract limit */}
           <div className="flex items-center gap-2 shrink-0">
             <span className="text-[12px] text-slate-500 font-medium">
-              {(user?.plan || "free").toLowerCase() === "standard"
+              {user?.plan === "standard"
                 ? `${dashboard?.active_contracts_count || 0} ta (Cheksiz)`
-                : `${dashboard?.active_contracts_count || 0} / 3 shartnoma`}
+                : `${dashboard?.active_contracts_count || 0} / ${user?.free_max_contracts ?? 3} shartnoma`}
             </span>
             <button
               type="button"
@@ -147,7 +151,7 @@ export function DashboardTab({
               className={`px-2.5 py-0.5 text-xs font-semibold rounded-full transition cursor-pointer flex items-center gap-1 shadow-2xs ${
                 user?.is_frozen
                   ? "bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-200"
-                  : (user?.plan || "free").toLowerCase() === "standard"
+                  : user?.plan === "standard"
                   ? "bg-blue-100 hover:bg-blue-200 text-blue-800 border border-blue-200/60"
                   : "bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border border-emerald-200/60"
               }`}
@@ -156,7 +160,7 @@ export function DashboardTab({
               <span>
                 {user?.is_frozen
                   ? "Muzlatilgan"
-                  : (user?.plan || "free").toLowerCase() === "standard"
+                  : user?.plan === "standard"
                   ? "Standart"
                   : "Free"}
               </span>
@@ -311,12 +315,12 @@ export function DashboardTab({
               />
             </div>
 
-            {/* This month's expectation (active count is already on its KPI card) */}
-            {thisMonthExpectedNum > 0 && (
+            {/* Left to collect this month (active count is already on its KPI card) */}
+            {thisMonthRemainingNum > 0 && (
               <div className="flex items-center gap-1.5 text-[12px]">
                 <span className="text-indigo-300">Bu oy kutilmoqda:</span>
                 <span className="font-bold text-emerald-300">
-                  {formatUSD(dashboard.this_month_expected_usd || "0.00")}
+                  {formatUSD(dashboard.this_month_remaining_usd || "0.00")}
                 </span>
               </div>
             )}
@@ -362,7 +366,7 @@ export function DashboardTab({
                 </span>
               </div>
               <p className="text-xl font-extrabold text-rose-600">
-                {overdueCount} ta
+                {overdueCount} ta to&apos;lov
               </p>
               <p className="text-[12px] text-rose-700/80 font-medium">
                 Qarz: {formatUSD(dashboard.total_overdue_usd || "0.00")}
@@ -385,7 +389,7 @@ export function DashboardTab({
                 </span>
               </div>
               <p className="text-xl font-extrabold text-amber-800">
-                {upcomingCount} ta
+                {upcomingCount} ta to&apos;lov
               </p>
               <p className="text-[12px] text-amber-700/80 font-medium">
                 Kutilmoqda: {formatUSD(dashboard.total_upcoming_usd || "0.00")}
@@ -407,7 +411,7 @@ export function DashboardTab({
                 {dashboard.completed_contracts_count || 0} ta
               </p>
               <p className="text-[12px] text-emerald-700/80 font-medium flex items-center justify-between">
-                <span>To&apos;liq to&apos;langan</span>
+                <span>Arxivda</span>
                 <span className="text-emerald-700 font-semibold flex items-center">
                   Ko&apos;rish <ChevronRight className="w-2.5 h-2.5" />
                 </span>
@@ -537,7 +541,7 @@ export function DashboardTab({
                             {formatUSD(item.remaining_amount)}
                           </span>
                           <span className="text-[12px] text-slate-400">
-                            kutilmoqda
+                            qarz
                           </span>
                         </div>
                       </div>

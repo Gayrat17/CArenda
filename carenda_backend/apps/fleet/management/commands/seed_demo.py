@@ -34,7 +34,7 @@ class Command(BaseCommand):
                 "is_registered": True,
                 "tenant_code": "AR-7777",
                 "cars_limit": 50,
-                "plan": User.Plan.PRO,
+                "plan": User.Plan.STANDARD,
                 "expires_at": timezone.now() + timedelta(days=365),
             },
         )
@@ -46,7 +46,7 @@ class Command(BaseCommand):
             demo_owner.is_registered = True
             demo_owner.tenant_code = "AR-7777"
             demo_owner.cars_limit = 50
-            demo_owner.plan = User.Plan.PRO
+            demo_owner.plan = User.Plan.STANDARD
             demo_owner.expires_at = timezone.now() + timedelta(days=365)
             demo_owner.save()
 

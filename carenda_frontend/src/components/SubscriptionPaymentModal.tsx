@@ -18,7 +18,7 @@ import { createSubscriptionRequest } from "@/lib/api";
 import { formatSum } from "@/lib/utils";
 
 interface SubscriptionPaymentModalProps {
-  planType: "standard" | "pro";
+  planType: "standard";
   planName: string;
   planPrice: number;
   paymentSettings: PaymentSettings | null;

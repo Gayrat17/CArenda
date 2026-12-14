@@ -66,15 +66,16 @@ export function CarsTab({
     return getContractStatusInfo(hasActiveContract, isOverdue);
   }, [overdueContractIds]);
 
-  // Precompute tab counts
+  // Precompute tab counts. "active" is every running contract, debtors included, so it
+  // matches the dashboard's "Faol shartnomalar" card; "overdue" is a subset of it.
   const counts = useMemo(() => {
     let active = 0;
     let overdue = 0;
 
     for (const car of cars) {
       const status = getItemStatus(car);
-      if (status.key === "active") active++;
-      else if (status.key === "overdue") overdue++;
+      if (status.key !== "free") active++;
+      if (status.key === "overdue") overdue++;
     }
 
     return {
@@ -89,6 +90,7 @@ export function CarsTab({
   const filteredCars = useMemo(() => {
     if (filter === "all") return cars;
     if (filter === "closed") return [];
+    if (filter === "active") return cars.filter((car) => getItemStatus(car).key !== "free");
     return cars.filter((car) => getItemStatus(car).key === filter);
   }, [cars, filter, getItemStatus]);
 
@@ -100,7 +102,7 @@ export function CarsTab({
           Shartnomalar
         </h1>
         <p className="text-xs text-slate-500">
-          {cars.length} ta mashina · {counts.active + counts.overdue} ta faol shartnoma
+          {cars.length} ta mashina · {counts.active} ta faol shartnoma
         </p>
       </div>
 

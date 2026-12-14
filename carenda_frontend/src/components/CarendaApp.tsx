@@ -299,6 +299,7 @@ export function CarendaApp() {
       {activeTab === "settings" && (
         <SettingsTab
           user={user}
+          activeContractsCount={dashboard?.active_contracts_count || 0}
           onRefreshUser={(updatedUser) => {
             if (updatedUser) {
               setUser(updatedUser);

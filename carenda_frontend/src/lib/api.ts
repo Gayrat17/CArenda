@@ -707,7 +707,7 @@ export async function updatePaymentSettings(
 }
 
 export async function createSubscriptionRequest(payload: {
-  plan_type?: "standard" | "pro" | string;
+  plan_type?: "standard";
   amount?: number;
   note?: string;
 }): Promise<import("@/types/subscription").SubscriptionRequest> {

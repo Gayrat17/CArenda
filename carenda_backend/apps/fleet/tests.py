@@ -18,6 +18,7 @@ from apps.fleet.services import (
     create_contract_service,
     record_payment_service,
 )
+from apps.fleet.views import get_dashboard_data_for_owner
 from apps.users.models import User, UserSetting
 
 
@@ -652,7 +653,7 @@ class FleetAPIIntegrationTests(TestCase):
                 "months_count": 12,
                 "payment_day": 15,
                 "start_date": str(
-                    today - timedelta(days=75)
+                    today - timedelta(days=105)
                 ),  # past start_date so month 2 is overdue
             },
             format="json",
@@ -704,7 +705,8 @@ class FleetAPIIntegrationTests(TestCase):
         self.assertEqual(dash_data["total_cars"], 1)
         self.assertEqual(dash_data["rented_cars"], 1)
         self.assertEqual(dash_data["active_contracts_count"], 1)
-        self.assertEqual(dash_data["total_collected_usd"], "312.50")
+        # 2000.00 initial payment + 312.50 first installment
+        self.assertEqual(dash_data["total_collected_usd"], "2312.50")
 
         # 8. Verify Overdue Payments Endpoint
         overdue_resp = self.client_a.get("/api/v1/payments/overdue/")
@@ -1106,6 +1108,62 @@ class PerformanceAndCachingTests(TestCase):
             response2 = self.client_api.get("/api/v1/dashboard/")
             self.assertEqual(response2.status_code, 200)
             self.assertEqual(response1.json(), response2.json())
+
+    def _rented_contract(self, plate, initial="0.00"):
+        car = Car.objects.create(owner=self.owner, name="Car", plate_number=plate)
+        return create_contract_service(
+            owner=self.owner,
+            car=car,
+            driver=self.driver,
+            car_price=Decimal("1200.00") + Decimal(initial),
+            initial_payment=Decimal(initial),
+            annual_percent=Decimal("0.00"),
+            months_count=12,
+            payment_day=10,
+            start_date=timezone.localdate(),
+        )
+
+    def test_dashboard_payment_due_today_is_upcoming_not_overdue(self):
+        today = timezone.localdate()
+        payments = list(self._rented_contract("01T111TT").payments.order_by("month_number"))
+        for p, days in ((payments[0], -1), (payments[1], 0), (payments[2], 7), (payments[3], 8)):
+            p.due_date = today + timedelta(days=days)
+            p.save(update_fields=["due_date"])
+
+        data = get_dashboard_data_for_owner(self.owner)
+        self.assertEqual([p["id"] for p in data["overdue_payments"]], [payments[0].id])
+        self.assertEqual(data["total_overdue_usd"], "100.00")
+        self.assertEqual(
+            [p["id"] for p in data["upcoming_payments"]], [payments[1].id, payments[2].id]
+        )
+        self.assertEqual(data["upcoming_payments"][0]["days_until_due"], 0)
+
+    def test_dashboard_collected_total_keeps_closed_contract_money(self):
+        for plate in ("01Y111YY", "01Y222YY"):
+            contract = self._rented_contract(plate)
+            record_payment_service(
+                owner=self.owner,
+                payment=contract.payments.get(month_number=1),
+                amount=Decimal("150.00"),
+            )
+        close_contract_service(owner=self.owner, contract=contract)
+
+        data = get_dashboard_data_for_owner(self.owner)
+        self.assertEqual(data["active_contracts_count"], 1)
+        self.assertEqual(data["total_collected_usd"], "300.00")
+        # Cancelled installments of the closed contract are not a debt.
+        self.assertEqual(data["total_remaining_usd"], "1050.00")
+        self.assertEqual(data["total_expected_usd"], "1350.00")
+
+    def test_dashboard_collected_total_includes_initial_payments(self):
+        self._rented_contract("01I111II", initial="500.00")
+        closed = self._rented_contract("01I222II", initial="300.00")
+        close_contract_service(owner=self.owner, contract=closed)
+
+        data = get_dashboard_data_for_owner(self.owner)
+        self.assertEqual(data["total_collected_usd"], "800.00")
+        self.assertEqual(data["total_remaining_usd"], "1200.00")
+        self.assertEqual(data["total_expected_usd"], "2000.00")
 
     def test_cars_list_prefetch_no_n_plus_one(self):
         from django.core.cache import cache

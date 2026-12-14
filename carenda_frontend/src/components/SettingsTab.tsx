@@ -19,10 +19,11 @@ import { resolveUserIdentity } from "@/lib/identity";
 
 interface SettingsTabProps {
   user: UserType | null;
+  activeContractsCount: number;
   onRefreshUser: (updatedUser?: UserType) => void;
 }
 
-export function SettingsTab({ user, onRefreshUser }: SettingsTabProps) {
+export function SettingsTab({ user, activeContractsCount, onRefreshUser }: SettingsTabProps) {
   const router = useRouter();
   const [fullName, setFullName] = useState(user?.full_name || "");
   const [defaultPercent, setDefaultPercent] = useState(
@@ -157,7 +158,7 @@ export function SettingsTab({ user, onRefreshUser }: SettingsTabProps) {
                 Obuna holati
               </p>
               <h3 className="font-bold text-base capitalize">
-                Tarif: {(user?.plan || "free").toLowerCase() === "standard" ? "Standart" : "Free (Sinov)"}
+                Tarif: {user?.plan === "standard" ? "Standart" : "Free (Sinov)"}
               </h3>
             </div>
           </div>
@@ -180,9 +181,9 @@ export function SettingsTab({ user, onRefreshUser }: SettingsTabProps) {
           <div>
             <p className="text-[12px] text-slate-400">Shartnomalar limiti:</p>
             <p className="font-bold text-white mt-0.5">
-              {(user?.plan || "free").toLowerCase() === "standard"
-                ? `${user?.cars_count || 0} ta (Cheksiz)`
-                : `${user?.cars_count || 0} / 3 ta`}
+              {user?.plan === "standard"
+                ? `${activeContractsCount} ta (Cheksiz)`
+                : `${activeContractsCount} / ${user?.free_max_contracts ?? 3} ta`}
             </p>
           </div>
           <div>

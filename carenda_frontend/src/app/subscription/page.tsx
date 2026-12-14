@@ -108,8 +108,7 @@ export default function SubscriptionPage() {
     }
   }, [router]);
 
-  const rawPlan = (subStatus?.plan || user?.plan || "free").toLowerCase();
-  const isFreePlan = rawPlan === "free" || rawPlan === "trial";
+  const isFreePlan = (subStatus?.plan ?? user?.plan) !== "standard";
   const planDisplay = isFreePlan ? "Free (Boshlang'ich)" : "Standart";
 
   const standartPrice =
@@ -139,6 +138,7 @@ export default function SubscriptionPage() {
     0;
 
   const maxContracts = subscriptionSettings?.free_max_contracts || 3;
+  const freeDays = subscriptionSettings?.free_duration_days || 60;
   const pendingReq = subStatus?.pending_request;
 
   const handlePaymentSuccess = () => {
@@ -272,9 +272,11 @@ export default function SubscriptionPage() {
                 <Clock className="w-3.5 h-3.5 text-blue-400" />
                 {isFrozen
                   ? "Muzlatilgan"
-                  : isActive && remainingDays > 0
+                  : !isActive
+                  ? "Muddati tugagan"
+                  : remainingDays > 0
                   ? `${remainingDays} kun qoldi`
-                  : "Muddati tugagan"}
+                  : "1 kundan kam qoldi"}
               </p>
             </div>
 
@@ -321,7 +323,7 @@ export default function SubscriptionPage() {
                   Free (Boshlang&apos;ich)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Yangi foydalanuvchilar uchun 2 oylik bepul sinov
+                  Yangi foydalanuvchilar uchun {freeDays} kunlik bepul sinov
                 </p>
               </div>
               <div className="text-right">
@@ -329,7 +331,7 @@ export default function SubscriptionPage() {
                   Bepul
                 </span>
                 <span className="block text-[12px] text-slate-400">
-                  2 oy davomida
+                  {freeDays} kun davomida
                 </span>
               </div>
             </div>
@@ -337,11 +339,11 @@ export default function SubscriptionPage() {
             <ul className="space-y-1.5 text-xs text-slate-600 border-t border-slate-100 pt-2.5">
               <li className="flex items-center gap-2">
                 <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Maksimal <b>3 ta shartnoma</b> (mashina)</span>
+                <span>Maksimal <b>{maxContracts} ta shartnoma</b> (mashina)</span>
               </li>
               <li className="flex items-center gap-2">
                 <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span><b>60 kun (2 oy)</b> to&apos;liq bepul foydalanish</span>
+                <span><b>{freeDays} kun</b> to&apos;liq bepul foydalanish</span>
               </li>
               <li className="flex items-center gap-2">
                 <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
@@ -349,7 +351,7 @@ export default function SubscriptionPage() {
               </li>
               <li className="flex items-center gap-2 text-slate-500 text-[12px]">
                 <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span>2 oydan so&apos;ng Standart tarifga o&apos;tish majburiy</span>
+                <span>{freeDays} kundan so&apos;ng Standart tarifga o&apos;tish majburiy</span>
               </li>
             </ul>
 

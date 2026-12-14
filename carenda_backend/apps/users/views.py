@@ -245,11 +245,6 @@ class SubscriptionRequestAPIView(APIView):
 
     def post(self, request):
         user = request.user
-        plan_type = request.data.get("plan_type", "standard").lower().strip()
-        if plan_type not in ("standard", "pro", "standart"):
-            plan_type = "standard"
-        if plan_type == "standart":
-            plan_type = "standard"
 
         # Check existing pending request
         pending = SubscriptionRequest.objects.filter(user=user, status="pending").first()
@@ -265,22 +260,15 @@ class SubscriptionRequestAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # Standart is the only paid plan, and its price comes from the settings: an amount
+        # sent by the client is ignored, otherwise the admin would be shown a forged sum.
         settings_obj = SubscriptionSettings.get_settings()
-        amount = request.data.get("amount")
-        try:
-            amount = int(amount) if amount else None
-        except (ValueError, TypeError):
-            amount = None
-
-        if not amount or amount <= 0:
-            amount = settings_obj.standart_price
-
         note = str(request.data.get("note") or "").strip()
 
         sub_req = SubscriptionRequest.objects.create(
             user=user,
-            plan_type=plan_type,
-            amount=amount,
+            plan_type=SubscriptionRequest.PlanType.STANDARD,
+            amount=settings_obj.standart_price,
             note=note,
         )
 
@@ -299,8 +287,7 @@ class SubscriptionStatusAPIView(APIView):
         settings_obj = SubscriptionSettings.get_settings()
         pending = SubscriptionRequest.objects.filter(user=owner, status="pending").first()
 
-        plan_code = (owner.plan or "free").lower()
-        if plan_code in ("standard", "basic", "pro"):
+        if owner.is_standard_plan:
             plan_code = "standard"
             plan_label = "Standart"
         else:
@@ -765,8 +752,7 @@ class SuperadminArendatorsAPIView(APIView):
             elif not u.is_subscription_active:
                 kpi["expired"] += 1
             else:
-                p = (u.plan or "free").lower()
-                if p in ("standard", "basic", "pro"):
+                if u.is_standard_plan:
                     kpi["standard"] += 1
                 else:
                     kpi["free"] += 1
@@ -799,22 +785,12 @@ class SuperadminArendatorsAPIView(APIView):
                 and (u.is_frozen or u.is_subscription_active)
             ):
                 continue
-            elif filter_tab == "standard":
-                p = (u.plan or "free").lower()
-                if (
-                    u.is_frozen
-                    or not u.is_subscription_active
-                    or p not in ("standard", "basic", "pro")
-                ):
-                    continue
-            elif filter_tab == "free":
-                p = (u.plan or "free").lower()
-                if (
-                    u.is_frozen
-                    or not u.is_subscription_active
-                    or p in ("standard", "basic", "pro")
-                ):
-                    continue
+            if filter_tab in ("standard", "free") and (
+                u.is_frozen
+                or not u.is_subscription_active
+                or u.is_standard_plan != (filter_tab == "standard")
+            ):
+                continue
 
             filtered.append(u)
 
@@ -903,7 +879,7 @@ class SuperadminGrantSubscriptionAPIView(APIView):
         except (ValueError, TypeError):
             days = 30
 
-        grant_arendator_subscription(user=target, days=days, plan_type="standard", notify=True)
+        grant_arendator_subscription(user=target, days=days, notify=True)
         return Response(
             {
                 "detail": f"✅ Standart obuna {days} kunga muvaffaqiyatli faollashtirildi!",

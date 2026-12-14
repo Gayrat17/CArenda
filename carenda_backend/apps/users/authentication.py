@@ -96,7 +96,7 @@ class TelegramWebAppAuthentication(BaseAuthentication):
                     "username": safe_username,
                     "full_name": full_name,
                     "role": User.RoleChoices.ARENDATOR,
-                    "plan": User.Plan.TRIAL,
+                    "plan": User.Plan.FREE,
                     "cars_limit": 10,
                     "is_registered": True,
                     "is_onboarded": True,

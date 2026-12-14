@@ -1190,18 +1190,16 @@ async def handle_subscription_info(message: Message):
         setting, _ = UserSetting.objects.get_or_create(owner=owner)
         sub_settings = SubscriptionSettings.get_settings()
 
-        p = (owner.plan or "free").lower()
-        if p in ("standard", "basic", "pro"):
+        if owner.is_standard_plan:
             plan_label = "Standart (To'liq)"
             limit_str = "Cheksiz"
             exp_date = owner.subscription_expires_at or owner.expires_at
         else:
-            plan_label = "Free (2 oylik sinov)"
+            plan_label = f"Free ({sub_settings.free_duration_days} kunlik sinov)"
             limit_str = f"{sub_settings.free_max_contracts} ta"
             exp_date = owner.trial_ends_at or owner.expires_at
 
-        active_contracts = owner.contracts.filter(is_active=True).count()
-        used_count = active_contracts if active_contracts > 0 else owner.cars.count()
+        used_count = owner.contracts.filter(is_active=True).count()
 
         now = timezone.now()
         if owner.is_frozen:

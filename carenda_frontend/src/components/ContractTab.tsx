@@ -45,11 +45,17 @@ export function ContractTab({
   const availableCars = cars.filter((c) => c.status === "available");
 
   // Subscription Limit Protection
-  const isFreePlan = (user?.plan || "free").toLowerCase() === "free" || (user?.plan || "free").toLowerCase() === "trial";
+  const isFreePlan = user?.plan !== "standard";
   const activeContractsCount = cars.filter((c) => Boolean(c.active_contract_summary)).length;
+  const maxContracts = user?.free_max_contracts ?? 3;
+  const isContractLimitHit = isFreePlan && activeContractsCount >= maxContracts;
+  // The car limit only blocks adding a new car: a free car already in the fleet can still be rented.
+  const isCarLimitHit = user?.can_add_car === false && availableCars.length === 0;
+  const contractLimitReason = `Free tarif limiti tugadi (maksimum ${maxContracts} ta shartnoma). Davom etish uchun Standart tarifga o'ting.`;
+  const carLimitReason = `Tarif bo'yicha mashinalar limiti to'lgan (${user?.cars_count ?? 0} / ${user?.cars_limit ?? 0}). Davom etish uchun Standart tarifga o'ting.`;
   const isLimitHit =
-    (isFreePlan && activeContractsCount >= 3) ||
-    user?.can_add_car === false ||
+    isContractLimitHit ||
+    isCarLimitHit ||
     user?.is_frozen ||
     user?.is_subscription_active === false;
 
@@ -57,9 +63,11 @@ export function ContractTab({
     ? "Hisobingiz muzlatilgan. Iltimos, administrator bilan bog'laning yoki to'lovni amalga oshiring."
     : user?.is_subscription_active === false
       ? "Obuna muddatingiz tugagan. Yangi shartnoma tuzish uchun Standart tarifga o'ting."
-      : isFreePlan && activeContractsCount >= 3
-        ? "Free tarif limiti tugadi (maksimum 3 ta shartnoma yoki 2 oylik muddat). Davom etish uchun Standart tarifga o'ting."
-        : "";
+      : isContractLimitHit
+        ? contractLimitReason
+        : isCarLimitHit
+          ? carLimitReason
+          : "";
   // Changes whenever the limit is (re)hit for a different reason; "" when not hit.
   const limitKey = isLimitHit ? autoLimitReason || "limit" : "";
 
@@ -190,10 +198,8 @@ export function ContractTab({
       return;
     }
 
-    if (user?.is_subscription_active === false || user?.can_add_car === false) {
-      setLimitModalReason(
-        "Tarif limiti tugagan yoki obuna muddati tugagan. Davom etish uchun Standart tarifga o'ting."
-      );
+    if (isLimitHit) {
+      setLimitModalReason(autoLimitReason);
       setShowLimitModal(true);
       return;
     }
@@ -324,7 +330,7 @@ export function ContractTab({
       </div>
 
       {/* Urgent Frozen / Expired / Limit Block Banner */}
-      {user && (user.is_frozen || user.is_subscription_active === false || user.can_add_car === false) && (
+      {user && isLimitHit && (
         <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 space-y-2.5">
           <div className="flex items-start gap-2.5 text-rose-800">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
@@ -334,7 +340,9 @@ export function ContractTab({
                   ? "❄️ Hisobingiz muzlatilgan"
                   : user.is_subscription_active === false
                   ? "⚠️ Obuna muddati tugagan"
-                  : "⚠️ Free tarif limiti tugagan (3 / 3)"}
+                  : isContractLimitHit
+                  ? `⚠️ Free tarif limiti tugagan (${activeContractsCount} / ${maxContracts})`
+                  : `⚠️ Mashinalar limiti to'lgan (${user.cars_count} / ${user.cars_limit})`}
               </p>
               <p className="text-rose-700 mt-0.5">
                 Yangi shartnoma qo&apos;shish uchun Standart tarifga o&apos;ting va Paynet orqali to&apos;lov qiling.
@@ -797,8 +805,7 @@ export function ContractTab({
                 Tarif Limiti Yetib Keldi
               </h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                {limitModalReason ||
-                  "Free tarif limiti tugadi (maksimum 3 ta shartnoma yoki 2 oylik muddat). Davom etish uchun Standart tarifga o'ting."}
+                {limitModalReason || contractLimitReason}
               </p>
             </div>
 

@@ -81,12 +81,13 @@ def get_dashboard_data_for_owner(owner, today=None):
         total=Count("id"),
         active=Count("id", filter=Q(is_active=True)),
         completed=Count("id", filter=Q(is_active=False)),
+        initial=Sum("initial_payment"),
     )
     total_contracts_count = contract_stats["total"] or 0
     active_contracts_count = contract_stats["active"] or 0
     completed_contracts_count = contract_stats["completed"] or 0
 
-    # Financial totals across active contracts
+    # Expected/remaining amounts and monthly figures cover active contracts only
     active_payments = Payment.objects.filter(contract__owner=owner, contract__is_active=True)
     # Whole-contract and current-calendar-month totals in a single query
     start_of_month = date(today.year, today.month, 1)
@@ -99,9 +100,20 @@ def get_dashboard_data_for_owner(owner, today=None):
         month_expected=Sum("expected_amount", filter=in_month),
         month_paid=Sum("paid_amount", filter=in_month),
     )
-    total_expected_usd = sums["expected"] or Decimal("0.00")
-    total_collected_usd = sums["paid"] or Decimal("0.00")
-    total_remaining_usd = max(Decimal("0.00"), total_expected_usd - total_collected_usd)
+    active_expected_usd = sums["expected"] or Decimal("0.00")
+    active_collected_usd = sums["paid"] or Decimal("0.00")
+    total_remaining_usd = max(Decimal("0.00"), active_expected_usd - active_collected_usd)
+
+    # Money received on closed contracts stays in the all-time totals; their cancelled
+    # installments are no longer owed, so collected + remaining == expected still holds.
+    closed_collected_usd = Payment.objects.filter(
+        contract__owner=owner, contract__is_active=False
+    ).aggregate(paid=Sum("paid_amount"))["paid"] or Decimal("0.00")
+    # Initial payments are received when the contract is signed and are not part of the
+    # installment schedule, so they count as both expected and collected.
+    initial_usd = contract_stats["initial"] or Decimal("0.00")
+    total_expected_usd = active_expected_usd + closed_collected_usd + initial_usd
+    total_collected_usd = active_collected_usd + closed_collected_usd + initial_usd
 
     this_month_expected_usd = sums["month_expected"] or Decimal("0.00")
     this_month_collected_usd = sums["month_paid"] or Decimal("0.00")
@@ -119,13 +131,13 @@ def get_dashboard_data_for_owner(owner, today=None):
     else:
         collection_rate = 100.0 if this_month_collected_usd > Decimal("0.00") else 0.0
 
-    # Overdue payments (due_date <= today and not fully paid)
+    # Overdue payments (due_date < today and not fully paid); due today is not late yet
     overdue_qs = (
         Payment.objects.filter(
             contract__owner=owner,
             contract__is_active=True,
             status__in=Payment.OPEN_STATUSES,
-            due_date__lte=today,
+            due_date__lt=today,
         )
         .select_related("contract__car", "contract__driver")
         .order_by("due_date")
@@ -167,14 +179,14 @@ def get_dashboard_data_for_owner(owner, today=None):
             }
         )
 
-    # Upcoming payments (due_date > today and due_date <= today + 7 days)
+    # Upcoming payments (due today or within the next 7 days)
     next_7_days = today + timedelta(days=7)
     upcoming_qs = (
         Payment.objects.filter(
             contract__owner=owner,
             contract__is_active=True,
             status__in=Payment.OPEN_STATUSES,
-            due_date__gt=today,
+            due_date__gte=today,
             due_date__lte=next_7_days,
         )
         .select_related("contract__car", "contract__driver")
@@ -740,7 +752,7 @@ class OverduePaymentsAPIView(APIView):
             Payment.objects.filter(
                 contract__owner=owner,
                 status__in=Payment.OPEN_STATUSES,
-                due_date__lte=today,
+                due_date__lt=today,
             )
             .select_related("contract__car", "contract__driver")
             .order_by("due_date")

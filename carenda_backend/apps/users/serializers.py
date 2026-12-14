@@ -1,6 +1,12 @@
 from rest_framework import serializers
 
-from apps.users.models import PaymentSettings, SubscriptionRequest, User, UserSetting
+from apps.users.models import (
+    PaymentSettings,
+    SubscriptionRequest,
+    SubscriptionSettings,
+    User,
+    UserSetting,
+)
 
 
 class UserMeSerializer(serializers.ModelSerializer):
@@ -17,6 +23,7 @@ class UserMeSerializer(serializers.ModelSerializer):
     driver_id = serializers.SerializerMethodField()
     cars_count = serializers.SerializerMethodField()
     cars_limit = serializers.SerializerMethodField()
+    free_max_contracts = serializers.SerializerMethodField()
     plan = serializers.SerializerMethodField()
     is_subscription_active = serializers.SerializerMethodField()
     can_add_car = serializers.SerializerMethodField()
@@ -51,6 +58,7 @@ class UserMeSerializer(serializers.ModelSerializer):
             "plan",
             "cars_limit",
             "cars_count",
+            "free_max_contracts",
             "expires_at",
             "is_subscription_active",
             "can_add_car",
@@ -111,6 +119,9 @@ class UserMeSerializer(serializers.ModelSerializer):
 
     def get_cars_limit(self, obj: User) -> int:
         return obj.tenant_owner.cars_limit
+
+    def get_free_max_contracts(self, obj: User) -> int:
+        return SubscriptionSettings.get_settings().free_max_contracts
 
     def get_plan(self, obj: User) -> str:
         return obj.tenant_owner.plan
@@ -173,7 +184,6 @@ class PaymentSettingsSerializer(serializers.ModelSerializer):
             "card_holder",
             "support_telegram",
             "standard_plan_price",
-            "pro_plan_price",
             "updated_at",
         ]
 
@@ -188,7 +198,6 @@ class PaymentSettingsSerializer(serializers.ModelSerializer):
 
 class PaymentSettingsUpdateSerializer(serializers.ModelSerializer):
     standard_plan_price = serializers.IntegerField(required=False, min_value=0)
-    pro_plan_price = serializers.IntegerField(required=False, min_value=0)
 
     class Meta:
         model = PaymentSettings
@@ -202,7 +211,6 @@ class PaymentSettingsUpdateSerializer(serializers.ModelSerializer):
             "card_holder",
             "support_telegram",
             "standard_plan_price",
-            "pro_plan_price",
         ]
         extra_kwargs = {
             "standart_price": {"required": False, "min_value": 0},
@@ -218,7 +226,6 @@ class PaymentSettingsUpdateSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         if "standard_plan_price" in validated_data and "standart_price" not in validated_data:
             validated_data["standart_price"] = validated_data.pop("standard_plan_price")
-        validated_data.pop("pro_plan_price", None)
         return super().update(instance, validated_data)
 
 
@@ -311,8 +318,7 @@ class SuperadminArendatorSerializer(serializers.ModelSerializer):
         return None
 
     def get_plan(self, obj: User) -> str:
-        p = (obj.plan or "free").lower()
-        return "standard" if p in ("standard", "basic", "pro") else "free"
+        return User.Plan.STANDARD if obj.is_standard_plan else User.Plan.FREE
 
     def get_plan_label(self, obj: User) -> str:
         return "Standart" if self.get_plan(obj) == "standard" else "Free (Sinov)"

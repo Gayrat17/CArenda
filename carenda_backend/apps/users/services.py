@@ -13,14 +13,13 @@ logger = logging.getLogger(__name__)
 def grant_arendator_subscription(
     user: User,
     days: int = 30,
-    plan_type: str = "standard",
     notify: bool = True,
 ) -> User:
     """
     Upgrades/extends an Arendator's subscription to Standart for `days` days,
     unfreezes the account, clears tenant caches, and sends a Telegram confirmation message.
     """
-    user.plan = plan_type if plan_type in ("pro", "standard") else "standard"
+    user.plan = User.Plan.STANDARD
     user.cars_limit = 9999
     user.is_frozen = False
 
@@ -48,7 +47,7 @@ def grant_arendator_subscription(
 
             from apps.bot.handlers import get_miniapp_inline_keyboard
 
-            plan_name = "Standart" if user.plan == "standard" else "Pro (Premium)"
+            plan_name = user.get_plan_display()
             expires_str = timezone.localtime(user.expires_at).strftime("%d.%m.%Y")
             msg = (
                 f"🎉 <b>Tabriklaymiz!</b>\n\n"
@@ -113,7 +112,6 @@ def process_subscription_approval(
     grant_arendator_subscription(
         user=sub_request.user,
         days=30,
-        plan_type=sub_request.plan_type,
         notify=True,
     )
     return True

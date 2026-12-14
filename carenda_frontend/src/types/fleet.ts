@@ -1,4 +1,4 @@
-export type UserPlan = "free" | "standard" | "trial" | "basic" | "pro";
+export type UserPlan = "free" | "standard";
 export type UserRole = "superadmin" | "arendator" | "owner" | "user" | "ijarachi";
 
 export interface User {
@@ -22,6 +22,7 @@ export interface User {
   plan: UserPlan;
   cars_limit: number;
   cars_count: number;
+  free_max_contracts?: number;
   expires_at: string;
   trial_ends_at?: string | null;
   subscription_expires_at?: string | null;

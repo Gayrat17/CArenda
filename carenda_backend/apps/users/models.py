@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from django.contrib.auth.models import AbstractUser
 from django.core.validators import FileExtensionValidator
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 
@@ -43,10 +43,6 @@ class User(AbstractUser):
     class Plan(models.TextChoices):
         FREE = "free", "Free"
         STANDARD = "standard", "Standart"
-        # Backward compatibility aliases
-        TRIAL = "trial", "Free"
-        BASIC = "basic", "Standart"
-        PRO = "pro", "Standart"
 
     class RoleChoices(models.TextChoices):
         SUPERADMIN = "superadmin", "Super Admin"
@@ -228,19 +224,13 @@ class User(AbstractUser):
 
         # Do not overwrite self.expires_at if already set
         if not self.expires_at:
-            if (
-                self.plan in (self.Plan.STANDARD, self.Plan.BASIC, self.Plan.PRO)
-                and self.subscription_expires_at
-            ):
-                self.expires_at = self.subscription_expires_at
-            else:
-                self.expires_at = self.subscription_expires_at or self.trial_ends_at
+            self.expires_at = self.subscription_expires_at or self.trial_ends_at
 
         if (
             self.expires_at
             and self.trial_ends_at
             and self.expires_at < self.trial_ends_at
-            and (self.plan or "free").lower() in ("free", "trial")
+            and not self.is_standard_plan
         ):
             self.trial_ends_at = self.expires_at
 
@@ -283,6 +273,11 @@ class User(AbstractUser):
         return bool(self.role in (self.RoleChoices.USER, self.RoleChoices.IJARACHI))
 
     @property
+    def is_standard_plan(self) -> bool:
+        """There are exactly two plans: anything that is not Standart is Free."""
+        return self.plan == self.Plan.STANDARD
+
+    @property
     def is_subscription_active(self) -> bool:
         owner = self.tenant_owner
         if owner.is_frozen or not owner.is_active:
@@ -290,8 +285,7 @@ class User(AbstractUser):
         now = timezone.now()
         if not owner.expires_at or owner.expires_at < now:
             return False
-        p = (owner.plan or "free").lower()
-        if p in ("standard", "basic", "pro"):
+        if owner.is_standard_plan:
             return not (owner.subscription_expires_at and now > owner.subscription_expires_at)
         return not (owner.trial_ends_at and now > owner.trial_ends_at)
 
@@ -310,13 +304,13 @@ class User(AbstractUser):
             )
 
         if not owner.is_subscription_active:
-            p = (owner.plan or "free").lower()
-            if p in ("free", "trial"):
+            if not owner.is_standard_plan:
                 return (
                     False,
                     (
-                        "Free tarif limiti tugadi (maksimum 3 ta shartnoma yoki 2 oylik muddat). "
-                        "Davom etish uchun Standart tarifga o'ting."
+                        f"Free tarif limiti tugadi (maksimum {sub_settings.free_max_contracts} ta "
+                        f"shartnoma yoki {sub_settings.free_duration_days} kunlik muddat). Davom "
+                        "etish uchun Standart tarifga o'ting."
                     ),
                 )
             return (
@@ -324,15 +318,15 @@ class User(AbstractUser):
                 "Standart tarif obuna muddati tugagan. Davom etish uchun Standart tarifga o'ting.",
             )
 
-        p = (owner.plan or "free").lower()
-        if p in ("free", "trial"):
+        if not owner.is_standard_plan:
             trial_end = owner.trial_ends_at or owner.expires_at
             if trial_end and now > trial_end:
                 return (
                     False,
                     (
-                        "Free tarif limiti tugadi (maksimum 3 ta shartnoma yoki 2 oylik muddat). "
-                        "Davom etish uchun Standart tarifga o'ting."
+                        f"Free tarif limiti tugadi (maksimum {sub_settings.free_max_contracts} ta "
+                        f"shartnoma yoki {sub_settings.free_duration_days} kunlik muddat). Davom "
+                        "etish uchun Standart tarifga o'ting."
                     ),
                 )
 
@@ -342,8 +336,8 @@ class User(AbstractUser):
                     False,
                     (
                         f"Free tarif limiti tugadi (maksimum {sub_settings.free_max_contracts} ta "
-                        "shartnoma yoki 2 oylik muddat). Davom etish uchun Standart tarifga "
-                        "o'ting."
+                        f"shartnoma yoki {sub_settings.free_duration_days} kunlik muddat). Davom "
+                        "etish uchun Standart tarifga o'ting."
                     ),
                 )
             return True, ""
@@ -458,10 +452,6 @@ class SubscriptionSettings(models.Model):
     def standard_plan_price(self, val):
         self.standart_price = val
 
-    @property
-    def pro_plan_price(self):
-        return self.standart_price
-
     @classmethod
     def get_settings(cls):
         from django.conf import settings
@@ -474,6 +464,25 @@ class SubscriptionSettings(models.Model):
             instance.save(update_fields=["paynet_url", "card_number", "card_holder"])
         return instance
 
+    def save(self, *args, **kwargs):
+        """Carry a changed free limit over to free tenants that still have the old default.
+
+        ``User.cars_limit`` is copied from ``free_max_contracts`` at registration, so without
+        this a raised limit would never reach existing users. Individually set limits differ
+        from the old default and are left alone.
+        """
+        old_limit = (
+            SubscriptionSettings.objects.filter(pk=self.pk)
+            .values_list("free_max_contracts", flat=True)
+            .first()
+        )
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+            if old_limit is not None and old_limit != self.free_max_contracts:
+                User.objects.filter(plan=User.Plan.FREE, cars_limit=old_limit).update(
+                    cars_limit=self.free_max_contracts
+                )
+
     def __str__(self):
         return "Obuna va To'lov sozlamalari (Yagona konfiguratsiya)"
 
@@ -484,7 +493,6 @@ PaymentSettings = SubscriptionSettings
 class SubscriptionRequest(models.Model):
     class PlanType(models.TextChoices):
         STANDARD = "standard", "Standart"
-        PRO = "pro", "Pro (Premium)"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Kutilmoqda"
@@ -500,6 +508,7 @@ class SubscriptionRequest(models.Model):
     plan_type = models.CharField(
         max_length=20,
         choices=PlanType.choices,
+        default=PlanType.STANDARD,
         verbose_name="So'ralgan tarif",
     )
     amount = models.PositiveIntegerField(

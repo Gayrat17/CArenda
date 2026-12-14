@@ -9,7 +9,6 @@ export interface SubscriptionSettings {
   card_holder: string;
   support_telegram: string;
   standard_plan_price?: number;
-  pro_plan_price?: number;
   updated_at: string;
 }
 
@@ -18,7 +17,7 @@ export type PaymentSettings = SubscriptionSettings;
 export interface SubscriptionRequest {
   id: number;
   user_id?: number;
-  plan_type: "standard" | "pro" | string;
+  plan_type: "standard";
   plan_display: string;
   amount: number;
   status: "pending" | "approved" | "rejected";
@@ -53,7 +52,7 @@ export interface SuperadminArendatorItem {
   full_name: string;
   phone: string;
   tenant_code: string | null;
-  plan: "free" | "standard" | string;
+  plan: "free" | "standard";
   plan_label: string;
   cars_limit: number;
   cars_count: number;
@@ -78,7 +77,7 @@ export interface SuperadminArendatorsResponse {
 }
 
 export interface SubscriptionStatusResponse {
-  plan: string;
+  plan: "free" | "standard";
   plan_label: string;
   is_active: boolean;
   is_frozen?: boolean;
