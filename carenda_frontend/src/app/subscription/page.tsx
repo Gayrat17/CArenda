@@ -349,6 +349,14 @@ export default function SubscriptionPage() {
                 <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 <span>Oylik to&apos;lovlar jadvali va hisob-kitoblar</span>
               </li>
+              <li className="flex items-center gap-2">
+                <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>Excel (.xlsx) to&apos;liq hisobotlar eksporti</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>Telegram bot orqali avtomatik to&apos;lov eslatmalari</span>
+              </li>
               <li className="flex items-center gap-2 text-slate-500 text-[12px]">
                 <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <span>{freeDays} kundan so&apos;ng Standart tarifga o&apos;tish majburiy</span>
@@ -383,7 +391,7 @@ export default function SubscriptionPage() {
                   Standart (To&apos;liq)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Cheksiz imkoniyatlar va to&apos;liq avtomatlashtirish
+                  Shartnoma va mashinalar soni cheklanmagan
                 </p>
               </div>
               <div className="text-right">
@@ -403,15 +411,7 @@ export default function SubscriptionPage() {
               </li>
               <li className="flex items-center gap-2">
                 <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                <span>Barcha hisob-kitob va boshqaruv funksiyalari</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                <span>Excel (.xlsx) to&apos;liq hisobotlar eksporti</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                <span>Telegram bot orqali avtomatik to&apos;lov eslatmalari</span>
+                <span>Free tarifdagi barcha funksiyalar</span>
               </li>
               <li className="flex items-center gap-2">
                 <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />
