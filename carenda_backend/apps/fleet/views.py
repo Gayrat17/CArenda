@@ -8,7 +8,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Count, Min, Prefetch, Q, Sum
+from django.db.models import Count, F, Min, Prefetch, Q, Sum
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -131,16 +131,26 @@ def get_dashboard_data_for_owner(owner, today=None):
     else:
         collection_rate = 100.0 if this_month_collected_usd > Decimal("0.00") else 0.0
 
-    # Overdue payments (due_date < today and not fully paid); due today is not late yet
-    overdue_qs = (
-        Payment.objects.filter(
-            contract__owner=owner,
-            contract__is_active=True,
-            status__in=Payment.OPEN_STATUSES,
-            due_date__lt=today,
+    # Overdue debt, one row per contract. Only a contract's oldest unpaid month can take a
+    # payment, so listing every overdue month made the list (and the payload) grow with
+    # each month of debt while the extra rows were locked anyway.
+    overdue_base = Payment.objects.filter(
+        contract__owner=owner,
+        contract__is_active=True,
+        status__in=Payment.OPEN_STATUSES,
+        due_date__lt=today,
+    )
+    overdue_totals = {
+        row["contract_id"]: row
+        for row in overdue_base.values("contract_id").annotate(
+            months=Count("id"),
+            debt=Sum(F("expected_amount") - F("paid_amount")),
         )
-        .select_related("contract__car", "contract__driver")
-        .order_by("due_date")
+    }
+    oldest_overdue = (
+        overdue_base.select_related("contract__car", "contract__driver")
+        .order_by("contract_id", "due_date", "month_number")
+        .distinct("contract_id")
     )
 
     # Precompute minimum unpaid month per contract in 1 single query to avoid N+1 queries
@@ -154,10 +164,10 @@ def get_dashboard_data_for_owner(owner, today=None):
 
     total_overdue_usd = Decimal("0.00")
     overdue_payments_data = []
-    for p in overdue_qs:
-        rem = p.remaining_amount
-        total_overdue_usd += rem
-        days_overdue = (today - p.due_date).days
+    for p in sorted(oldest_overdue, key=lambda x: (x.due_date, x.contract_id)):
+        totals = overdue_totals[p.contract_id]
+        contract_debt = max(Decimal("0.00"), totals["debt"] or Decimal("0.00"))
+        total_overdue_usd += contract_debt
         has_prior_unpaid = min_unpaid_months.get(p.contract_id, 999999) < p.month_number
         overdue_payments_data.append(
             {
@@ -171,8 +181,10 @@ def get_dashboard_data_for_owner(owner, today=None):
                 "due_date": str(p.due_date),
                 "expected_amount": f"{p.expected_amount:.2f}",
                 "paid_amount": f"{p.paid_amount:.2f}",
-                "remaining_amount": f"{rem:.2f}",
-                "days_overdue": max(0, days_overdue),
+                "remaining_amount": f"{p.remaining_amount:.2f}",
+                "days_overdue": max(0, (today - p.due_date).days),
+                "overdue_months": totals["months"],
+                "overdue_total": f"{contract_debt:.2f}",
                 "comment": p.comment or "",
                 "can_pay": not has_prior_unpaid,
                 "is_postponed": bool(p.is_postponed or "[1 oyga surildi]" in (p.comment or "")),
@@ -311,10 +323,12 @@ def get_user_schedule_data(user):
 
     results = []
     for c in contracts:
-        payments_qs = c.payments.all().order_by("month_number")
+        # Sorted in Python: .order_by()/.filter() would bypass the prefetch and hit the DB
+        # again for every contract.
+        payments_qs = sorted(c.payments.all(), key=lambda p: p.month_number)
         paid_total = sum(p.paid_amount for p in payments_qs)
         remaining_total = sum(p.remaining_amount for p in payments_qs)
-        next_p = payments_qs.filter(status__in=Payment.OPEN_STATUSES).first()
+        next_p = next((p for p in payments_qs if p.status in Payment.OPEN_STATUSES), None)
 
         payments_list = []
         for p in payments_qs:

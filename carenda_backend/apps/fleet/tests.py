@@ -1138,6 +1138,27 @@ class PerformanceAndCachingTests(TestCase):
         )
         self.assertEqual(data["upcoming_payments"][0]["days_until_due"], 0)
 
+    def test_dashboard_groups_overdue_months_by_contract(self):
+        today = timezone.localdate()
+        contract = self._rented_contract("01G111GG")
+        payments = list(contract.payments.order_by("month_number"))
+        for p, days in ((payments[0], -40), (payments[1], -10), (payments[2], 0)):
+            p.due_date = today + timedelta(days=days)
+            p.save(update_fields=["due_date"])
+        record_payment_service(owner=self.owner, payment=payments[0], amount=Decimal("30.00"))
+
+        data = get_dashboard_data_for_owner(self.owner)
+        self.assertEqual(data["overdue_count"], 1)
+        [item] = data["overdue_payments"]
+        # The row is the oldest unpaid month, the one a payment can be taken for.
+        self.assertEqual(item["id"], payments[0].id)
+        self.assertTrue(item["can_pay"])
+        self.assertEqual(item["remaining_amount"], "70.00")
+        self.assertEqual(item["overdue_months"], 2)
+        self.assertEqual(item["overdue_total"], "170.00")
+        self.assertEqual(item["days_overdue"], 40)
+        self.assertEqual(data["total_overdue_usd"], "170.00")
+
     def test_dashboard_collected_total_keeps_closed_contract_money(self):
         for plate in ("01Y111YY", "01Y222YY"):
             contract = self._rented_contract(plate)

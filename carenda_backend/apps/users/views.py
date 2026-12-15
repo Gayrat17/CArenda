@@ -114,6 +114,7 @@ class MeAPIView(APIView):
             setting, _ = UserSetting.objects.get_or_create(owner=target_owner)
             setting.default_annual_percent = validated_data["default_annual_percent"]
             setting.save(update_fields=["default_annual_percent"])
+            target_owner.settings = setting  # the response must not show the cached old value
 
         invalidate_tenant_cache(user.tenant_owner.id, getattr(user, "telegram_id", None))
         response_serializer = UserMeSerializer(user)

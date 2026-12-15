@@ -103,6 +103,9 @@ class UserMeSerializer(serializers.ModelSerializer):
         return None
 
     def get_driver_id(self, obj: User) -> int | None:
+        # Only renters are linked to a driver record; skip the lookup for everyone else.
+        if not obj.is_user:
+            return None
         if hasattr(obj, "driver_profile") and obj.driver_profile:
             return obj.driver_profile.id
         return None
@@ -133,7 +136,11 @@ class UserMeSerializer(serializers.ModelSerializer):
         return obj.can_add_car_with_count(self._tenant_cars_count(obj))
 
     def get_default_annual_percent(self, obj: User) -> str:
-        setting, _ = UserSetting.objects.get_or_create(owner=obj.tenant_owner)
+        owner = obj.tenant_owner
+        try:
+            setting = owner.settings  # usually already loaded by the authentication
+        except UserSetting.DoesNotExist:
+            setting, _ = UserSetting.objects.get_or_create(owner=owner)
         return str(setting.default_annual_percent)
 
     def get_trial_ends_at(self, obj: User):

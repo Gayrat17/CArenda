@@ -366,7 +366,7 @@ export function DashboardTab({
                 </span>
               </div>
               <p className="text-xl font-extrabold text-rose-600">
-                {overdueCount} ta to&apos;lov
+                {overdueCount} ta shartnoma
               </p>
               <p className="text-[12px] text-rose-700/80 font-medium">
                 Qarz: {formatUSD(dashboard.total_overdue_usd || "0.00")}
@@ -538,10 +538,12 @@ export function DashboardTab({
 
                         <div className="flex flex-col items-end">
                           <span className="text-sm font-extrabold text-rose-600">
-                            {formatUSD(item.remaining_amount)}
+                            {formatUSD(item.overdue_total ?? item.remaining_amount)}
                           </span>
                           <span className="text-[12px] text-slate-400">
-                            qarz
+                            {(item.overdue_months ?? 1) > 1
+                              ? `${item.overdue_months} oylik qarz`
+                              : "qarz"}
                           </span>
                         </div>
                       </div>
@@ -570,7 +572,8 @@ export function DashboardTab({
                               </span>
                             ) : (
                               <>
-                                Muddati: {formatDate(item.due_date)} (
+                                {(item.overdue_months ?? 1) > 1 ? "Eng eski muddat" : "Muddati"}:{" "}
+                                {formatDate(item.due_date)} (
                                 <span className="font-bold">
                                   {item.days_overdue} kun kechikdi
                                 </span>

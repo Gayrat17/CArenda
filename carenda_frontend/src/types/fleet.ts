@@ -280,6 +280,10 @@ export interface OverduePaymentItem {
   paid_amount: string;
   remaining_amount: string;
   days_overdue: number;
+  /** How many months of this contract are overdue (the row is the oldest one). */
+  overdue_months?: number;
+  /** Overdue debt of the whole contract; remaining_amount is the oldest month only. */
+  overdue_total?: string;
   comment?: string;
   can_pay?: boolean;
   is_postponed?: boolean;

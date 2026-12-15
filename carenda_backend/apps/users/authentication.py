@@ -210,15 +210,15 @@ class TelegramWebAppAuthentication(BaseAuthentication):
         tg_username = user_data.get("username") or f"tg_{telegram_id}"
         full_name = f"{first_name} {last_name}".strip() or tg_username
 
-        # Auto-registration on first login (role: owner, 60-day free trial)
-        from apps.users.models import SubscriptionSettings
-
-        sub_settings = SubscriptionSettings.get_settings()
-        trial_end = timezone.now() + timedelta(days=sub_settings.free_duration_days)
-
         user = User.objects.filter(telegram_id=telegram_id).first()
         created = False
         if not user:
+            # Auto-registration on first login (role: owner, free trial); the settings are
+            # only needed here, so returning users skip the query.
+            from apps.users.models import SubscriptionSettings
+
+            sub_settings = SubscriptionSettings.get_settings()
+            trial_end = timezone.now() + timedelta(days=sub_settings.free_duration_days)
             safe_username = resolve_unique_username(tg_username, telegram_id)
             try:
                 user, created = User.objects.get_or_create(
