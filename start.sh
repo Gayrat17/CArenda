@@ -42,6 +42,32 @@ ok()   { echo -e "${GREEN}✅${NC} $*"; }
 warn() { echo -e "${YELLOW}⚠️  $*${NC}"; }
 die()  { echo -e "${RED}❌ $*${NC}"; exit 1; }
 
+# Django is secure by default (DEBUG off). Local development turns it on here; --prod
+# keeps it off, which also needs a strong SECRET_KEY (settings refuse to start without one).
+if [ "$PROD" -eq 1 ]; then
+    export DEBUG=False
+    python3 - "$ROOT/.env" "$BACKEND_DIR/.env" <<'PY'
+import re, secrets, sys
+files = [f for f in sys.argv[1:] if __import__("os").path.exists(f)]
+def weak(v):
+    v = v.strip().strip("'\"")
+    return v.startswith("django-insecure") or len(v) < 40 or len(set(v)) < 10
+texts = {f: open(f).read() for f in files}
+keys = [m.group(1) for t in texts.values() for m in [re.search(r"^SECRET_KEY=(.*)$", t, re.M)] if m]
+if not keys or any(weak(k) for k in keys):
+    new = secrets.token_urlsafe(50)
+    for f, t in texts.items():
+        if re.search(r"^SECRET_KEY=", t, re.M):
+            t = re.sub(r"^SECRET_KEY=.*$", f"SECRET_KEY={new}", t, flags=re.M)
+        else:
+            t = t.rstrip("\n") + f"\nSECRET_KEY={new}\n"
+        open(f, "w").write(t)
+    print("   🔑 Zaif SECRET_KEY o'rniga yangi kuchli kalit .env fayllarga yozildi.")
+PY
+else
+    export DEBUG="${DEBUG:-True}"
+fi
+
 port_open() { nc -z 127.0.0.1 "$1" >/dev/null 2>&1; }
 
 wait_for_port() {  # port, soniya, nom
@@ -237,7 +263,14 @@ info "Migratsiyalar qo'llanmoqda..."
     || { tail -n 30 "$LOG_DIR/migrate.log"; die "Migratsiya xatosi (to'liq log: .logs/migrate.log)."; }
 
 info "Django backend ishga tushirilmoqda (port 8000)..."
-start_service "backend" "$LOG_DIR/backend.log" "$BACKEND_DIR" uv run python manage.py runserver 0.0.0.0:8000
+# Only Next.js talks to Django (it proxies /api/v1), so bind to localhost: a public :8000
+# would bypass the proxy chain that throttling trusts (NUM_PROXIES).
+if [ "$PROD" -eq 1 ]; then
+    (cd "$BACKEND_DIR" && uv run python manage.py collectstatic --noinput) >"$LOG_DIR/collectstatic.log" 2>&1 || true
+    start_service "backend" "$LOG_DIR/backend.log" "$BACKEND_DIR" uv run gunicorn config.wsgi:application --bind 127.0.0.1:8000 --workers 3 --timeout 120
+else
+    start_service "backend" "$LOG_DIR/backend.log" "$BACKEND_DIR" uv run python manage.py runserver 127.0.0.1:8000
+fi
 wait_for_port 8000 60 || { tail -n 30 "$LOG_DIR/backend.log"; die "Backend 60 soniyada ishga tushmadi."; }
 ok "Backend: http://localhost:8000/api/v1/"
 

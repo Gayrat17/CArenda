@@ -1,8 +1,9 @@
 from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 
 
-class InviteCodeRateThrottle(AnonRateThrottle):
-    """Rate limits verification of invite codes to prevent brute-forcing."""
+class InviteCodeRateThrottle(UserRateThrottle):
+    """Rate limits verification of invite codes per account (not per IP, which a client
+    can fake with X-Forwarded-For and which proxied users share)."""
 
     scope = "invite_code"
     rate = "5/minute"

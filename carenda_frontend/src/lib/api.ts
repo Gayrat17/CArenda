@@ -474,6 +474,15 @@ export async function updateDriver(
   });
 }
 
+export async function unlinkDriverTelegram(
+  driverId: number
+): Promise<{ detail: string; driver_id: number }> {
+  return apiFetch<{ detail: string; driver_id: number }>(
+    `/drivers/${driverId}/unlink-telegram/`,
+    { method: "POST", forceRefresh: true }
+  );
+}
+
 // Contracts & Calculations
 export async function calculateContractPreview(
   payload: CalculatePayload

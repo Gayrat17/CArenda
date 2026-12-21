@@ -19,7 +19,10 @@ carenda.yourdomain.uz {
     # Security headers
     header {
         X-Content-Type-Options nosniff
-        X-Frame-Options ALLOWALL
+        # The Mini App runs inside Telegram's web clients; allow only those to frame it.
+        Content-Security-Policy "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org"
+        -X-Frame-Options
+        Strict-Transport-Security "max-age=31536000"
         Referrer-Policy strict-origin-when-cross-origin
     }
 

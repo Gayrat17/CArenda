@@ -43,6 +43,47 @@ def invalidate_tenant_cache(owner_id: int, telegram_id: int | None = None) -> No
         logger.warning("Tenant cache invalidation failed for owner %s", owner_id, exc_info=True)
 
 
+@transaction.atomic
+def unlink_driver_telegram_service(*, owner: User, driver: Driver) -> None:
+    """
+    Detaches a driver record from its Telegram account. If the renter has no other
+    driver records with this owner, the tenant link and invite code are cleared too.
+    Raises ValidationError when the driver is not linked.
+    """
+    if driver.user_id is None:
+        raise ValidationError("Bu haydovchi Telegram akkauntga bog'lanmagan.")
+
+    user = driver.user
+    driver.user = None
+    driver.save(update_fields=["user"])
+
+    has_other = Driver.objects.filter(owner=owner, user=user).exists()
+    if not has_other:
+        update_fields = []
+        if user.linked_arendator_id == owner.id:
+            user.linked_arendator = None
+            update_fields.append("linked_arendator")
+        if user.parent_owner_id == owner.id:
+            user.parent_owner = None
+            update_fields.append("parent_owner")
+        if (
+            user.invite_code
+            and Contract.objects.filter(owner=owner, invite_code=user.invite_code).exists()
+        ):
+            user.invite_code = None
+            update_fields.append("invite_code")
+        if update_fields:
+            user.save(update_fields=update_fields)
+
+    invalidate_tenant_cache(owner.id, owner.telegram_id)
+    try:
+        cache.delete(f"auth_user:{user.telegram_id}")
+        if hasattr(cache, "delete_pattern"):
+            cache.delete_pattern(f"user_bootstrap:{user.id}:*")
+    except Exception:
+        logger.warning("Unlinked user cache invalidation failed for %s", user.id, exc_info=True)
+
+
 def calculate_contract_totals(
     *,
     car_price: Decimal,

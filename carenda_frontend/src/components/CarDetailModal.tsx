@@ -20,7 +20,13 @@ import {
   Check,
   Key,
 } from "lucide-react";
-import { downloadSingleContractExcel, getCarDetail, updateCar, updateDriver } from "@/lib/api";
+import {
+  downloadSingleContractExcel,
+  getCarDetail,
+  unlinkDriverTelegram,
+  updateCar,
+  updateDriver,
+} from "@/lib/api";
 import { CarDetail, Payment } from "@/types/fleet";
 import {
   formatDate,
@@ -141,6 +147,23 @@ export function CarDetailModal({
   };
 
   const activeContract = car?.active_contract;
+
+  const handleUnlinkTelegram = async () => {
+    const driverId = activeContract?.driver_id ?? activeContract?.driver;
+    if (!driverId) return;
+    const ok = window.confirm(
+      "Mijozning hozirgi Telegram akkaunti bu shartnomadan uziladi. Keyin u yangi akkauntdan shartnoma kodini kiritib qayta ulanishi mumkin."
+    );
+    if (!ok) return;
+    try {
+      const res = await unlinkDriverTelegram(driverId);
+      notify(res.detail || "Telegram bog'lanishi uzildi.");
+      await fetchDetail();
+      onRefreshParent();
+    } catch (err: unknown) {
+      notifyError(err, "Telegramdan uzishda xatolik yuz berdi.");
+    }
+  };
 
   const handleDownloadContractExcel = async () => {
     if (!activeContract) return;
@@ -328,6 +351,16 @@ export function CarDetailModal({
                         <Phone className="w-4 h-4" />
                       </a>
                     </div>
+
+                    {activeContract.driver_telegram_linked && (
+                      <button
+                        type="button"
+                        onClick={handleUnlinkTelegram}
+                        className="px-3 py-1.5 text-xs font-semibold text-red-600 bg-white border border-red-200 hover:bg-red-50 rounded-xl transition active:scale-95"
+                      >
+                        Telegramdan uzish
+                      </button>
+                    )}
 
                     <div className="space-y-1.5">
 

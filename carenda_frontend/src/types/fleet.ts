@@ -42,7 +42,6 @@ export interface VerifyInviteCodeResponse {
   arendator_name?: string;
   car_name?: string | null;
   plate_number?: string | null;
-  driver_name?: string;
   monthly_amount?: string;
   detail?: string;
 }
@@ -229,6 +228,8 @@ export interface ContractSummary {
   car_year?: number | null;
   car_notes?: string;
   driver: number;
+  driver_id?: number;
+  driver_telegram_linked?: boolean;
   driver_name: string;
   driver_phone: string;
   driver_secondary_phone?: string;

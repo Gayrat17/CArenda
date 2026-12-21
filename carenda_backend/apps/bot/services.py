@@ -2,6 +2,7 @@ import asyncio
 import logging
 from datetime import date, timedelta
 from decimal import Decimal
+from html import escape as esc
 
 from aiogram import Bot
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
@@ -69,8 +70,9 @@ def build_overdue_summary_text(owner: User) -> str | None:
         total_overdue += p.remaining_amount
 
         lines.append(
-            f"{idx}. 🚗 <b>{p.contract.car.name}</b> ({p.contract.car.plate_number})\n"
-            f"   👤 Haydovchi: {p.contract.driver.full_name} ({p.contract.driver.phone})\n"
+            f"{idx}. 🚗 <b>{esc(p.contract.car.name)}</b> ({esc(p.contract.car.plate_number)})\n"
+            f"   👤 Haydovchi: {esc(p.contract.driver.full_name)}"
+            f" ({esc(p.contract.driver.phone)})\n"
             f"   📅 Sana: {p.due_date} ({status_label})\n"
             f"   💵 Qarz: <b>${p.remaining_amount:.2f}</b>\n"
         )

@@ -132,10 +132,15 @@ class ContractSummarySerializer(serializers.ModelSerializer):
     driver_secondary_phone = serializers.CharField(
         source="driver.secondary_phone", read_only=True, default=""
     )
+    driver_id = serializers.IntegerField(read_only=True)
+    driver_telegram_linked = serializers.SerializerMethodField()
     car_name = serializers.CharField(source="car.name", read_only=True)
     plate_number = serializers.CharField(source="car.plate_number", read_only=True)
     car_year = serializers.IntegerField(source="car.year", read_only=True, default=None)
     car_notes = serializers.CharField(source="car.notes", read_only=True, default="")
+
+    def get_driver_telegram_linked(self, obj: Contract) -> bool:
+        return obj.driver.user_id is not None
 
     class Meta:
         model = Contract
@@ -149,6 +154,8 @@ class ContractSummarySerializer(serializers.ModelSerializer):
             "car_year",
             "car_notes",
             "driver",
+            "driver_id",
+            "driver_telegram_linked",
             "driver_name",
             "driver_phone",
             "driver_secondary_phone",

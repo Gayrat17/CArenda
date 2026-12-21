@@ -106,9 +106,7 @@ class UserMeSerializer(serializers.ModelSerializer):
         # Only renters are linked to a driver record; skip the lookup for everyone else.
         if not obj.is_user:
             return None
-        if hasattr(obj, "driver_profile") and obj.driver_profile:
-            return obj.driver_profile.id
-        return None
+        return obj.driver_profiles.values_list("id", flat=True).order_by("id").first()
 
     def _tenant_cars_count(self, obj: User) -> int:
         # cars_count and can_add_car both need it; count once per serialized user
@@ -195,11 +193,11 @@ class PaymentSettingsSerializer(serializers.ModelSerializer):
         ]
 
     def get_paynet_qr_image(self, obj: PaymentSettings) -> str | None:
+        # Same-origin path ("/media/..."), proxied by Next.js like /api/v1. An absolute URL
+        # built from the request would carry the internal backend host (127.0.0.1:8000),
+        # since the Next.js rewrite replaces the Host header.
         if not obj.paynet_qr_image:
             return None
-        request = self.context.get("request")
-        if request:
-            return request.build_absolute_uri(obj.paynet_qr_image.url)
         return obj.paynet_qr_image.url
 
 
@@ -229,6 +227,23 @@ class PaymentSettingsUpdateSerializer(serializers.ModelSerializer):
             "card_holder": {"required": False, "allow_blank": True},
             "support_telegram": {"required": False, "allow_blank": True},
         }
+
+    QR_MAX_BYTES = 2 * 1024 * 1024
+    # PNG, JPEG, WEBP ("RIFF....WEBP") signatures: the extension alone can be renamed.
+    _IMAGE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")
+
+    def validate_paynet_qr_image(self, f):
+        if f is None:
+            return f
+        if f.size > self.QR_MAX_BYTES:
+            raise serializers.ValidationError("QR rasm hajmi 2 MB dan oshmasligi kerak.")
+        head = f.read(12)
+        f.seek(0)
+        if not (
+            head.startswith(self._IMAGE_MAGIC) or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
+        ):
+            raise serializers.ValidationError("Faqat PNG, JPG yoki WEBP rasm yuklash mumkin.")
+        return f
 
     def update(self, instance, validated_data):
         if "standard_plan_price" in validated_data and "standart_price" not in validated_data:

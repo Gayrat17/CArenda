@@ -25,8 +25,9 @@ SECRET_KEY = config(
     default="django-insecure-_nv3o$sz0pc9l3o3-pt$2)+13xo!#7tglkt&=0o!@0g$&=z6(6",
 )
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = config("DEBUG", default=True, cast=bool)
+# SECURITY WARNING: don't run with debug turned on in production! Off unless the
+# environment says otherwise (start.sh turns it on for local development).
+DEBUG = config("DEBUG", default=False, cast=bool)
 
 # Production must never run on a default/placeholder SECRET_KEY: it signs sessions,
 # admin logins and password-reset tokens. Fail fast instead of starting insecurely.
@@ -55,9 +56,11 @@ if not DEBUG and "test" not in os.sys.argv and _is_insecure_secret_key(SECRET_KE
         'python -c "import secrets; print(secrets.token_urlsafe(50))"'
     )
 
+# Next.js proxies /api/v1 with changeOrigin, so Django sees the internal host
+# (127.0.0.1 locally, "backend" in docker compose); the public host comes from WEBAPP_URL.
 ALLOWED_HOSTS = config(
     "ALLOWED_HOSTS",
-    default="*",
+    default="localhost,127.0.0.1,backend",
     cast=lambda v: [s.strip() for s in v.split(",") if s.strip()],
 )
 
@@ -96,6 +99,9 @@ CORS_ALLOWED_ORIGIN_REGEXES = [
     r"^https:\/\/.*\.ngrok-free\.app$",
     r"^https:\/\/.*\.ngrok\.io$",
 ]
+if not DEBUG:
+    # Public tunnel domains are for local testing only; anyone can register one.
+    CORS_ALLOWED_ORIGIN_REGEXES = []
 
 CORS_ALLOWED_ORIGINS = config(
     "CORS_ALLOWED_ORIGINS",
@@ -106,6 +112,9 @@ CORS_ALLOWED_ORIGINS = config(
 _env_webapp_url = config("WEBAPP_URL", default="").strip()
 if _env_webapp_url and _env_webapp_url not in CORS_ALLOWED_ORIGINS:
     CORS_ALLOWED_ORIGINS.append(_env_webapp_url)
+_webapp_host = urllib.parse.urlparse(_env_webapp_url).hostname if _env_webapp_url else None
+if _webapp_host and "*" not in ALLOWED_HOSTS and _webapp_host not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(_webapp_host)
 
 CSRF_TRUSTED_ORIGINS = config(
     "CSRF_TRUSTED_ORIGINS",
@@ -306,7 +315,7 @@ DEFAULT_CARD_NUMBER = config("NEXT_PUBLIC_ADMIN_CARD_NUMBER", default="")
 DEFAULT_CARD_HOLDER = config("NEXT_PUBLIC_ADMIN_CARD_HOLDER", default="")
 
 # Unsigned "tma dev" / X-Dev-Telegram-Id logins; only ever honoured when DEBUG is also True.
-DEV_AUTH_ENABLED = config("DEV_AUTH_ENABLED", default=True, cast=bool)
+DEV_AUTH_ENABLED = config("DEV_AUTH_ENABLED", default=DEBUG, cast=bool)
 
 TELEGRAM_INIT_DATA_MAX_AGE = config("TELEGRAM_INIT_DATA_MAX_AGE", default=3600, cast=int)
 
@@ -319,6 +328,11 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
+    # Client IP for throttling = the X-Forwarded-For entry added by the outermost proxy we
+    # run. Chain: Cloudflare (or Caddy) -> Next.js rewrite (appends its peer) -> Django,
+    # so the real client is 2 hops back. Without this DRF trusted the whole header and any
+    # client could fake a new IP per request. Set NUM_PROXIES to match another setup.
+    "NUM_PROXIES": config("NUM_PROXIES", default=2, cast=int),
     "DEFAULT_THROTTLE_CLASSES": [
         "rest_framework.throttling.AnonRateThrottle",
         "rest_framework.throttling.UserRateThrottle",

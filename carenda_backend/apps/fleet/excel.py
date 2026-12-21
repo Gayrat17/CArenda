@@ -10,6 +10,20 @@ from apps.fleet.models import Car, Contract, Payment
 from apps.users.models import User
 
 
+def _neutralize_formulas(wb: Workbook) -> None:
+    """Keep user-entered text (car name, notes, comments...) as plain text.
+
+    openpyxl turns any string starting with "=" into a live formula, so a name like
+    '=HYPERLINK("http://evil", "Ochish")' would run in the arendator's or renter's Excel.
+    The reports write no formulas of their own, so every formula cell came from user data.
+    """
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+
+
 def generate_tenant_excel_report(owner: User) -> bytes:
     """
     Generates a multi-sheet Excel spreadsheet in memory containing:
@@ -186,6 +200,7 @@ def generate_tenant_excel_report(owner: User) -> bytes:
         ws2.column_dimensions[col_letter].width = max(max_len + 4, 12)
 
     output = io.BytesIO()
+    _neutralize_formulas(wb)
     wb.save(output)
     output.seek(0)
     return output.getvalue()
@@ -410,6 +425,7 @@ def generate_single_contract_excel_report(contract: Contract) -> bytes:
         ws.column_dimensions[col_letter].width = max(max_len + 4, 13)
 
     output = io.BytesIO()
+    _neutralize_formulas(wb)
     wb.save(output)
     output.seek(0)
     return output.getvalue()

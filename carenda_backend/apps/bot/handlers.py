@@ -1,6 +1,7 @@
 import logging
 import os
 from datetime import timedelta
+from html import escape as esc
 
 from aiogram import F, Router
 from aiogram.exceptions import TelegramAPIError
@@ -596,9 +597,10 @@ def save_user_phone(from_user, phone_number: str) -> User:
             fields.append("last_name")
         user.save(update_fields=fields)
 
-    # Link with unlinked driver matching phone number
+    # Link every unlinked driver record with this (Telegram-verified) phone number: the
+    # same renter can have several, e.g. one per arendator.
     if normalized_incoming:
-        for driver in Driver.objects.filter(user__isnull=True):
+        for driver in Driver.objects.filter(user__isnull=True).select_related("owner"):
             if normalized_incoming in [normalize_phone(p) for p in driver.all_phones]:
                 driver.user = user
                 driver.save(update_fields=["user"])
@@ -607,7 +609,6 @@ def save_user_phone(from_user, phone_number: str) -> User:
                     user.linked_arendator = driver.owner
                     user.role = User.RoleChoices.IJARACHI
                     user.save(update_fields=["parent_owner", "linked_arendator", "role"])
-                break
 
     UserSetting.objects.get_or_create(owner=user)
 
@@ -647,7 +648,7 @@ async def handle_start(message: Message, state: FSMContext):
         await state.clear()
         await state.set_state(RegistrationStates.waiting_for_owner_phone)
         prompt_text = (
-            f"Assalomu alaykum, <b>{message.from_user.full_name}</b>!\n\n"
+            f"Assalomu alaykum, <b>{esc(message.from_user.full_name or '')}</b>!\n\n"
             "Tizimdan foydalanish uchun telefon raqamingizni tasdiqlang:"
         )
         await send_welcome_banner(
@@ -710,7 +711,7 @@ async def handle_start(message: Message, state: FSMContext):
     )
 
     welcome_text = (
-        f"Assalomu alaykum, <b>{user.full_name}</b>!\n\n"
+        f"Assalomu alaykum, <b>{esc(user.full_name or '')}</b>!\n\n"
         f"Carenda tizimiga xush kelibsiz!{tenant_code_line}"
         f"Quyidagi tugma orqali ilovani oching:{super_line}"
     )
@@ -889,11 +890,13 @@ async def handle_user_tenant_code(message: Message, state: FSMContext):
 
         car_msg = ""
         if target_info.get("car_name"):
-            plate = f" ({target_info['plate_number']})" if target_info.get("plate_number") else ""
-            car_msg = f"\n🚗 Shartnoma avtomobili: <b>{target_info['car_name']}{plate}</b>"
+            plate = (
+                f" ({esc(target_info['plate_number'])})" if target_info.get("plate_number") else ""
+            )
+            car_msg = f"\n🚗 Shartnoma avtomobili: <b>{esc(target_info['car_name'])}{plate}</b>"
 
         await message.answer(
-            f"✅ Kod tasdiqlandi! Arendator: <b>{owner.full_name or owner.username}</b>"
+            f"✅ Kod tasdiqlandi! Arendator: <b>{esc(owner.full_name or owner.username or '')}</b>"
             f"{car_msg}\n\n"
             "Endi tizim va to'lov eslatmalari ishlashi uchun pastdagi tugma orqali "
             "telefon raqamingizni yuboring:",
@@ -960,7 +963,7 @@ async def handle_user_contact(message: Message, state: FSMContext):
 
         await state.clear()
         success_text = (
-            f"✅ Tasdiqlandi! Xush kelibsiz, <b>{driver_name}</b>.\n\n"
+            f"✅ Tasdiqlandi! Xush kelibsiz, <b>{esc(driver_name or '')}</b>.\n\n"
             f"🎉 Ro'yxatdan o'tish muvaffaqiyatli yakunlandi! "
             f"Shartnomangiz va to'lovlar jadvalini ko'rish uchun pastdagi tugmani bosing:"
         )
@@ -1174,7 +1177,7 @@ async def handle_subscription_info(message: Message):
 
     if user.role in (User.RoleChoices.USER, User.RoleChoices.IJARACHI):
         await message.answer(
-            f"👤 Foydalanuvchi: <b>{user.full_name}</b>\n\n"
+            f"👤 Foydalanuvchi: <b>{esc(user.full_name or '')}</b>\n\n"
             "Sizning shartnomangiz va to'lov jadvalingiz bilan quyidagi tugma orqali "
             "tanishishingiz mumkin:",
             parse_mode="HTML",
@@ -1233,7 +1236,8 @@ async def handle_subscription_info(message: Message):
 
     info = await get_user_sub_details()
     sub_text = (
-        f"📊 <b>Mening Obuna Ma'lumotlarim:</b>\n\n👤 Foydalanuvchi: <b>{info['full_name']}</b>\n"
+        f"📊 <b>Mening Obuna Ma'lumotlarim:</b>\n\n"
+        f"👤 Foydalanuvchi: <b>{esc(info['full_name'] or '')}</b>\n"
         f"🛡 Rol: <b>{info['role']}</b>\n🔑 Maxsus kod: <code>{info['tenant_code']}</code>\n"
         f"📦 Tarif: <b>{info['plan_label']}</b> ({info['status_badge']})\n"
         f"🚗 Shartnomalar: <b>{info['usage']}</b>\n"

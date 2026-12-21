@@ -20,5 +20,10 @@ urlpatterns = [
     path("api/v1/", include("apps.fleet.urls")),
     path("api/", include("apps.users.urls")),
     path("api/", include("apps.fleet.urls")),
-    re_path(r"^media/(?P<path>.*)$", serve, {"document_root": settings.MEDIA_ROOT}),
+    # Only the payment QR images are public; nothing else under MEDIA_ROOT is served.
+    re_path(
+        r"^media/(?P<path>payment_qr/[\w.-]+\.(?:png|jpe?g|webp))$",
+        serve,
+        {"document_root": settings.MEDIA_ROOT},
+    ),
 ]

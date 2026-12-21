@@ -14,6 +14,7 @@ from apps.fleet.views import (
     DashboardAPIView,
     DriverDetailAPIView,
     DriverListCreateAPIView,
+    DriverUnlinkTelegramAPIView,
     ExportExcelAPIView,
     OverduePaymentsAPIView,
     PaymentPayAPIView,
@@ -34,6 +35,11 @@ urlpatterns = [
     # Drivers
     path("drivers/", DriverListCreateAPIView.as_view(), name="fleet-drivers-list-create"),
     path("drivers/<int:pk>/", DriverDetailAPIView.as_view(), name="fleet-driver-detail"),
+    path(
+        "drivers/<int:pk>/unlink-telegram/",
+        DriverUnlinkTelegramAPIView.as_view(),
+        name="fleet-driver-unlink-telegram",
+    ),
     # Contracts
     path(
         "contracts/calculate/", ContractCalculateAPIView.as_view(), name="fleet-contract-calculate"

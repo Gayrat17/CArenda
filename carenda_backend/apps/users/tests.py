@@ -108,7 +108,7 @@ class UserModelTests(TestCase):
     def test_owner_tenant_code_auto_generation(self):
         self.assertIsNotNone(self.user.tenant_code)
         self.assertTrue(self.user.tenant_code.startswith("AR-"))
-        self.assertEqual(len(self.user.tenant_code), 7)
+        self.assertRegex(self.user.tenant_code, r"^AR-[A-Z0-9]{6}$")
 
     def test_user_driver_role_properties(self):
         user_driver = User.objects.create_user(
@@ -192,7 +192,7 @@ class TelegramAuthenticationTests(TestCase):
         response = self.client.get("/api/v1/me/", HTTP_AUTHORIZATION=f"tma {tampered}")
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
-    @override_settings(DEBUG=True)
+    @override_settings(DEBUG=True, DEV_AUTH_ENABLED=True)
     def test_dev_fallback_auth(self):
         response = self.client.get("/api/v1/me/", HTTP_AUTHORIZATION="tma dev")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -202,14 +202,14 @@ class TelegramAuthenticationTests(TestCase):
         self.assertEqual(data["role"], "arendator")
         self.assertEqual(data["cars_limit"], 10)
 
-    @override_settings(DEBUG=True, SUPERADMIN_TELEGRAM_IDS=[424242])
+    @override_settings(DEBUG=True, DEV_AUTH_ENABLED=True, SUPERADMIN_TELEGRAM_IDS=[424242])
     def test_dev_header_cannot_impersonate_superadmin(self):
         response = self.client.get("/api/v1/me/", HTTP_X_DEV_TELEGRAM_ID="424242")
         self.assertIn(
             response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN)
         )
 
-    @override_settings(DEBUG=True)
+    @override_settings(DEBUG=True, DEV_AUTH_ENABLED=True)
     def test_dev_header_cannot_impersonate_real_user(self):
         User.objects.create_user(username="real_owner", telegram_id=5550001)
         response = self.client.get("/api/v1/me/", HTTP_X_DEV_TELEGRAM_ID="5550001")
@@ -217,7 +217,7 @@ class TelegramAuthenticationTests(TestCase):
             response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN)
         )
 
-    @override_settings(DEBUG=True)
+    @override_settings(DEBUG=True, DEV_AUTH_ENABLED=True)
     def test_dev_auth_refused_through_cloudflare_tunnel(self):
         response = self.client.get(
             "/api/v1/me/", HTTP_AUTHORIZATION="tma dev", HTTP_CF_CONNECTING_IP="203.0.113.5"
@@ -1069,3 +1069,26 @@ class SuperadminDashboardAPITests(TestCase):
         self.assertFalse(self.ijarachi.is_onboarded)
         self.assertFalse(self.ijarachi.is_registered)
         self.assertIsNone(self.ijarachi.linked_arendator)
+
+
+class SecureDefaultsTests(TestCase):
+    @override_settings(DEBUG=False, DEV_AUTH_ENABLED=True)
+    def test_dev_login_refused_without_debug(self):
+        # Even with the flag left on, an unsigned dev login never works outside DEBUG.
+        res = APIClient().get("/api/v1/me/", HTTP_AUTHORIZATION="tma dev")
+        self.assertIn(res.status_code, (401, 403))
+
+    def test_qr_image_url_is_same_origin(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from apps.users.models import SubscriptionSettings
+        from apps.users.serializers import SubscriptionSettingsSerializer
+
+        s = SubscriptionSettings.get_settings()
+        s.paynet_qr_image = SimpleUploadedFile("qr.png", b"\x89PNG\r\n\x1a\n", "image/png")
+        s.save()
+        try:
+            url = SubscriptionSettingsSerializer(s).data["paynet_qr_image"]
+            self.assertTrue(url.startswith("/media/"), url)
+        finally:
+            s.paynet_qr_image.delete(save=False)

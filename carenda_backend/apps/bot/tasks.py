@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from html import escape as esc
 
 from aiogram import Bot
 from celery import shared_task
@@ -94,9 +95,9 @@ def send_payment_receipt_notification_task(payment_id: int, amount_paid: str) ->
     if not bot_token or bot_token == "dev_bot_token_123456":
         return False
 
-    car_name = payment.contract.car.name
-    plate_number = payment.contract.car.plate_number
-    owner_name = payment.contract.owner.full_name or payment.contract.owner.username
+    car_name = esc(payment.contract.car.name)
+    plate_number = esc(payment.contract.car.plate_number)
+    owner_name = esc(payment.contract.owner.full_name or payment.contract.owner.username or "")
 
     text = (
         f"💳 <b>To'lov qabul qilindi!</b>\n\n🚗 Avtomobil: <b>{car_name} ({plate_number})</b>\n"

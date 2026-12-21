@@ -97,12 +97,14 @@ class Driver(models.Model):
         related_name="drivers",
         verbose_name="Owner",
     )
-    user = models.OneToOneField(
+    # A ForeignKey, not one-to-one: the same person can be a driver record at several
+    # arendators, or twice at one arendator when a contract was made with "new driver".
+    user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="driver_profile",
+        related_name="driver_profiles",
         help_text="Linked Telegram User account for this driver",
         verbose_name="Bog'langan Telegram foydalanuvchisi",
     )

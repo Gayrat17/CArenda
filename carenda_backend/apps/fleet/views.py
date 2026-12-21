@@ -4,6 +4,7 @@ import logging
 import re
 from datetime import date, timedelta
 from decimal import Decimal
+from html import escape as esc
 
 from django.conf import settings
 from django.core.cache import cache
@@ -21,7 +22,7 @@ from apps.fleet.excel import (
     generate_single_contract_excel_report,
     generate_tenant_excel_report,
 )
-from apps.fleet.models import Car, Contract, Driver, Payment
+from apps.fleet.models import Car, Contract, Driver, Payment, normalize_phone
 from apps.fleet.permissions import (
     IsActiveSubscriptionOrTrial,
     IsArendatorOnly,
@@ -49,6 +50,7 @@ from apps.fleet.services import (
     invalidate_tenant_cache,
     postpone_contract_payments_service,
     record_payment_service,
+    unlink_driver_telegram_service,
 )
 from apps.users.models import User, UserSetting
 from apps.users.serializers import UserMeSerializer
@@ -292,31 +294,32 @@ def get_cars_data_for_owner(owner):
 
 
 def get_user_schedule_data(user):
-    driver = Driver.objects.filter(user=user).select_related("owner").first()
+    has_driver = Driver.objects.filter(user=user).exists()
     # Deliberately no matching on user.phone here: the web onboarding form stores the
     # phone as typed (unverified), so matching on it would let anyone with an arendator
     # code claim another renter's contract. Phone-based linking happens only in the bot
     # (save_user_phone), where the contact is verified to belong to the sender.
 
-    if not driver and getattr(user, "invite_code", None):
+    if not has_driver and getattr(user, "invite_code", None):
         c = (
             Contract.objects.filter(invite_code__iexact=user.invite_code, is_active=True)
             .select_related("driver", "owner")
             .first()
         )
         if c and c.driver and c.driver.user_id in (None, user.pk):
-            driver = c.driver
-            if not driver.user_id:
-                driver.user = user
-                driver.save(update_fields=["user"])
+            has_driver = True
+            if not c.driver.user_id:
+                c.driver.user = user
+                c.driver.save(update_fields=["user"])
 
-    if not driver:
+    if not has_driver:
         return []
 
     today = timezone.localdate()
+    # Every driver record linked to this account, possibly at several arendators.
     contracts = (
-        Contract.objects.filter(driver=driver)
-        .select_related("car", "owner")
+        Contract.objects.filter(driver__user=user)
+        .select_related("car", "owner", "driver")
         .prefetch_related("payments")
         .order_by("-is_active", "-created_at")
     )
@@ -355,8 +358,8 @@ def get_user_schedule_data(user):
                 "id": c.id,
                 "invite_code": c.invite_code or "",
                 "is_active": c.is_active,
-                "driver_name": driver.full_name,
-                "driver_phone": driver.phone,
+                "driver_name": c.driver.full_name,
+                "driver_phone": c.driver.phone,
                 "car_name": c.car.name,
                 "car_year": c.car.year,
                 "car_notes": c.car.notes or "",
@@ -595,6 +598,23 @@ class DriverDetailAPIView(APIView):
         return Response(DriverSerializer(updated_driver).data)
 
 
+class DriverUnlinkTelegramAPIView(APIView):
+    # No active-subscription requirement: unlinking is a protective action.
+    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly]
+
+    def post(self, request, pk):
+        owner = request.user.tenant_owner
+        driver = get_object_or_404(Driver, pk=pk, owner=owner)
+        try:
+            unlink_driver_telegram_service(owner=owner, driver=driver)
+        except DjangoValidationError as exc:
+            return Response(
+                {"detail": exc.messages[0]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response({"detail": "Telegram bog'lanishi uzildi.", "driver_id": driver.id})
+
+
 class ContractCalculateAPIView(APIView):
     permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly]
 
@@ -626,6 +646,23 @@ class ContractCalculateAPIView(APIView):
         totals["total_amount"] = str(totals["total_amount"])
         totals["monthly_amount"] = str(totals["monthly_amount"])
         return Response(totals)
+
+
+def _linked_user_for_phone(owner, phone):
+    """Telegram account already linked to one of this arendator's drivers with this phone.
+
+    The arendator typed the phone and that driver was linked by the renter's own code or
+    verified contact, so a new contract for the same number belongs to the same renter.
+    """
+    wanted = normalize_phone(phone)
+    if not wanted:
+        return None
+    for d in Driver.objects.filter(owner=owner, user__isnull=False).only(
+        "phone", "secondary_phone", "user_id"
+    ):
+        if wanted in (normalize_phone(p) for p in d.all_phones):
+            return d.user_id and User.objects.filter(pk=d.user_id).first()
+    return None
 
 
 class ContractListCreateAPIView(APIView):
@@ -678,11 +715,13 @@ class ContractListCreateAPIView(APIView):
                 driver.secondary_phone = driver_secondary_phone
                 driver.save(update_fields=["secondary_phone"])
         else:
+            phone = data["driver_phone"].strip()
             driver = Driver.objects.create(
                 owner=owner,
                 full_name=data["driver_full_name"].strip(),
-                phone=data["driver_phone"].strip(),
+                phone=phone,
                 secondary_phone=driver_secondary_phone,
+                user=_linked_user_for_phone(owner, phone),
             )
 
         try:
@@ -904,7 +943,7 @@ class ExportExcelAPIView(APIView):
                             doc = BufferedInputFile(excel_bytes, filename=filename)
                             caption = (
                                 f"📊 <b>CArenda umumiy park hisoboti</b>\n"
-                                f"🏢 Arendator: <b>{owner.full_name or owner.username}</b>"
+                                f"🏢 Arendator: <b>{esc(owner.full_name or owner.username)}</b>"
                             )
                             await bot.send_document(
                                 chat_id=request.user.telegram_id,
@@ -970,9 +1009,9 @@ class ContractExcelExportAPIView(APIView):
                         try:
                             doc = BufferedInputFile(excel_bytes, filename=filename)
                             caption = (
-                                f"📄 <b>Shartnoma hisoboti:</b> {contract.car.name} "
-                                f"({contract.car.plate_number})\n"
-                                f"👤 Mijoz: <b>{contract.driver.full_name}</b>\n"
+                                f"📄 <b>Shartnoma hisoboti:</b> {esc(contract.car.name)} "
+                                f"({esc(contract.car.plate_number)})\n"
+                                f"👤 Mijoz: <b>{esc(contract.driver.full_name)}</b>\n"
                                 f"📅 Boshlangan sana: <b>{contract.start_date}</b>"
                             )
                             await bot.send_document(
@@ -1122,6 +1161,7 @@ class ClientContractExcelExportAPIView(APIView):
         contract = get_object_or_404(
             Contract.objects.select_related("car", "driver").prefetch_related("payments"),
             pk=pk,
+            driver__user=request.user,
         )
 
         excel_bytes = generate_single_contract_excel_report(contract)
@@ -1143,11 +1183,12 @@ class ClientContractExcelExportAPIView(APIView):
                     try:
                         input_file = BufferedInputFile(excel_bytes, filename=filename)
                         caption = (
-                            f"📄 <b>Shartnoma to'lov jadvali:</b> {contract.car.name} "
-                            f"({contract.car.plate_number})\n\n"
+                            f"📄 <b>Shartnoma to'lov jadvali:</b> {esc(contract.car.name)} "
+                            f"({esc(contract.car.plate_number)})\n\n"
                             "🏢 Arendator: "
-                            f"<b>{contract.owner.full_name or contract.owner.username}</b>\n"
-                            f"👤 Mijoz: <b>{contract.driver.full_name}</b>\n"
+                            f"<b>{esc(contract.owner.full_name or contract.owner.username)}</b>"
+                            "\n"
+                            f"👤 Mijoz: <b>{esc(contract.driver.full_name)}</b>\n"
                             f"💵 Oylik to'lov: <b>${contract.monthly_amount:.2f}</b>\n\n"
                             f"<i>Faylni yuklab olib, to'lovlar jadvalini ko'rishingiz mumkin.</i>"
                         )

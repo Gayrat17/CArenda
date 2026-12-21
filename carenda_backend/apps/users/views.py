@@ -2,6 +2,7 @@ import asyncio
 import logging
 import re
 from datetime import timedelta
+from html import escape as esc
 
 from django.conf import settings
 from django.db.models import Count, Q
@@ -153,11 +154,13 @@ def notify_admins_of_subscription_request(sub_request: SubscriptionRequest) -> b
 
     text = (
         "🔔 <b>Yangi obuna so'rovi (Paynet / Karta)!</b>\n\n"
-        f"👤 <b>Mijoz:</b> {user.full_name or user.username} (@{user.username or 'mavjud emas'})\n"
-        f"📱 <b>Telefon:</b> {user.phone or 'kiritilmagan'}\n"
-        f"🔑 <b>Arendator kodi:</b> <code>{user.tenant_code or '—'}</code>\n"
+        f"👤 <b>Mijoz:</b> {esc(user.full_name or user.username or '')}"
+        f" (@{esc(user.username or 'mavjud emas')})\n"
+        f"📱 <b>Telefon:</b> {esc(user.phone or 'kiritilmagan')}\n"
+        f"🔑 <b>Arendator kodi:</b> <code>{esc(user.tenant_code or '—')}</code>\n"
         f"📦 <b>Tarif:</b> <b>{plan_name}</b>\n💰 <b>Summa:</b> <b>{amount_str} UZS</b>\n"
-        f"📝 <b>Izoh:</b> {sub_request.note or 'Kiritilmagan'}\n📅 <b>Vaqt:</b> {created_str}\n\n"
+        f"📝 <b>Izoh:</b> {esc((sub_request.note or 'Kiritilmagan')[:500])}\n"
+        f"📅 <b>Vaqt:</b> {created_str}\n\n"
         "<i>To'lov kelib tushganini tekshirib, quyidagi tugmalar orqali tasdiqlang:</i>"
     )
 
@@ -417,13 +420,25 @@ class VerifyInviteCodeAPIView(APIView):
     Returns 200 with metadata if valid, or 400 with exact Uzbek error message if invalid.
     """
 
-    authentication_classes = []
-    permission_classes = [AllowAny]
+    # Only Telegram users: anonymous callers could enumerate codes and read the details.
+    permission_classes = [IsAuthenticated]
     throttle_classes = [InviteCodeRateThrottle]
 
     def post(self, request):
+        user = request.user
+        attempt_id = user.telegram_id or f"user-{user.pk}"
+        if code_attempts_blocked(attempt_id):
+            return Response(
+                {"valid": False, "detail": CODE_ATTEMPTS_BLOCKED_MESSAGE},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
         raw_code = str(request.data.get("code") or request.data.get("invite_code") or "")
         contract, arendator = _find_contract_or_arendator_by_code(raw_code)
+        # A contract already taken by another account is reported like a wrong code, so its
+        # details are only shown to the person it can still be linked to.
+        if contract and contract.driver and contract.driver.user_id not in (None, user.pk):
+            contract = arendator = None
 
         if contract:
             owner_name = contract.owner.full_name or contract.owner.username or "Arendator"
@@ -437,7 +452,6 @@ class VerifyInviteCodeAPIView(APIView):
                     "arendator_name": owner_name,
                     "car_name": contract.car.name,
                     "plate_number": contract.car.plate_number,
-                    "driver_name": contract.driver.full_name,
                     "monthly_amount": str(contract.monthly_amount),
                 },
                 status=status.HTTP_200_OK,
@@ -458,6 +472,7 @@ class VerifyInviteCodeAPIView(APIView):
                 status=status.HTTP_200_OK,
             )
 
+        register_code_failure(attempt_id)
         return Response(
             {
                 "valid": False,

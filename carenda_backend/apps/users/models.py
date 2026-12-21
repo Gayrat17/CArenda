@@ -1,4 +1,3 @@
-import random
 import secrets
 import string
 from datetime import timedelta
@@ -187,12 +186,8 @@ class User(AbstractUser):
         # Auto-generate unique tenant_code / invite_code ONLY for arendator if not set
         if self.role == self.RoleChoices.ARENDATOR:
             if not self.tenant_code:
-                while True:
-                    suffix = "".join(random.choices(string.ascii_uppercase + string.digits, k=4))
-                    code = f"AR-{suffix}"
-                    if not User.objects.filter(tenant_code=code).exclude(pk=self.pk).exists():
-                        self.tenant_code = code
-                        break
+                # 6 characters from `secrets`; existing 4-character codes stay valid.
+                self.tenant_code = generate_unique_tenant_code()
             if not self.invite_code:
                 self.invite_code = self.tenant_code
         elif self.role not in (self.RoleChoices.ARENDATOR, "owner") and self.tenant_code:

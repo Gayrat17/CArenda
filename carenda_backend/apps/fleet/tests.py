@@ -2092,3 +2092,110 @@ class UzbekSmartValidationSerializerTests(TestCase):
         )
         self.assertFalse(serializer2.is_valid())
         self.assertIn("plate_number", serializer2.errors)
+
+
+class DriverUnlinkTelegramTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="unlink_owner_a",
+            telegram_id=710000001,
+            phone="+998901000001",
+            role=User.RoleChoices.ARENDATOR,
+            is_onboarded=True,
+            cars_limit=5,
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+        self.other_owner = User.objects.create_user(
+            username="unlink_owner_b",
+            telegram_id=710000002,
+            phone="+998901000002",
+            role=User.RoleChoices.ARENDATOR,
+            is_onboarded=True,
+            cars_limit=5,
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+        self.renter = User.objects.create_user(
+            username="unlink_renter",
+            telegram_id=710000003,
+            phone="+998901000003",
+            role=User.RoleChoices.IJARACHI,
+            is_onboarded=True,
+            is_registered=True,
+            linked_arendator=self.owner,
+        )
+        car = Car.objects.create(
+            owner=self.owner,
+            name="Onix",
+            plate_number="01U111UU",
+            default_price=Decimal("16000.00"),
+        )
+        self.driver = Driver.objects.create(
+            owner=self.owner,
+            user=self.renter,
+            full_name="Unlink Driver",
+            phone="+998909990001",
+            passport_info="AB1112223",
+        )
+        self.contract = create_contract_service(
+            owner=self.owner,
+            car=car,
+            driver=self.driver,
+            car_price=Decimal("15000.00"),
+            initial_payment=Decimal("3000.00"),
+            annual_percent=Decimal("20.00"),
+            months_count=12,
+            payment_day=15,
+            start_date=timezone.localdate(),
+        )
+        self.url = f"/api/v1/drivers/{self.driver.id}/unlink-telegram/"
+
+    def _api(self, user):
+        api = APIClient()
+        api.force_authenticate(user=user)
+        return api
+
+    def test_arendator_unlinks_own_driver(self):
+        renter_api = self._api(self.renter)
+        before = renter_api.get("/api/v1/client/dashboard/")
+        self.assertEqual(len(before.json()["contracts"]), 1)
+
+        res = self._api(self.owner).post(self.url)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["detail"], "Telegram bog'lanishi uzildi.")
+        self.assertEqual(res.json()["driver_id"], self.driver.id)
+
+        self.driver.refresh_from_db()
+        self.renter.refresh_from_db()
+        self.assertIsNone(self.driver.user_id)
+        self.assertIsNone(self.renter.linked_arendator_id)
+        self.assertIsNone(self.renter.parent_owner_id)
+
+        after = self._api(self.renter).get("/api/v1/client/dashboard/")
+        self.assertEqual(after.status_code, 200)
+        self.assertEqual(after.json()["contracts"], [])
+
+    def test_contract_detail_exposes_link_state(self):
+        res = self._api(self.owner).get(f"/api/v1/cars/{self.contract.car_id}/")
+        self.assertEqual(res.status_code, 200)
+        active = res.json()["active_contract"]
+        self.assertTrue(active["driver_telegram_linked"])
+        self.assertEqual(active["driver_id"], self.driver.id)
+
+    def test_other_arendator_cannot_unlink(self):
+        res = self._api(self.other_owner).post(self.url)
+        self.assertEqual(res.status_code, 404)
+        self.driver.refresh_from_db()
+        self.assertEqual(self.driver.user_id, self.renter.id)
+
+    def test_unlinking_unlinked_driver_returns_400(self):
+        self.driver.user = None
+        self.driver.save(update_fields=["user"])
+        res = self._api(self.owner).post(self.url)
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.json()["detail"], "Bu haydovchi Telegram akkauntga bog'lanmagan.")
+
+    def test_renter_cannot_unlink(self):
+        res = self._api(self.renter).post(self.url)
+        self.assertEqual(res.status_code, 403)
+        self.driver.refresh_from_db()
+        self.assertEqual(self.driver.user_id, self.renter.id)

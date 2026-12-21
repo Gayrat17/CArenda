@@ -386,15 +386,36 @@ export default function ClientPortalPage() {
             <Car className="w-8 h-8" />
           </div>
           <h2 className="text-lg font-bold text-slate-900">
-            Faol shartnoma topilmadi
+            Shartnomangiz hali ulanmagan
           </h2>
           <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
-            Hurmatli <span className="font-semibold text-slate-800">{data?.client?.full_name}</span>, sizning hisobingizga biriktirilgan faol avtomobil shartnomasi topilmadi.
+            Hurmatli <span className="font-semibold text-slate-800">{data?.client?.full_name}</span>, siz arendatorga ulandingiz, lekin shartnomangiz hali hisobingizga biriktirilmagan.
           </p>
           <div className="pt-2 space-y-2">
-            <div className="p-3.5 bg-amber-50 border border-amber-200/80 rounded-2xl text-amber-800 text-xs text-left leading-relaxed">
-              💡 <b>Maslahat:</b> Arendatoringizdan shartnoma maxsus kodini (<code className="font-mono font-bold bg-white px-1 py-0.5 rounded border border-amber-200">CR4829</code>) so&apos;rang va tizimga qayta kirib biriktiring.
+            <div className="p-3.5 bg-white border border-slate-200 rounded-2xl text-slate-700 text-xs text-left leading-relaxed shadow-2xs">
+              <p className="font-bold text-slate-900 mb-2">Shartnomani ulash uchun:</p>
+              <ol className="list-decimal pl-4 space-y-1.5">
+                <li>Telegram botni oching.</li>
+                <li>
+                  <code className="font-mono font-bold bg-slate-100 px-1 py-0.5 rounded">/start</code> tugmasini bosing.
+                </li>
+                <li>
+                  <b>&quot;📱 Telefon raqamni yuborish&quot;</b> tugmasi orqali raqamingizni yuboring. Raqam arendatoringiz kiritgan raqam bilan bir xil bo&apos;lishi kerak.
+                </li>
+              </ol>
             </div>
+            <div className="p-3.5 bg-amber-50 border border-amber-200/80 rounded-2xl text-amber-800 text-xs text-left leading-relaxed">
+              💡 <b>Boshqa usul:</b> arendatoringizdan shartnoma kodini (<code className="font-mono font-bold bg-white px-1 py-0.5 rounded border border-amber-200">CR4829</code> ko&apos;rinishida) so&apos;rang va uni botga kiriting.
+            </div>
+            <button
+              type="button"
+              onClick={refreshDashboard}
+              disabled={refreshing}
+              className="w-full py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition active:scale-98 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+              <span>Yangilash</span>
+            </button>
             <button
               type="button"
               onClick={() => setShowLogoutConfirm(true)}

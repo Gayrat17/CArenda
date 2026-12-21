@@ -37,6 +37,11 @@ const nextConfig: NextConfig = {
         source: "/api/v1/:path*",
         destination: `${BACKEND_INTERNAL_URL}/api/v1/:path*/`,
       },
+      {
+        // Uploaded files (e.g. the Paynet QR image) are served by Django.
+        source: "/media/:path*",
+        destination: `${BACKEND_INTERNAL_URL}/media/:path*`,
+      },
     ];
   },
 };
