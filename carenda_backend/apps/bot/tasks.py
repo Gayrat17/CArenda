@@ -97,8 +97,13 @@ def _debt_line(contract) -> str:
 
 
 @shared_task(name="apps.bot.tasks.send_payment_receipt_notification_task")
-def send_payment_receipt_notification_task(payment_id: int, amount_paid: str) -> bool:
-    """Receipt to the renter when a payment is recorded."""
+def send_payment_receipt_notification_task(
+    payment_id: int, amount_paid: str, received_on: str = "", paid_in: str = ""
+) -> bool:
+    """
+    Receipt to the renter when a payment is recorded. `received_on` is given when the money came
+    on another day, `paid_in` when it came in another currency.
+    """
     from apps.fleet.models import Payment
 
     payment = (
@@ -113,11 +118,16 @@ def send_payment_receipt_notification_task(payment_id: int, amount_paid: str) ->
         return False
 
     contract = payment.contract
+    in_currency = f" ({esc(paid_in)})" if paid_in else ""
+    day = ""
+    if received_on:
+        day = f"🗓 Pul olingan kun: <b>{date.fromisoformat(received_on):%d.%m.%Y}</b>\n"
     return _send_to_renter(
         contract,
         "💳 <b>To'lov qabul qilindi!</b>\n\n"
         f"{_contract_lines(contract)}"
-        f"💵 Qabul qilingan summa: <b>${Decimal(amount_paid):,.2f}</b>\n"
+        f"💵 Qabul qilingan summa: <b>${Decimal(amount_paid):,.2f}</b>{in_currency}\n"
+        f"{day}"
         f"📅 Sana: <b>{payment.month_number}-oy to'lovi ({payment.due_date:%d.%m.%Y})</b>\n"
         f"{_debt_line(contract)}"
         "<i>To'lovlar jadvali bilan shaxsiy kabinetingizda tanishishingiz mumkin.</i>",

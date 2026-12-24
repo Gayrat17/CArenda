@@ -46,6 +46,7 @@ from apps.fleet.serializers import (
     ContractCreateSerializer,
     ContractDetailSerializer,
     ContractSummarySerializer,
+    ContractUpdateSerializer,
     DriverSerializer,
     PaymentSerializer,
     PromisedDateSerializer,
@@ -58,12 +59,15 @@ from apps.fleet.services import (
     close_contract_service,
     create_car_service,
     create_contract_service,
+    delete_contract_service,
     delete_driver_service,
     invalidate_tenant_cache,
+    payment_schedule,
     postpone_contract_payments_service,
     record_payment_service,
     set_promised_date_service,
     unlink_driver_telegram_service,
+    update_contract_service,
     update_driver_service,
 )
 from apps.users.models import ArendatorTenant, User, UserSetting
@@ -698,11 +702,22 @@ class ContractCalculateAPIView(APIView):
             msg = e.messages[0] if hasattr(e, "messages") else str(e)
             return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
 
-        totals["annual_percent"] = str(annual_percent)
-        totals["principal_amount"] = str(totals["principal_amount"])
-        totals["total_amount"] = str(totals["total_amount"])
-        totals["monthly_amount"] = str(totals["monthly_amount"])
-        return Response(totals)
+        answer = {name: str(amount) for name, amount in totals.items()}
+        answer["annual_percent"] = str(annual_percent)
+        if data.get("start_date") and data.get("payment_day"):
+            schedule = payment_schedule(
+                start_date=data["start_date"],
+                payment_day=data["payment_day"],
+                months_count=data["months_count"],
+                total_amount=totals["total_amount"],
+                monthly_amount=totals["monthly_amount"],
+            )
+            answer["first_due_date"] = schedule[0][1].isoformat()
+            answer["last_due_date"] = schedule[-1][1].isoformat()
+            answer["last_amount"] = str(schedule[-1][2])
+            today = timezone.localdate()
+            answer["overdue_count"] = sum(due_date < today for _, due_date, _ in schedule)
+        return Response(answer)
 
 
 def _linked_user_for_phone(owner, phone):
@@ -813,16 +828,48 @@ class ContractListCreateAPIView(APIView):
 
 
 class ContractDetailAPIView(APIView):
-    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly]
+    """
+    GET: one contract, also a closed one. PATCH corrects its terms and DELETE removes it, both
+    only until the first monthly payment.
+    """
 
-    def get(self, request, pk):
-        owner = request.user.tenant_owner
-        contract = get_object_or_404(
+    def get_permissions(self):
+        permissions = [IsAuthenticated(), IsOnboarded(), IsArendatorOnly()]
+        if self.request.method in ("PATCH", "DELETE"):
+            permissions.append(IsActiveSubscriptionOrTrial())
+        return permissions
+
+    def get_object(self, request, pk) -> Contract:
+        return get_object_or_404(
             Contract.objects.select_related("car", "driver").prefetch_related("payments"),
             pk=pk,
-            owner=owner,
+            owner=request.user.tenant_owner,
         )
-        return Response(ContractDetailSerializer(contract).data)
+
+    def get(self, request, pk):
+        return Response(ContractDetailSerializer(self.get_object(request, pk)).data)
+
+    def patch(self, request, pk):
+        contract = self.get_object(request, pk)
+        serializer = ContractUpdateSerializer(data=request.data, partial=True)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            update_contract_service(
+                owner=request.user.tenant_owner, contract=contract, **serializer.validated_data
+            )
+        except DjangoValidationError as e:
+            return Response({"detail": e.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(ContractDetailSerializer(self.get_object(request, pk)).data)
+
+    def delete(self, request, pk):
+        try:
+            delete_contract_service(
+                owner=request.user.tenant_owner, contract=self.get_object(request, pk)
+            )
+        except DjangoValidationError as e:
+            return Response({"detail": e.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ContractCloseAPIView(APIView):
@@ -1010,6 +1057,8 @@ class PaymentPayAPIView(APIView):
                     payment=payment,
                     amount=data["amount"],
                     comment=data.get("comment", ""),
+                    received_on=data.get("received_on"),
+                    paid_in=data.get("paid_in", ""),
                 )
                 if "promised_date" in data:
                     updated_payment = self._promise_rest(

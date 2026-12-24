@@ -14,7 +14,7 @@ from apps.users.permissions import IsArendatorOnly, IsOnboarded
 
 from . import click, payme, services
 from .models import MerchantAccount, Provider, Transaction
-from .rates import RateUnavailable
+from .rates import RateUnavailable, get_usd_uzs_rate
 from .serializers import (
     CheckoutRentSerializer,
     CheckoutSubscriptionSerializer,
@@ -56,6 +56,19 @@ class PaymentProvidersAPIView(APIView):
             quote = services.rent_quote(installment) if providers else None
             return Response({"providers": providers, "quote": quote})
         return Response({"providers": services.available_providers(None)})
+
+
+class RateAPIView(APIView):
+    """GET /api/v1/payments/rate/: so'm for a dollar, to enter a payment that came in so'm."""
+
+    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly]
+
+    def get(self, request):
+        try:
+            rate = get_usd_uzs_rate()
+        except RateUnavailable as e:
+            return Response({"detail": str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response({"usd_uzs": f"{rate:.2f}"})
 
 
 class SubscriptionCheckoutAPIView(APIView):

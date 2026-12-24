@@ -6,6 +6,7 @@ urlpatterns = [
     path(
         "payments/providers/", views.PaymentProvidersAPIView.as_view(), name="payments-providers"
     ),
+    path("payments/rate/", views.RateAPIView.as_view(), name="payments-rate"),
     path(
         "payments/checkout/subscription/",
         views.SubscriptionCheckoutAPIView.as_view(),

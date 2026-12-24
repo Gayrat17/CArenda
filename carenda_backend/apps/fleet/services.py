@@ -1,12 +1,13 @@
 import calendar
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from dateutil.relativedelta import relativedelta
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Max, Q
 from django.utils import timezone
 
 from apps.bot.tasks import (
@@ -194,6 +195,38 @@ def calculate_contract_totals(
     }
 
 
+def payment_schedule(
+    *,
+    start_date: date,
+    payment_day: int,
+    months_count: int,
+    total_amount: Decimal,
+    monthly_amount: Decimal,
+) -> list[tuple[int, date, Decimal]]:
+    """
+    (month number, due date, amount) of every installment, the first one a month after the
+    start. The last one absorbs the rounding remainder, so they sum to total_amount exactly.
+    """
+    schedule = []
+    for month in range(1, months_count + 1):
+        target = start_date + relativedelta(months=month)
+        day = min(payment_day, calendar.monthrange(target.year, target.month)[1])
+        schedule.append((month, target.replace(day=day), monthly_amount))
+    month, due_date, _ = schedule[-1]
+    schedule[-1] = (month, due_date, total_amount - monthly_amount * (months_count - 1))
+    return schedule
+
+
+def _contract_schedule(contract: Contract) -> list[tuple[int, date, Decimal]]:
+    return payment_schedule(
+        start_date=contract.start_date,
+        payment_day=contract.payment_day,
+        months_count=contract.months_count,
+        total_amount=contract.total_amount,
+        monthly_amount=contract.monthly_amount,
+    )
+
+
 @transaction.atomic
 def create_car_service(
     *,
@@ -357,33 +390,93 @@ def create_contract_service(
     car.status = Car.Status.RENTED
     car.save(update_fields=["status"])
 
-    # The final installment absorbs the rounding remainder so the schedule sums to
-    # total_amount exactly.
-    last_amount = totals["total_amount"] - totals["monthly_amount"] * (months_count - 1)
-
-    payments = []
-    for month_idx in range(1, months_count + 1):
-        target = start_date + relativedelta(months=month_idx)
-        max_days = calendar.monthrange(target.year, target.month)[1]
-        clamped_day = min(payment_day, max_days)
-        due_date = date(target.year, target.month, clamped_day)
-
-        payments.append(
-            Payment(
-                contract=contract,
-                month_number=month_idx,
-                due_date=due_date,
-                expected_amount=(
-                    last_amount if month_idx == months_count else totals["monthly_amount"]
-                ),
-                paid_amount=Decimal("0.00"),
-                status=Payment.Status.PENDING,
-            )
-        )
-
-    Payment.objects.bulk_create(payments)
+    Payment.objects.bulk_create(
+        Payment(contract=contract, month_number=month, due_date=due_date, expected_amount=amount)
+        for month, due_date, amount in _contract_schedule(contract)
+    )
     invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
     return contract
+
+
+def _lock_mistaken_contract(owner: User, contract: Contract) -> None:
+    """A contract may be corrected or removed while it runs and no monthly payment is in."""
+    if contract.owner_id != owner.id:
+        raise ValidationError("Ushbu shartnoma sizga tegishli emas.")
+    if not _lock_contract(contract.pk):
+        raise ValidationError("Shartnoma yopilgan, uni o'zgartirib bo'lmaydi.")
+    if contract.payments.filter(paid_amount__gt=0).exists():
+        raise ValidationError(
+            "Bu shartnoma bo'yicha oylik to'lov qabul qilingan, endi uni o'zgartirib "
+            "bo'lmaydi. To'lov xato kiritilgan bo'lsa, avval uni bekor qiling."
+        )
+
+
+@transaction.atomic
+def update_contract_service(*, owner: User, contract: Contract, **terms) -> Contract:
+    """
+    Corrects the terms of a contract (price, initial payment, percent, months, payment day,
+    start) and makes its schedule again. An installment keeps its row, as cancelled payments
+    and online orders belong to it.
+    """
+    _lock_mistaken_contract(owner, contract)
+    contract.refresh_from_db()
+    if all(getattr(contract, name) == value for name, value in terms.items()):
+        return contract
+    for name, value in terms.items():
+        setattr(contract, name, value)
+    totals = calculate_contract_totals(
+        car_price=contract.car_price,
+        initial_payment=contract.initial_payment,
+        annual_percent=contract.annual_percent,
+        months_count=contract.months_count,
+    )
+    for name, value in totals.items():
+        setattr(contract, name, value)
+    contract.save()
+
+    extra = contract.payments.filter(month_number__gt=contract.months_count)
+    used = extra.filter(Q(entries__isnull=False) | Q(online_transactions__isnull=False))
+    last_used = used.aggregate(month=Max("month_number"))["month"]
+    if last_used:
+        raise ValidationError(
+            f"{last_used}-oy bo'yicha to'lov yozuvi bor, muddat undan qisqa bo'lmaydi."
+        )
+    extra.delete()
+
+    today = timezone.localdate()
+    installments = {p.month_number: p for p in contract.payments.select_for_update()}
+    for month, due_date, amount in _contract_schedule(contract):
+        payment = installments.get(month) or Payment(contract=contract, month_number=month)
+        payment.due_date = due_date
+        payment.expected_amount = amount
+        payment.status = Payment.Status.PENDING
+        payment.notified_7days_before = False
+        if payment.is_postponed:
+            # The new due date is the one agreed now
+            payment.is_postponed = False
+            payment.comment = ""
+        if due_date >= today:
+            payment.promised_date = None
+        payment.save()
+
+    invalidate_tenant_cache(owner.id, owner.telegram_id)
+    return contract
+
+
+@transaction.atomic
+def delete_contract_service(*, owner: User, contract: Contract) -> None:
+    """Removes a contract made by mistake. The car is free again, and the renter stays."""
+    _lock_mistaken_contract(owner, contract)
+    if contract.payments.filter(online_transactions__isnull=False).exists():
+        raise ValidationError(
+            "Bu shartnoma bo'yicha onlayn to'lov boshlangan, shuning uchun uni o'chirib "
+            "bo'lmaydi. Uni yopishingiz mumkin."
+        )
+    car = contract.car
+    contract.delete()
+    car.status = Car.Status.AVAILABLE
+    car.save(update_fields=["status"])
+    invalidate_tenant_cache(owner.id, owner.telegram_id)
 
 
 @transaction.atomic
@@ -393,16 +486,34 @@ def record_payment_service(
     payment: Payment,
     amount: Decimal,
     comment: str = "",
+    received_on: date | None = None,
+    paid_in: str = "",
 ) -> Payment:
     """
     Safely records a partial or full payment on a tenant contract installment, and one
-    PaymentEntry for every installment it credits.
+    PaymentEntry for every installment it credits. `received_on` is the day the money came, if
+    it is entered later; `paid_in` tells the sum in another currency and goes to the comment.
     """
     if payment.contract.owner_id != owner.id:
         raise ValidationError("Ushbu to'lov sizga tegishli emas.")
 
     if amount <= Decimal("0.00"):
         raise ValidationError("To'lov summasi 0 dan katta bo'lishi kerak.")
+
+    received_at = timezone.now()
+    today = timezone.localdate(received_at)
+    if received_on and received_on != today:
+        if received_on > today:
+            raise ValidationError("Pul olingan sana bugundan keyin bo'lmaydi.")
+        if received_on < payment.contract.start_date:
+            raise ValidationError(
+                "Pul olingan sana shartnoma boshlanishidan "
+                f"({payment.contract.start_date:%d.%m.%Y}) oldin bo'lmaydi."
+            )
+        hour = timezone.localtime(received_at).time()
+        received_at = timezone.make_aware(datetime.combine(received_on, hour))
+    max_comment = PaymentEntry._meta.get_field("comment").max_length
+    comment = " · ".join(filter(None, (paid_in, comment.strip())))[:max_comment]
 
     # Concurrent submissions must not overwrite each other
     _lock_contract(payment.contract_id)
@@ -441,7 +552,6 @@ def record_payment_service(
         )
 
     # Any excess over this installment is carried forward to the following months.
-    now = timezone.now()
     left = amount
     entries = []
     for p in open_payments:
@@ -453,19 +563,18 @@ def record_payment_service(
         p.status = (
             Payment.Status.PAID if p.paid_amount >= p.expected_amount else Payment.Status.PARTIAL
         )
-        p.paid_at = now
+        p.paid_at = received_at
         if p.pk == payment.pk and comment:
-            p.comment = comment.strip()
+            p.comment = comment
         p.save(update_fields=["paid_amount", "status", "paid_at", "comment"])
         if share:
             entries.append(
-                PaymentEntry(payment=p, amount=share, received_at=now, comment=comment.strip())
+                PaymentEntry(payment=p, amount=share, received_at=received_at, comment=comment)
             )
     PaymentEntry.objects.bulk_create(entries)
 
     # A promise that is still ahead is about the whole debt: when this payment closes the
     # installment it was noted on, it stays with the next overdue one.
-    today = timezone.localdate()
     promised = open_payments[0].promised_date
     rest = next((p for p in open_payments if p.status != Payment.Status.PAID), None)
     if (
@@ -481,7 +590,10 @@ def record_payment_service(
     payment = open_payments[0]
     invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
 
-    queue_after_commit(send_payment_receipt_notification_task, payment.id, str(amount))
+    receipt = [payment.id, str(amount)]
+    if paid_in or timezone.localdate(received_at) != today:
+        receipt += [timezone.localdate(received_at).isoformat(), paid_in]
+    queue_after_commit(send_payment_receipt_notification_task, *receipt)
     return payment
 
 

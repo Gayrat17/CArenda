@@ -1,4 +1,5 @@
 import re
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.utils import timezone
@@ -380,33 +381,8 @@ class CarCreateUpdateSerializer(serializers.ModelSerializer):
         return value
 
 
-class CalculateContractSerializer(serializers.Serializer):
-    car_price = serializers.DecimalField(
-        max_digits=12, decimal_places=2, min_value=Decimal("0.01")
-    )
-    initial_payment = serializers.DecimalField(
-        max_digits=12, decimal_places=2, default=Decimal("0.00"), min_value=Decimal("0.00")
-    )
-    annual_percent = serializers.DecimalField(
-        max_digits=5, decimal_places=2, required=False, allow_null=True, min_value=Decimal("0.00")
-    )
-    months_count = serializers.IntegerField(min_value=1)
-
-
-class ContractCreateSerializer(serializers.Serializer):
-    car_id = serializers.IntegerField(required=False, allow_null=True)
-    car_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
-    plate_number = serializers.CharField(max_length=30, required=False, allow_blank=True)
-    car_year = serializers.IntegerField(required=False, allow_null=True)
-    car_notes = serializers.CharField(
-        max_length=1000, required=False, allow_blank=True, default=""
-    )
-    driver_id = serializers.IntegerField(required=False, allow_null=True)
-    driver_full_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
-    driver_phone = serializers.CharField(max_length=25, required=False, allow_blank=True)
-    driver_secondary_phone = serializers.CharField(
-        max_length=150, required=False, allow_blank=True, default=""
-    )
+class ContractTermsSerializer(serializers.Serializer):
+    """What the payment schedule is made from."""
 
     car_price = serializers.DecimalField(
         max_digits=12, decimal_places=2, min_value=Decimal("0.01")
@@ -420,6 +396,41 @@ class ContractCreateSerializer(serializers.Serializer):
     months_count = serializers.IntegerField(min_value=1)
     payment_day = serializers.IntegerField(min_value=1, max_value=31)
     start_date = serializers.DateField()
+
+    def validate_start_date(self, value):
+        """A year typed by hand is easy to get wrong ("0026")."""
+        if not date(2000, 1, 1) <= value <= timezone.localdate() + timedelta(days=366):
+            raise serializers.ValidationError("Boshlanish sanasi noto'g'ri, yilini tekshiring.")
+        return value
+
+
+class CalculateContractSerializer(ContractTermsSerializer):
+    """The dates are optional: without them there is no schedule in the answer."""
+
+    payment_day = serializers.IntegerField(min_value=1, max_value=31, required=False)
+    start_date = serializers.DateField(required=False)
+
+
+class ContractUpdateSerializer(ContractTermsSerializer):
+    annual_percent = serializers.DecimalField(
+        max_digits=5, decimal_places=2, min_value=Decimal("0.00")
+    )
+
+
+class ContractCreateSerializer(ContractTermsSerializer):
+    car_id = serializers.IntegerField(required=False, allow_null=True)
+    car_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    plate_number = serializers.CharField(max_length=30, required=False, allow_blank=True)
+    car_year = serializers.IntegerField(required=False, allow_null=True)
+    car_notes = serializers.CharField(
+        max_length=1000, required=False, allow_blank=True, default=""
+    )
+    driver_id = serializers.IntegerField(required=False, allow_null=True)
+    driver_full_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    driver_phone = serializers.CharField(max_length=25, required=False, allow_blank=True)
+    driver_secondary_phone = serializers.CharField(
+        max_length=150, required=False, allow_blank=True, default=""
+    )
 
     def validate_phone(self, value):
         return validate_phone(value)
@@ -478,10 +489,34 @@ ContractSerializer = ContractCreateSerializer
 CarSerializer = CarCreateUpdateSerializer
 
 
+def _grouped(value: Decimal) -> str:
+    """12650.00 -> "12 650", with spaces at which a line does not break."""
+    return f"{value:,}".removesuffix(".00").replace(",", "\u00a0")
+
+
 class RecordPaymentSerializer(serializers.Serializer):
     amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
     comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
     promised_date = serializers.DateField(required=False, allow_null=True)
+    received_on = serializers.DateField(required=False, allow_null=True)
+    # Money that came in so'm: `amount` is what it makes at this rate
+    amount_uzs = serializers.DecimalField(
+        max_digits=14, decimal_places=0, required=False, min_value=Decimal(1)
+    )
+    exchange_rate = serializers.DecimalField(
+        max_digits=9, decimal_places=2, required=False, min_value=Decimal(1)
+    )
+
+    def validate(self, data):
+        uzs, rate = data.get("amount_uzs"), data.get("exchange_rate")
+        if (uzs is None) != (rate is None):
+            raise serializers.ValidationError("So'mdagi summa va kurs birga yuborilishi kerak.")
+        if uzs is None:
+            return data
+        if abs(uzs / rate - data["amount"]) > Decimal("0.01"):
+            raise serializers.ValidationError("So'mdagi summa, kurs va dollar mos kelmadi.")
+        data["paid_in"] = f"{_grouped(uzs)} so'm, kurs {_grouped(rate)}"
+        return data
 
 
 class PromisedDateSerializer(serializers.Serializer):
