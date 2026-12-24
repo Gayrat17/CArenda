@@ -9,8 +9,15 @@ import { Button } from "@/components/ui/Button";
 import { cx } from "@/lib/cx";
 import { formatDate, formatUSD, sumMoney } from "@/lib/utils";
 
+interface NextPaymentProps {
+  payments: Payment[];
+  onPay: (payment: Payment) => void;
+  /** Ends a contract that is paid in full. */
+  onFinish: () => void;
+}
+
 /** The oldest month that can take a payment, with the button for it. */
-export function NextPayment({ payments, onPay }: { payments: Payment[]; onPay: (payment: Payment) => void }) {
+export function NextPayment({ payments, onPay, onFinish }: NextPaymentProps) {
   // A month is locked while any earlier one is not yet paid
   const next = [...payments]
     .sort((a, b) => a.month_number - b.month_number)
@@ -23,10 +30,16 @@ export function NextPayment({ payments, onPay }: { payments: Payment[]; onPay: (
   if (!next) {
     if (payments.length === 0 || payments.some(isOpen)) return null;
     return (
-      <p className="mt-5 flex items-center gap-2 rounded-control bg-paid-soft p-3.5 font-semibold text-paid">
-        <CheckCircle2 className="size-5 shrink-0" aria-hidden="true" />
-        Barcha oylar to&apos;langan
-      </p>
+      <section className="mt-5 rounded-control bg-paid-soft p-3.5">
+        <p className="flex items-center gap-2 font-semibold text-paid">
+          <CheckCircle2 className="size-5 shrink-0" aria-hidden="true" />
+          Barcha oylar to&apos;langan
+        </p>
+        <p className="mt-1 text-sm">Shartnomani yakunlang: u tarif limitidagi joyni bo&apos;shatadi.</p>
+        <Button look="main" size="l" wide className="mt-3" onClick={onFinish}>
+          Shartnomani yakunlash
+        </Button>
+      </section>
     );
   }
 

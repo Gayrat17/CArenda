@@ -17,6 +17,7 @@ import { Loading, Skeleton } from "@/components/ui/Skeleton";
 import { StaleNotice } from "@/components/ui/StaleNotice";
 import type { PaymentTarget } from "./PaymentModal";
 import { CloseContractModal } from "./CloseContractModal";
+import { ContractActions } from "./ContractActions";
 import { ContractRenter } from "./ContractRenter";
 import { ContractTerms } from "./ContractTerms";
 import { NextPayment } from "./NextPayment";
@@ -196,11 +197,16 @@ export function CarDetailModal({
                   driver_name: activeContract.driver_name,
                 })
               }
+              onFinish={() => setCloseModalOpen(true)}
             />
             <ContractRenter contract={activeContract} inviteLink={inviteLink} onChanged={reloadAll} />
             <ScheduleSection payments={activeContract.payments} />
-            <PaymentHistory history={activeContract.payment_history ?? []} />
-
+            <PaymentHistory
+              contractId={activeContract.id}
+              history={activeContract.payment_history ?? []}
+              renterLinked={activeContract.driver_telegram_linked}
+              onChanged={reloadAll}
+            />
             <ContractTerms contract={activeContract} />
           </div>
         )}
@@ -225,9 +231,7 @@ export function CarDetailModal({
         )}
 
         {car && car.status === "rented" && activeContract && (
-          <Button look="danger" size="l" wide className="mt-5" onClick={() => setCloseModalOpen(true)}>
-            Shartnomani yopish
-          </Button>
+          <ContractActions contract={activeContract} onCloseContract={() => setCloseModalOpen(true)} />
         )}
 
         {car?.past_contracts && car.past_contracts.length > 0 && (
@@ -255,9 +259,8 @@ export function CarDetailModal({
       <Presence>
         {closeModalOpen && activeContract && car && (
           <CloseContractModal
-            contractId={activeContract.id}
+            contract={activeContract}
             carName={car.name}
-            driverName={activeContract.driver_name}
             onClose={() => setCloseModalOpen(false)}
             onSuccess={() => {
               fetchDetail();

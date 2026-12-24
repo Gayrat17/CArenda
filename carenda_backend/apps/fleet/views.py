@@ -732,6 +732,7 @@ class ContractListCreateAPIView(APIView):
         qs = (
             Contract.objects.filter(owner=owner)
             .select_related("car", "driver")
+            .prefetch_related("payments")
             .order_by("-created_at")
         )
 

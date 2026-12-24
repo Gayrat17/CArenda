@@ -180,8 +180,15 @@ class ContractSummarySerializer(serializers.ModelSerializer):
     car_year = serializers.IntegerField(source="car.year", read_only=True, default=None)
     car_notes = serializers.CharField(source="car.notes", read_only=True, default="")
 
+    cancelled_amount = serializers.SerializerMethodField()
+
     def get_driver_telegram_linked(self, obj: Contract) -> bool:
         return obj.driver.user_id is not None
+
+    def get_cancelled_amount(self, obj: Contract) -> str:
+        """The debt that closing the contract cancelled: "0.00" when everything was paid."""
+        cancelled = (p for p in obj.payments.all() if p.status == Payment.Status.CANCELLED)
+        return f"{sum((p.expected_amount - p.paid_amount for p in cancelled), Decimal(0)):.2f}"
 
     class Meta:
         model = Contract
@@ -212,6 +219,7 @@ class ContractSummarySerializer(serializers.ModelSerializer):
             "is_active",
             "closed_at",
             "close_note",
+            "cancelled_amount",
             "created_at",
         ]
 
@@ -332,6 +340,7 @@ class CarDetailSerializer(serializers.ModelSerializer):
         past = (
             obj.contracts.filter(is_active=False)
             .select_related("driver")
+            .prefetch_related("payments")
             .order_by("-closed_at")[:5]
         )
         return ContractSummarySerializer(past, many=True).data

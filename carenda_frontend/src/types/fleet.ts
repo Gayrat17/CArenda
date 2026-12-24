@@ -252,6 +252,8 @@ export interface ContractSummary {
   is_active: boolean;
   closed_at: string | null;
   close_note: string;
+  /** The debt that closing cancelled: "0.00" when the contract was paid in full. */
+  cancelled_amount: string;
   created_at: string;
 }
 
