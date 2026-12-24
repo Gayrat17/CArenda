@@ -9,7 +9,16 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from apps.bot.tasks import send_payment_receipt_notification_task
+from apps.bot.tasks import (
+    send_payment_cancelled_notification_task,
+    send_payment_receipt_notification_task,
+)
+from apps.fleet.history import (
+    ADMIN_COMMENT,
+    CANCEL_PREFIX,
+    cancellable_payment,
+    received_payments,
+)
 from apps.fleet.models import Car, Contract, Driver, Payment, PaymentEntry
 from apps.users.models import ArendatorTenant, User, UserSetting
 
@@ -45,6 +54,27 @@ def invalidate_tenant_cache(owner_id: int, telegram_id: int | None = None) -> No
     except Exception:
         # Cache is an optimisation: a failing backend must never break the write itself.
         logger.warning("Tenant cache invalidation failed for owner %s", owner_id, exc_info=True)
+
+
+def _lock_contract(contract_id: int) -> bool:
+    """
+    Changes of one contract's money wait for each other here, so none of them works with sums
+    that another one is changing. Returns whether the contract is still active.
+    """
+    contract = Contract.objects.select_for_update().filter(pk=contract_id).first()
+    return contract is not None and contract.is_active
+
+
+def _queue_after_commit(task, *args) -> None:
+    """Sends a bot message once the change is saved. A broker outage only skips the message."""
+
+    def dispatch():
+        try:
+            task.apply_async(args=args, retry=False)
+        except Exception:
+            logger.warning("Could not queue %s%s", task.name, args, exc_info=True)
+
+    transaction.on_commit(dispatch)
 
 
 @transaction.atomic
@@ -338,7 +368,8 @@ def record_payment_service(
     if amount <= Decimal("0.00"):
         raise ValidationError("To'lov summasi 0 dan katta bo'lishi kerak.")
 
-    # Lock this contract's open installments so concurrent submissions cannot overwrite each other.
+    # Concurrent submissions must not overwrite each other
+    _lock_contract(payment.contract_id)
     open_payments = list(
         Payment.objects.select_for_update()
         .filter(
@@ -414,22 +445,74 @@ def record_payment_service(
     payment = open_payments[0]
     invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
 
-    payment_id = payment.id
-    amount_str = str(amount)
-
-    def _safe_dispatch():
-        try:
-            send_payment_receipt_notification_task.apply_async(
-                args=(payment_id, amount_str),
-                retry=False,
-            )
-        except Exception:
-            # The payment is already committed; a broker outage only skips the receipt.
-            logger.warning("Could not queue the receipt for payment %s", payment_id, exc_info=True)
-
-    transaction.on_commit(_safe_dispatch)
-
+    _queue_after_commit(send_payment_receipt_notification_task, payment.id, str(amount))
     return payment
+
+
+@transaction.atomic
+def cancel_payment_service(*, owner: User, contract: Contract, payment_id: int) -> None:
+    """
+    Takes back the last payment of a contract, entered by mistake. `payment_id` is the id of its
+    row in the payment history. The months it covered are open again, and the history keeps it
+    as cancelled: the opposite entries stand at the same time, so the month in which it was
+    booked loses the money that was never received.
+    """
+    if contract.owner_id != owner.id:
+        raise ValidationError("Ushbu shartnoma sizga tegishli emas.")
+    if not _lock_contract(contract.pk):
+        raise ValidationError("Yopilgan shartnomadagi to'lovni bekor qilib bo'lmaydi.")
+
+    rows = received_payments(contract)
+    row = next((r for r in rows if r.id == payment_id), None)
+    if row is None:
+        raise ValidationError("To'lov topilmadi. Sahifani yangilab, qayta urinib ko'ring.")
+    if row.cancel_note:
+        raise ValidationError("Bu to'lov allaqachon bekor qilingan.")
+    if row is not cancellable_payment(contract, rows):
+        raise ValidationError(
+            "Faqat eng oxirgi, qo'lda kiritilgan to'lovni bekor qilish mumkin. Onlayn to'lov "
+            "va undan oldingilari bekor qilinmaydi."
+        )
+
+    kept = [e for r in rows if r is not row and not r.cancel_note for e in r.entries]
+    installments = contract.payments.select_for_update().in_bulk()
+    for entry in row.entries:
+        payment = installments[entry.payment_id]
+        payment.paid_amount -= entry.amount
+        payment.status = (
+            Payment.Status.PARTIAL
+            if payment.paid_amount > Decimal("0.00")
+            else Payment.Status.PENDING
+        )
+        # paid_at and comment belong to the last payment, which is now the one before
+        before = max(
+            (e for e in kept if e.payment_id == payment.pk), key=lambda e: e.pk, default=None
+        )
+        payment.paid_at = before.received_at if before else None
+        note, _, rest = payment.comment.partition(" | ")
+        if note and note == entry.comment:
+            payment.comment = rest or (before.comment if before else "")
+        payment.save(update_fields=["paid_amount", "status", "paid_at", "comment"])
+
+    cancel_note = f"{CANCEL_PREFIX}{timezone.localtime():%d.%m.%Y %H:%M}"
+    PaymentEntry.objects.bulk_create(
+        [
+            PaymentEntry(
+                payment_id=entry.payment_id,
+                amount=-entry.amount,
+                received_at=entry.received_at,
+                comment=cancel_note,
+            )
+            for entry in row.entries
+        ]
+    )
+    invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
+    _queue_after_commit(
+        send_payment_cancelled_notification_task,
+        contract.pk,
+        str(row.amount),
+        timezone.localdate(row.received_at).isoformat(),
+    )
 
 
 def sync_payment_entries(payment: Payment, *, paid_at_changed: bool = False) -> None:
@@ -447,7 +530,7 @@ def sync_payment_entries(payment: Payment, *, paid_at_changed: bool = False) -> 
             payment=payment,
             amount=diff,
             received_at=payment.paid_at or fallback,
-            comment="Admin panelda o'zgartirildi",
+            comment=ADMIN_COMMENT,
         )
     elif paid_at_changed and last and payment.paid_at:
         last.received_at = payment.paid_at
@@ -468,6 +551,7 @@ def set_promised_date_service(
     if payment.contract.owner_id != owner.id:
         raise ValidationError("Ushbu to'lov sizga tegishli emas.")
 
+    _lock_contract(payment.contract_id)
     payment = (
         Payment.objects.select_for_update(of=("self",))
         .select_related("contract")
@@ -507,8 +591,9 @@ def postpone_contract_payments_service(
     if payment.contract.owner_id != owner.id:
         raise ValidationError("Ushbu to'lov sizga tegishli emas.")
 
-    if not payment.contract.is_active:
+    if not _lock_contract(payment.contract_id):
         raise ValidationError("Yopilgan shartnoma to'lovlarini surib bo'lmaydi.")
+    payment.refresh_from_db()  # a second tap must see that the month is already postponed
 
     if payment.status in (Payment.Status.PAID, Payment.Status.CANCELLED):
         raise ValidationError(
@@ -606,7 +691,7 @@ def close_contract_service(
     if contract.owner_id != owner.id:
         raise ValidationError("Ushbu shartnoma sizga tegishli emas.")
 
-    if not contract.is_active:
+    if not _lock_contract(contract.pk):
         raise ValidationError("Shartnoma allaqachon yopilgan.")
 
     contract.payments.filter(status__in=Payment.OPEN_STATUSES).update(

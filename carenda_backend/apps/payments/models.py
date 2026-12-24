@@ -149,5 +149,10 @@ class Transaction(models.Model):
         return f"#{self.pk} {self.get_provider_display()} {self.amount} so'm ({self.state})"
 
     @property
+    def label(self) -> str:
+        """How the payment is named where it is credited, e.g. in the payment history."""
+        return f"{self.get_provider_display()} onlayn #{self.pk}"
+
+    @property
     def amount_tiyin(self) -> int:
         return self.amount * 100

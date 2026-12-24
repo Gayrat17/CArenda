@@ -4,7 +4,8 @@ from decimal import Decimal
 from django.utils import timezone
 from rest_framework import serializers
 
-from apps.fleet.models import Car, Contract, Driver, Payment, PaymentEntry
+from apps.fleet.history import cancellable_payment, received_payments
+from apps.fleet.models import Car, Contract, Driver, Payment
 from apps.users.models import ArendatorTenant
 
 UZBEK_PHONE_REGEX = re.compile(r"^\+998(90|91|93|94|95|97|98|99|33|50|55|71|77|78|88)\d{7}$")
@@ -204,27 +205,24 @@ class ContractDetailSerializer(ContractSummarySerializer):
     def get_payment_history(self, obj: Contract) -> list[dict]:
         """
         Every sum received on the contract, newest first. A payment that covered several months
-        has one entry per month, but it was received once, so it is one row here.
+        was received once, so it is one row here.
         """
-        entries = (
-            PaymentEntry.objects.filter(payment__contract=obj)
-            .select_related("payment")
-            .order_by("-received_at", "payment__month_number", "id")
-        )
-        rows: dict[tuple, list[PaymentEntry]] = {}
-        for entry in entries:
-            rows.setdefault((entry.received_at, entry.comment), []).append(entry)
+        rows = received_payments(obj)
+        cancellable = cancellable_payment(obj, rows)
         return [
             {
-                "received_at": timezone.localtime(received_at).isoformat(),
-                "amount": f"{sum(e.amount for e in parts):.2f}",
-                "comment": comment,
+                "id": row.id,
+                "received_at": timezone.localtime(row.received_at).isoformat(),
+                "amount": f"{row.amount:.2f}",
+                "comment": row.comment,
                 "months": [
                     {"month_number": e.payment.month_number, "amount": f"{e.amount:.2f}"}
-                    for e in parts
+                    for e in row.entries
                 ],
+                "cancel_note": row.cancel_note,
+                "can_cancel": row is cancellable,
             }
-            for (received_at, comment), parts in rows.items()
+            for row in rows
         ]
 
 
@@ -442,6 +440,10 @@ class RecordPaymentSerializer(serializers.Serializer):
 
 class PromisedDateSerializer(serializers.Serializer):
     promised_date = serializers.DateField(allow_null=True)
+
+
+class CancelPaymentSerializer(serializers.Serializer):
+    payment_id = serializers.IntegerField(min_value=1)
 
 
 class CloseContractSerializer(serializers.Serializer):

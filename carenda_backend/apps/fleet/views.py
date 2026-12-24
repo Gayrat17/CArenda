@@ -37,6 +37,7 @@ from apps.fleet.permissions import (
 )
 from apps.fleet.serializers import (
     CalculateContractSerializer,
+    CancelPaymentSerializer,
     CarCreateUpdateSerializer,
     CarDetailSerializer,
     CarListSerializer,
@@ -52,6 +53,7 @@ from apps.fleet.serializers import (
 from apps.fleet.services import (
     ContractLimitReached,
     calculate_contract_totals,
+    cancel_payment_service,
     close_contract_service,
     create_car_service,
     create_contract_service,
@@ -836,6 +838,35 @@ class ContractCloseAPIView(APIView):
             return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(ContractSummarySerializer(closed_contract).data)
+
+
+class ContractCancelPaymentAPIView(APIView):
+    """Takes back the last payment: POST {"payment_id": <id of its row in payment_history>}."""
+
+    permission_classes = [
+        IsAuthenticated,
+        IsOnboarded,
+        IsArendatorOnly,
+        IsActiveSubscriptionOrTrial,
+    ]
+    throttle_classes = [SensitiveActionThrottle]
+
+    def post(self, request, pk):
+        owner = request.user.tenant_owner
+        contract = get_object_or_404(
+            Contract.objects.select_related("car", "driver"), pk=pk, owner=owner
+        )
+        serializer = CancelPaymentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            cancel_payment_service(
+                owner=owner,
+                contract=contract,
+                payment_id=serializer.validated_data["payment_id"],
+            )
+        except DjangoValidationError as e:
+            return Response({"detail": e.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(ContractDetailSerializer(contract).data)
 
 
 class ContractReminderAPIView(APIView):

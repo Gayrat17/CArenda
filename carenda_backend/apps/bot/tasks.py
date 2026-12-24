@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from datetime import date
 from decimal import Decimal
 from html import escape as esc
 
@@ -58,74 +59,94 @@ def send_payment_notifications() -> int:
     return count
 
 
-@shared_task(name="apps.bot.tasks.send_payment_receipt_notification_task")
-def send_payment_receipt_notification_task(payment_id: int, amount_paid: str) -> bool:
-    """
-    Asynchronously delivers a receipt message to the driver (user) when a payment is recorded.
-    """
+def _send_to_renter(contract, text: str) -> bool:
+    """Writes to the contract's renter, if they have finished registration in the bot."""
     from apps.bot.handlers import get_client_miniapp_inline_keyboard
-    from apps.fleet.models import Payment
 
-    try:
-        payment = Payment.objects.select_related(
-            "contract",
-            "contract__car",
-            "contract__driver",
-            "contract__driver__user",
-            "contract__owner",
-        ).get(id=payment_id)
-    except Payment.DoesNotExist:
-        logger.warning(f"Payment {payment_id} not found for receipt notification.")
+    user = contract.driver.user
+    if not user or not user.telegram_id:
+        return False
+    if not user.is_onboarded or not (user.phone_number or user.phone):
+        logger.info("Renter %s has not completed onboarding; no message sent.", user.id)
         return False
 
-    driver = payment.contract.driver
-    driver_user = driver.user if driver else None
-    if not driver_user or not driver_user.telegram_id:
-        return False
-
-    # Only send receipt notification if driver has completed full onboarding and has phone
-    if not getattr(driver_user, "is_onboarded", False) or not (
-        getattr(driver_user, "phone_number", None) or getattr(driver_user, "phone", None)
-    ):
-        logger.info(
-            f"Driver user {driver_user.id} has not completed onboarding; skipping receipt alert."
+    async def send(bot: Bot) -> bool:
+        await bot.send_message(
+            chat_id=user.telegram_id,
+            text=text,
+            parse_mode="HTML",
+            reply_markup=get_client_miniapp_inline_keyboard(),
         )
-        return False
+        return True
 
-    bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", None)
-    if not bot_token or bot_token == "dev_bot_token_123456":
-        return False
+    return bool(_run_with_bot(send, f"message to the renter of contract {contract.pk}"))
 
-    car_name = esc(payment.contract.car.name)
-    plate_number = esc(payment.contract.car.plate_number)
-    owner_name = esc(payment.contract.owner.full_name or payment.contract.owner.username or "")
-    # The payment may have covered several months, so the whole contract's debt is named
-    owed = sum((p.remaining_amount for p in payment.contract.payments.all()), Decimal(0))
 
-    text = (
-        f"💳 <b>To'lov qabul qilindi!</b>\n\n🚗 Mashina: <b>{car_name} ({plate_number})</b>\n"
-        f"🏢 Arendator: <b>{owner_name}</b>\n"
-        f"💵 Qabul qilingan summa: <b>${Decimal(amount_paid):,.2f}</b>\n"
-        f"📅 Sana: <b>{payment.month_number}-oy to'lovi ({payment.due_date:%d.%m.%Y})</b>\n"
-        f"📊 Shartnoma bo'yicha qolgan qarz: <b>${owed:,.2f}</b>\n\n"
-        f"<i>To'lovlar jadvali bilan shaxsiy kabinetingizda tanishishingiz mumkin.</i>"
+def _contract_lines(contract) -> str:
+    owner = contract.owner
+    return (
+        f"🚗 Mashina: <b>{esc(contract.car.name)} ({esc(contract.car.plate_number)})</b>\n"
+        f"🏢 Arendator: <b>{esc(owner.full_name or owner.username or '')}</b>\n"
     )
 
-    async def _send():
-        bot = Bot(token=bot_token)
-        try:
-            await bot.send_message(
-                chat_id=driver_user.telegram_id,
-                text=text,
-                parse_mode="HTML",
-                reply_markup=get_client_miniapp_inline_keyboard(),
-            )
-            return True
-        finally:
-            await bot.session.close()
 
-    try:
-        return asyncio.run(_send())
-    except Exception:
-        logger.exception("Failed to send payment receipt notification for payment %s", payment_id)
+def _debt_line(contract) -> str:
+    """A payment may cover several months, so the whole contract's debt is named."""
+    owed = sum((p.remaining_amount for p in contract.payments.all()), Decimal(0))
+    return f"📊 Shartnoma bo'yicha qolgan qarz: <b>${owed:,.2f}</b>\n\n"
+
+
+@shared_task(name="apps.bot.tasks.send_payment_receipt_notification_task")
+def send_payment_receipt_notification_task(payment_id: int, amount_paid: str) -> bool:
+    """Receipt to the renter when a payment is recorded."""
+    from apps.fleet.models import Payment
+
+    payment = (
+        Payment.objects.select_related(
+            "contract__car", "contract__driver__user", "contract__owner"
+        )
+        .filter(pk=payment_id)
+        .first()
+    )
+    if payment is None:
+        logger.warning("Payment %s not found for its receipt.", payment_id)
         return False
+
+    contract = payment.contract
+    return _send_to_renter(
+        contract,
+        "💳 <b>To'lov qabul qilindi!</b>\n\n"
+        f"{_contract_lines(contract)}"
+        f"💵 Qabul qilingan summa: <b>${Decimal(amount_paid):,.2f}</b>\n"
+        f"📅 Sana: <b>{payment.month_number}-oy to'lovi ({payment.due_date:%d.%m.%Y})</b>\n"
+        f"{_debt_line(contract)}"
+        "<i>To'lovlar jadvali bilan shaxsiy kabinetingizda tanishishingiz mumkin.</i>",
+    )
+
+
+@shared_task(name="apps.bot.tasks.send_payment_cancelled_notification_task")
+def send_payment_cancelled_notification_task(
+    contract_id: int, amount: str, received_on: str
+) -> bool:
+    """Tells the renter that the arendator has taken back a payment entered by mistake."""
+    from apps.fleet.models import Contract
+
+    contract = (
+        Contract.objects.select_related("car", "driver__user", "owner")
+        .filter(pk=contract_id)
+        .first()
+    )
+    if contract is None:
+        logger.warning("Contract %s not found for a cancelled payment.", contract_id)
+        return False
+
+    return _send_to_renter(
+        contract,
+        "↩️ <b>To'lov yozuvi bekor qilindi</b>\n\n"
+        f"{_contract_lines(contract)}"
+        f"💵 Summa: <b>${Decimal(amount):,.2f}</b> "
+        f"({date.fromisoformat(received_on):%d.%m.%Y} dagi to'lov)\n"
+        f"{_debt_line(contract)}"
+        "<i>Arendator bu to'lovni xato kiritgan deb belgiladi. Savolingiz bo'lsa, u bilan "
+        "bog'laning.</i>",
+    )

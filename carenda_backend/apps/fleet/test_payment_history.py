@@ -389,11 +389,15 @@ class ContractWindowTests(HistoryTestCase):
         return self.api(user or self.owner).get(f"/api/v1/cars/{self.contract.car_id}/")
 
     def history(self):
+        """Without what belongs to cancelling, see test_cancel_payment."""
         response = self.detail()
         self.assertEqual(response.status_code, 200, response.content)
         history = response.json()["active_contract"]["payment_history"]
         contract = self.api(self.owner).get(f"/api/v1/contracts/{self.contract.pk}/").json()
         self.assertEqual(contract["payment_history"], history)
+        for row in history:
+            for key in ("id", "cancel_note", "can_cancel"):
+                del row[key]
         return history
 
     def test_one_row_per_received_payment_newest_first(self):

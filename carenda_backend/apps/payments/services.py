@@ -228,7 +228,6 @@ def fulfill(tx: Transaction) -> Transaction:
     if tx.state == Transaction.State.CANCELLED:
         raise OrderNotPayable("Buyurtma bekor qilingan.")
 
-    label = f"{tx.get_provider_display()} onlayn #{tx.pk}"
     if tx.purpose == Transaction.Purpose.RENT:
         installment = Payment.objects.select_related("contract", "contract__owner").get(
             pk=tx.installment_id
@@ -238,7 +237,7 @@ def fulfill(tx: Transaction) -> Transaction:
                 owner=installment.contract.owner,
                 payment=installment,
                 amount=tx.usd_amount,
-                comment=label,
+                comment=tx.label,
             )
         except ValidationError as exc:
             raise OrderNotPayable(" ".join(exc.messages)) from exc
@@ -247,8 +246,8 @@ def fulfill(tx: Transaction) -> Transaction:
             user=tx.user,
             amount=tx.amount,
             status=SubscriptionRequest.Status.APPROVED,
-            note=label,
-            admin_note=f"Avtomatik tasdiqlandi: {label}",
+            note=tx.label,
+            admin_note=f"Avtomatik tasdiqlandi: {tx.label}",
             reviewed_at=timezone.now(),
         )
         grant_arendator_subscription(user=tx.user, days=SUBSCRIPTION_DAYS, notify=False)

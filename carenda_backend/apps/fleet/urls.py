@@ -7,6 +7,7 @@ from apps.fleet.views import (
     ClientContractExcelExportAPIView,
     ClientDashboardAPIView,
     ContractCalculateAPIView,
+    ContractCancelPaymentAPIView,
     ContractCloseAPIView,
     ContractDetailAPIView,
     ContractExcelExportAPIView,
@@ -49,6 +50,11 @@ urlpatterns = [
     path("contracts/", ContractListCreateAPIView.as_view(), name="fleet-contracts-list-create"),
     path("contracts/<int:pk>/", ContractDetailAPIView.as_view(), name="fleet-contract-detail"),
     path("contracts/<int:pk>/close/", ContractCloseAPIView.as_view(), name="fleet-contract-close"),
+    path(
+        "contracts/<int:pk>/cancel-payment/",
+        ContractCancelPaymentAPIView.as_view(),
+        name="fleet-contract-cancel-payment",
+    ),
     path(
         "contracts/<int:pk>/reminder/",
         ContractReminderAPIView.as_view(),
