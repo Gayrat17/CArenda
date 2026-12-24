@@ -35,6 +35,7 @@ from apps.fleet.permissions import (
     IsIjarachiOnly,
     IsOnboarded,
 )
+from apps.fleet.reports import get_month_report
 from apps.fleet.serializers import (
     CalculateContractSerializer,
     CancelPaymentSerializer,
@@ -470,6 +471,29 @@ class DashboardAPIView(APIView):
         owner = request.user.tenant_owner
         data = get_dashboard_data_for_owner(owner)
         return Response(data)
+
+
+class MonthReportAPIView(APIView):
+    """GET /api/v1/reports/monthly/?month=YYYY-MM, the current month when none is given."""
+
+    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly]
+
+    def get(self, request):
+        today = timezone.localdate()
+        value = request.query_params.get("month")
+        month = today
+        if value is not None:
+            try:
+                if not re.fullmatch(r"[0-9]{4}-[0-9]{2}", value):
+                    raise ValueError
+                month = date(int(value[:4]), int(value[5:]), 1)
+            except ValueError:
+                month = None
+        if month is None or month > today:
+            return Response(
+                {"detail": "Oy noto'g'ri ko'rsatilgan."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        return Response(get_month_report(request.user.tenant_owner, month))
 
 
 class CarListCreateAPIView(APIView):

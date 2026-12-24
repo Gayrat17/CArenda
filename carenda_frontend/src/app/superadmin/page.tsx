@@ -6,6 +6,7 @@ import {
   ApiError,
   approveSuperadminRequest,
   getSuperadminArendators,
+  getSuperadminIncome,
   getSuperadminRequests,
   rejectSuperadminRequest,
   triggerNotifications,
@@ -13,19 +14,22 @@ import {
 import { notify } from "@/lib/notify";
 import { useAction } from "@/lib/useAction";
 import { useRefreshOnReturn } from "@/lib/useRefreshOnReturn";
-import { cleanPhoneNumber, formatDateTime, formatSum, showPhone } from "@/lib/utils";
-import { SubscriptionRequest, SuperadminKpi } from "@/types/subscription";
+import { cleanPhoneNumber, formatDateTime, formatMonth, formatSum, showPhone } from "@/lib/utils";
+import { SubscriptionIncome, SubscriptionRequest, SuperadminKpi } from "@/types/subscription";
+import { Badge } from "@/components/ui/Badge";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { ConfirmSheet } from "@/components/ui/ConfirmSheet";
 import { Fact, Facts } from "@/components/ui/Facts";
 import { Field, Textarea } from "@/components/ui/Field";
 import { LoadError } from "@/components/ui/LoadError";
+import { Meter } from "@/components/ui/Meter";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Presence } from "@/components/ui/Presence";
 import { RefreshButton } from "@/components/ui/RefreshButton";
 import { Loading, Skeleton } from "@/components/ui/Skeleton";
 import { StaleNotice } from "@/components/ui/StaleNotice";
+import { Tabs } from "@/components/ui/Tabs";
 
 type OpenWindow = { type: "approve" | "reject"; request: SubscriptionRequest } | { type: "remind" };
 
@@ -160,10 +164,126 @@ function RemindersWindow({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Requests that have been decided. Mounted while its tab is open. */
+function ReviewedList({ reloadOn }: { reloadOn: unknown }) {
+  const [reviewed, setReviewed] = useState<SubscriptionRequest[] | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [shown, setShown] = useState(5);
+
+  const load = useCallback(
+    () =>
+      void getSuperadminRequests("reviewed")
+        .then((rows) => {
+          setReviewed(rows);
+          setLoadError(null);
+        })
+        .catch(setLoadError)
+        .finally(() => setRetrying(false)),
+    []
+  );
+
+  // Again whenever the page reloads its own data
+  useEffect(load, [load, reloadOn]);
+
+  const retry = () => {
+    setRetrying(true);
+    load();
+  };
+
+  if (!reviewed) {
+    return loadError !== null ? (
+      <LoadError error={loadError} onRetry={retry} busy={retrying} />
+    ) : (
+      <Loading>
+        <Skeleton className="h-24" />
+        <Skeleton className="h-24" />
+      </Loading>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {loadError !== null && <StaleNotice error={loadError} onRetry={retry} busy={retrying} />}
+      {reviewed.length === 0 ? (
+        <Card className="p-4">
+          <p className="text-[15px] leading-snug">Hali ko&apos;rilgan so&apos;rov yo&apos;q</p>
+        </Card>
+      ) : (
+        reviewed.slice(0, shown).map((request) => (
+          <Card key={request.id} className="p-4">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="min-w-0 text-[15px] leading-snug font-bold break-words capitalize">
+                {requesterName(request)}
+              </h3>
+              <Badge tone={request.status === "approved" ? "paid" : "debt"}>
+                {request.status === "approved" ? "Tasdiqlangan" : "Rad etilgan"}
+              </Badge>
+            </div>
+            <p className="num mt-1 text-sm text-mute">
+              <b className="text-ink">{formatSum(request.amount)} so&apos;m</b> ·{" "}
+              {formatDateTime(request.reviewed_at ?? request.created_at)}
+            </p>
+            {request.admin_note && (
+              <p className="mt-2 rounded-control bg-soft px-3.5 py-2.5 text-sm leading-snug break-words">
+                {request.admin_note}
+              </p>
+            )}
+          </Card>
+        ))
+      )}
+      {reviewed.length > shown && (
+        <Button look="ghost" wide onClick={() => setShown(shown + 5)}>
+          Yana ko&apos;rsatish
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function IncomeSection({ income }: { income: SubscriptionIncome }) {
+  const current = income.months[0];
+  const recent = income.months.slice(0, 6);
+  const biggest = Math.max(...recent.map((month) => month.amount));
+
+  return (
+    <section>
+      <h2 className="mb-2.5 px-0.5 text-[17px] font-bold">Obunalardan tushum</h2>
+      <Card className="p-4">
+        {income.count === 0 ? (
+          <p className="text-[15px] leading-snug text-mute">Hali tushum yo&apos;q</p>
+        ) : (
+          <>
+            <p className="text-sm text-mute">Shu oy</p>
+            <p className="num text-[34px] leading-[1.15] font-bold tracking-[-.02em]">
+              {formatSum(current.amount)} so&apos;m
+            </p>
+            <p className="num mb-3 text-sm text-mute">{current.count} ta to&apos;lov</p>
+            <ul className="space-y-2.5 border-t border-line pt-3">
+              {recent.map((month) => (
+                <li key={month.month} className="grid grid-cols-[6.75rem_1fr_auto] items-center gap-2 text-sm">
+                  <span className="num text-mute">{formatMonth(month.month)}</span>
+                  <Meter part={biggest > 0 ? month.amount / biggest : 0} />
+                  <span className="num min-w-[5.5rem] text-right font-semibold">{formatSum(month.amount)}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="num mt-3 border-t border-line pt-3 text-[15px] font-semibold">
+              Jami: {formatSum(income.total)} so&apos;m ({income.count} ta)
+            </p>
+          </>
+        )}
+      </Card>
+    </section>
+  );
+}
+
 export default function SuperadminHomePage() {
   // null until the first successful load: zeros would look like real figures.
   const [kpi, setKpi] = useState<SuperadminKpi | null>(null);
   const [requests, setRequests] = useState<SubscriptionRequest[]>([]);
+  const [income, setIncome] = useState<SubscriptionIncome | null>(null);
+  const [requestsTab, setRequestsTab] = useState<"pending" | "reviewed">("pending");
   const [loadError, setLoadError] = useState<unknown>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [openWindow, setOpenWindow] = useState<OpenWindow | null>(null);
@@ -171,9 +291,14 @@ export default function SuperadminHomePage() {
   // Promise chain (not async/await) so every setState runs in a callback.
   const load = useCallback(
     () =>
-      void Promise.all([getSuperadminArendators({ forceRefresh: true }), getSuperadminRequests("pending")])
-        .then(([lessors, pending]) => {
-          if (!lessors?.kpi || !pending) throw new Error("Server bo'sh javob qaytardi.");
+      void Promise.all([
+        getSuperadminArendators({ forceRefresh: true }),
+        getSuperadminRequests("pending"),
+        getSuperadminIncome(),
+      ])
+        .then(([lessors, pending, received]) => {
+          if (!lessors?.kpi || !pending || !received?.months) throw new Error("Server bo'sh javob qaytardi.");
+          setIncome(received);
           setKpi(lessors.kpi);
           setRequests(pending);
           setLoadError(null);
@@ -200,7 +325,7 @@ export default function SuperadminHomePage() {
         action={<RefreshButton busy={refreshing} onClick={refresh} />}
       />
 
-      {!kpi ? (
+      {!kpi || !income ? (
         loadError !== null ? (
           <LoadError error={loadError} onRetry={refresh} busy={refreshing} />
         ) : (
@@ -215,10 +340,20 @@ export default function SuperadminHomePage() {
           {loadError !== null && <StaleNotice error={loadError} onRetry={refresh} busy={refreshing} />}
 
           <section>
-            <h2 className="mb-2.5 px-0.5 text-[17px] font-bold">
-              To&apos;lov so&apos;rovlari{requests.length > 0 && <span className="num text-mute"> {requests.length}</span>}
-            </h2>
-            {requests.length === 0 ? (
+            <h2 className="mb-2.5 px-0.5 text-[17px] font-bold">To&apos;lov so&apos;rovlari</h2>
+            <Tabs
+              label="So'rovlar"
+              value={requestsTab}
+              onChange={setRequestsTab}
+              items={[
+                { id: "pending", label: "Kutilmoqda", count: requests.length },
+                { id: "reviewed", label: "Ko'rilgan" },
+              ]}
+              className="mb-3"
+            />
+            {requestsTab === "reviewed" ? (
+              <ReviewedList reloadOn={requests} />
+            ) : requests.length === 0 ? (
               <Card className="flex items-center gap-3 p-4">
                 <CheckCircle2 className="size-6 shrink-0 text-paid" aria-hidden="true" />
                 <p className="text-[15px] leading-snug">Barcha so&apos;rovlar ko&apos;rib chiqilgan</p>
@@ -236,6 +371,8 @@ export default function SuperadminHomePage() {
               </div>
             )}
           </section>
+
+          <IncomeSection income={income} />
 
           <section>
             <h2 className="mb-2.5 px-0.5 text-[17px] font-bold">Umumiy holat</h2>

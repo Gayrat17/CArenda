@@ -1,6 +1,6 @@
 """Payment requests for a subscription and what the superadmin does with them."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest import mock
 
 from asgiref.sync import async_to_sync
@@ -267,3 +267,94 @@ class RequestAdminTests(SubscriptionReviewTests):
         self.request.refresh_from_db()
         self.assertEqual(self.request.status, SubscriptionRequest.Status.APPROVED)
         self.assertGreater(self.expiry(), timezone.now() + timedelta(days=30))
+
+
+class IncomeTests(SubscriptionReviewTests):
+    """Money from subscriptions and the list of decided requests."""
+
+    NOW = datetime(2026, 12, 24, 12)
+
+    def decided(self, moment, status=SubscriptionRequest.Status.APPROVED, amount=150_000):
+        return SubscriptionRequest.objects.create(
+            user=self.arendator,
+            amount=amount,
+            status=status,
+            reviewed_at=timezone.make_aware(moment) if moment else None,
+        )
+
+    def income(self):
+        with mock.patch("django.utils.timezone.now", return_value=timezone.make_aware(self.NOW)):
+            response = self.api.get(reverse("superadmin-income"))
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def test_by_month_in_tashkent_with_an_empty_month_between(self):
+        self.decided(datetime(2026, 12, 1, 0, 30))  # still November in UTC
+        self.decided(datetime(2026, 12, 20), amount=300_000)
+        self.decided(datetime(2026, 10, 5))
+        self.decided(datetime(2026, 11, 5), status=SubscriptionRequest.Status.REJECTED)
+
+        self.assertEqual(
+            self.income(),
+            {
+                "total": 600_000,
+                "count": 3,
+                "months": [
+                    {"month": "2026-12", "amount": 450_000, "count": 2},
+                    {"month": "2026-11", "amount": 0, "count": 0},
+                    {"month": "2026-10", "amount": 150_000, "count": 1},
+                ],
+            },
+        )
+
+    def test_nothing_yet_is_an_empty_current_month(self):
+        self.assertEqual(
+            self.income(),
+            {"total": 0, "count": 0, "months": [{"month": "2026-12", "amount": 0, "count": 0}]},
+        )
+
+    def test_twelve_months_at_most_while_the_total_is_for_all_time(self):
+        self.decided(datetime(2024, 3, 5))
+
+        data = self.income()
+
+        self.assertEqual((data["total"], data["count"]), (150_000, 1))
+        self.assertEqual(len(data["months"]), 12)
+        self.assertEqual(data["months"][-1]["month"], "2026-01")
+
+    def test_without_a_review_time_the_request_time_counts(self):
+        SubscriptionRequest.objects.filter(pk=self.decided(None).pk).update(
+            created_at=timezone.make_aware(datetime(2026, 11, 15))
+        )
+
+        self.assertEqual(
+            self.income()["months"][1], {"month": "2026-11", "amount": 150_000, "count": 1}
+        )
+
+    def test_only_for_a_superadmin(self):
+        self.api.force_authenticate(self.arendator)
+
+        self.assertEqual(self.api.get(reverse("superadmin-income")).status_code, 403)
+        self.assertIn(APIClient().get(reverse("superadmin-income")).status_code, (401, 403))
+
+    def test_reviewed_lists_decided_requests_newest_decision_first(self):
+        old = self.decided(datetime(2026, 10, 1))
+        new = self.decided(datetime(2026, 12, 1), status=SubscriptionRequest.Status.REJECTED)
+
+        def ids(state):
+            response = self.api.get(reverse("superadmin-requests"), {"status": state})
+            return [row["id"] for row in response.json()]
+
+        self.assertEqual(ids("reviewed"), [new.id, old.id])
+        self.assertEqual(ids("pending"), [self.request.id])
+        self.assertEqual(ids("approved"), [old.id])
+
+    def test_reviewed_stops_at_a_hundred(self):
+        SubscriptionRequest.objects.bulk_create(
+            SubscriptionRequest(user=self.arendator, status="approved", reviewed_at=timezone.now())
+            for _ in range(101)
+        )
+
+        response = self.api.get(reverse("superadmin-requests"), {"status": "reviewed"})
+
+        self.assertEqual(len(response.json()), 100)

@@ -6,7 +6,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from apps.fleet.models import Car, Contract, Payment
+from apps.fleet.models import Car, Contract, Payment, PaymentEntry
 from apps.users.models import User
 
 DATE_FORMAT = "DD.MM.YYYY"
@@ -26,11 +26,86 @@ def _neutralize_formulas(wb: Workbook) -> None:
                     cell.data_type = "s"
 
 
+def _style_table(ws, header_fill, header_font, *, money=(), percent=(), center=(), dates=()):
+    """The look of a sheet with a header row. The arguments are column numbers, from 0."""
+    data_font = Font(name="Calibri", size=10)
+    border_thin = Side(border_style="thin", color="CBD5E1")
+    cell_border = Border(top=border_thin, left=border_thin, right=border_thin, bottom=border_thin)
+    align_center = Alignment(horizontal="center", vertical="center")
+    align_left = Alignment(horizontal="left", vertical="center")
+    align_right = Alignment(horizontal="right", vertical="center")
+
+    for cell in ws[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = align_center
+
+    for row in ws.iter_rows(min_row=2):
+        for idx, cell in enumerate(row):
+            cell.font = data_font
+            cell.border = cell_border
+            if idx in money:
+                cell.alignment = align_right
+                cell.number_format = "$#,##0.00"
+            elif idx in percent:
+                cell.alignment = align_right
+                cell.number_format = "0.00%"
+            elif idx in center:
+                cell.alignment = align_center
+                if idx in dates:
+                    cell.number_format = DATE_FORMAT
+            else:
+                cell.alignment = align_left
+
+    # Auto-adjust column widths
+    for col in ws.columns:
+        max_len = max(len(str(cell.value or "")) for cell in col)
+        col_letter = get_column_letter(col[0].column)
+        ws.column_dimensions[col_letter].width = max(max_len + 4, 12)
+
+
+def _received_payments(owner: User) -> list[tuple]:
+    """
+    (local day, contract, months, amount, comment) for every sum received, newest first. As in
+    the contract window, a payment that covered several months is one row; an initial payment
+    is a row of its own. Together they are the home page's "collected" figure.
+    """
+    entries = (
+        PaymentEntry.objects.filter(payment__contract__owner=owner)
+        .select_related("payment__contract__car", "payment__contract__driver")
+        .order_by("-received_at", "payment__contract_id", "payment__month_number", "id")
+    )
+    payments: dict[tuple, list[PaymentEntry]] = {}
+    for entry in entries:
+        key = (entry.payment.contract_id, entry.received_at, entry.comment)
+        payments.setdefault(key, []).append(entry)
+
+    rows = [
+        (
+            timezone.localtime(received_at).date(),
+            parts[0].payment.contract,
+            ", ".join(f"{e.payment.month_number}-oy" for e in parts),
+            sum(e.amount for e in parts),
+            comment,
+        )
+        for (_, received_at, comment), parts in payments.items()
+    ]
+    signed = (
+        Contract.objects.filter(owner=owner, initial_payment__gt=0)
+        .select_related("car", "driver")
+        .order_by("-start_date", "-id")
+    )
+    rows += [(c.start_date, c, "Boshlang'ich to'lov", c.initial_payment, "") for c in signed]
+    # A stable sort: within a day the installments stay in the order of the hour
+    return sorted(rows, key=lambda row: row[0], reverse=True)
+
+
 def generate_tenant_excel_report(owner: User) -> bytes:
     """
     Generates a multi-sheet Excel spreadsheet in memory containing:
     1. Cars and Contracts summary (Mashinalar va Shartnomalar)
     2. Detailed monthly payment schedule (To'lovlar Jadvali)
+    3. Every sum received, newest first (To'lovlar tarixi)
     """
     wb = Workbook()
 
@@ -39,12 +114,6 @@ def generate_tenant_excel_report(owner: User) -> bytes:
         start_color="1E3A8A", end_color="1E3A8A", fill_type="solid"
     )  # Dark Blue
     header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
-    data_font = Font(name="Calibri", size=10)
-    border_thin = Side(border_style="thin", color="CBD5E1")
-    cell_border = Border(top=border_thin, left=border_thin, right=border_thin, bottom=border_thin)
-    align_center = Alignment(horizontal="center", vertical="center")
-    align_left = Alignment(horizontal="left", vertical="center")
-    align_right = Alignment(horizontal="right", vertical="center")
 
     # ==========================================
     # Sheet 1: Mashinalar va Shartnomalar
@@ -102,35 +171,15 @@ def generate_tenant_excel_report(owner: User) -> bytes:
         ]
         ws1.append(row)
 
-    # Style Sheet 1
-    for cell in ws1[1]:
-        cell.fill = header_fill
-        cell.font = header_font
-        cell.alignment = align_center
-
-    for row in ws1.iter_rows(min_row=2):
-        for idx, cell in enumerate(row):
-            cell.font = data_font
-            cell.border = cell_border
-            # Number / currency columns (5..10)
-            if idx in (5, 6, 7, 9, 10):
-                cell.alignment = align_right
-                cell.number_format = "$#,##0.00"
-            elif idx == 8:
-                cell.alignment = align_right
-                cell.number_format = "0.00%"
-            elif idx in (1, 2, 11):
-                cell.alignment = align_center
-                if idx == 11:
-                    cell.number_format = DATE_FORMAT
-            else:
-                cell.alignment = align_left
-
-    # Auto-adjust column widths for Sheet 1
-    for col in ws1.columns:
-        max_len = max(len(str(cell.value or "")) for cell in col)
-        col_letter = get_column_letter(col[0].column)
-        ws1.column_dimensions[col_letter].width = max(max_len + 4, 12)
+    _style_table(
+        ws1,
+        header_fill,
+        header_font,
+        money=(5, 6, 7, 9, 10),
+        percent=(8,),
+        center=(1, 2, 11),
+        dates=(11,),
+    )
 
     # ==========================================
     # Sheet 2: To'lovlar Jadvali
@@ -180,30 +229,33 @@ def generate_tenant_excel_report(owner: User) -> bytes:
         ]
         ws2.append(row2)
 
-    # Style Sheet 2
-    for cell in ws2[1]:
-        cell.fill = header_fill
-        cell.font = header_font
-        cell.alignment = align_center
+    _style_table(ws2, header_fill, header_font, money=(5, 6, 7), center=(1, 3, 4, 8), dates=(4,))
 
-    for row in ws2.iter_rows(min_row=2):
-        for idx, cell in enumerate(row):
-            cell.font = data_font
-            cell.border = cell_border
-            if idx in (5, 6, 7):
-                cell.alignment = align_right
-                cell.number_format = "$#,##0.00"
-            elif idx in (1, 3, 4, 8):
-                cell.alignment = align_center
-                if idx == 4:
-                    cell.number_format = DATE_FORMAT
-            else:
-                cell.alignment = align_left
+    # ==========================================
+    # Sheet 3: To'lovlar tarixi
+    # ==========================================
+    ws3 = wb.create_sheet(title="To'lovlar tarixi")
+    ws3.append(["Sana", "Mashina", "Davlat raqami", "Ijarachi", "Oylar", "Summa ($)", "Izoh"])
 
-    for col in ws2.columns:
-        max_len = max(len(str(cell.value or "")) for cell in col)
-        col_letter = get_column_letter(col[0].column)
-        ws2.column_dimensions[col_letter].width = max(max_len + 4, 12)
+    received = _received_payments(owner)
+    for day, contract, months, amount, comment in received:
+        ws3.append(
+            [
+                day,
+                contract.car.name,
+                contract.car.plate_number,
+                contract.driver.full_name,
+                months,
+                float(amount),
+                comment or "—",
+            ]
+        )
+    total = sum((row[3] for row in received), Decimal("0.00"))
+    ws3.append(["JAMI", "", "", "", "", float(total), ""])
+
+    _style_table(ws3, header_fill, header_font, money=(5,), center=(0, 2), dates=(0,))
+    for cell in ws3[ws3.max_row]:
+        cell.font = Font(name="Calibri", size=10, bold=True)
 
     output = io.BytesIO()
     _neutralize_formulas(wb)

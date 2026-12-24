@@ -18,6 +18,7 @@ import {
   InviteQr,
   MeResponse,
   MeUpdateRequest,
+  MonthReport,
   OverduePaymentItem,
   Payment,
   RecordPaymentPayload,
@@ -466,6 +467,12 @@ export async function getDashboard(options?: { forceRefresh?: boolean }): Promis
   return apiFetch<DashboardResponse>("/dashboard/", options);
 }
 
+/** The current month when none is given. */
+export async function getMonthReport(month?: string): Promise<MonthReport> {
+  const query = month ? `?month=${month}` : "";
+  return apiFetch<MonthReport>(`/reports/monthly/${query}`, { forceRefresh: true });
+}
+
 // Fleet / Cars
 export async function getCars(options?: { forceRefresh?: boolean }): Promise<CarListItem[]> {
   return apiFetch<CarListItem[]>("/cars/", options);
@@ -792,12 +799,16 @@ export async function updateSuperadminSettings(
 }
 
 export async function getSuperadminRequests(
-  statusFilter: "pending" | "approved" | "rejected" | "all" = "pending"
+  statusFilter: "pending" | "approved" | "rejected" | "all" | "reviewed" = "pending"
 ): Promise<import("@/types/subscription").SubscriptionRequest[]> {
   return apiFetch<import("@/types/subscription").SubscriptionRequest[]>(
     `/superadmin/requests/?status=${statusFilter}`,
     { forceRefresh: true }
   );
+}
+
+export async function getSuperadminIncome(): Promise<import("@/types/subscription").SubscriptionIncome> {
+  return apiFetch<import("@/types/subscription").SubscriptionIncome>("/superadmin/income/", { forceRefresh: true });
 }
 
 export async function approveSuperadminRequest(

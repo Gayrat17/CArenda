@@ -18,6 +18,7 @@ from apps.fleet.views import (
     DriverListCreateAPIView,
     DriverUnlinkTelegramAPIView,
     ExportExcelAPIView,
+    MonthReportAPIView,
     OverduePaymentsAPIView,
     PaymentPayAPIView,
     PaymentPostponeAPIView,
@@ -30,6 +31,8 @@ urlpatterns = [
     path("bootstrap/", BootstrapAPIView.as_view(), name="fleet-bootstrap"),
     # Dashboard
     path("dashboard/", DashboardAPIView.as_view(), name="fleet-dashboard"),
+    # Month report
+    path("reports/monthly/", MonthReportAPIView.as_view(), name="fleet-report-monthly"),
     # Excel Export
     path("export/excel/", ExportExcelAPIView.as_view(), name="fleet-export-excel"),
     # Cars

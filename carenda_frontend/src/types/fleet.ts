@@ -352,6 +352,26 @@ export interface DashboardResponse {
   upcoming_payments?: UpcomingPaymentItem[];
 }
 
+export interface MonthReportCar {
+  car_id: number;
+  car_name: string;
+  plate_number: string;
+  installments_usd: string;
+  initial_usd: string;
+  received_usd: string;
+}
+
+/** What was received in one month. Months are "YYYY-MM". */
+export interface MonthReport {
+  month: string;
+  first_month: string;
+  last_month: string;
+  received_usd: string;
+  received_installments_usd: string;
+  received_initial_usd: string;
+  cars: MonthReportCar[];
+}
+
 export interface ContractReminder {
   status: "ready" | "nothing_due" | "not_linked" | "sent_today";
   text: string;

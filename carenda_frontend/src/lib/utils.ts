@@ -410,6 +410,24 @@ export function formatDate(dateString: string | null | undefined): string {
   }
 }
 
+const MONTH_NAMES = [
+  "Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun",
+  "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr",
+];
+
+/** "2026-12" -> "Dekabr 2026". */
+export function formatMonth(month: string): string {
+  const [year, number] = month.split("-");
+  return `${MONTH_NAMES[Number(number) - 1]} ${year}`;
+}
+
+/** The month before (-1) or after (1) a "YYYY-MM". */
+export function shiftMonth(month: string, step: number): string {
+  const [year, number] = month.split("-").map(Number);
+  const total = year * 12 + number - 1 + step;
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, "0")}`;
+}
+
 export function formatDateTime(dateTimeString: string | null | undefined): string {
   if (!dateTimeString) return "—";
   try {

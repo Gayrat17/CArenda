@@ -31,6 +31,13 @@ export interface SubscriptionRequest {
   reviewed_at: string | null;
 }
 
+/** So'm received for subscriptions; `months` are "YYYY-MM", newest (the current one) first. */
+export interface SubscriptionIncome {
+  total: number;
+  count: number;
+  months: { month: string; amount: number; count: number }[];
+}
+
 export interface SuperadminKpi {
   total: number;
   standard: number;

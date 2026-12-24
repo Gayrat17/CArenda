@@ -6,7 +6,8 @@ from html import escape as esc
 
 import segno
 from django.conf import settings
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, Prefetch, Q, Sum
+from django.db.models.functions import Coalesce, TruncMonth
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -820,7 +821,8 @@ class SuperadminSettingsAPIView(APIView):
 class SuperadminSubscriptionRequestsAPIView(APIView):
     """
     Lists incoming payment/subscription requests submitted by Arendators.
-    GET /api/superadmin/requests/?status=pending|approved|rejected|all
+    GET /api/superadmin/requests/?status=pending|approved|rejected|all|reviewed
+    "reviewed": the last 100 that are no longer waiting, by the time of the decision.
     """
 
     permission_classes = [IsAuthenticated, IsSuperAdmin]
@@ -828,10 +830,51 @@ class SuperadminSubscriptionRequestsAPIView(APIView):
     def get(self, request):
         status_filter = str(request.query_params.get("status") or "pending").strip().lower()
         qs = SubscriptionRequest.objects.select_related("user").order_by("-created_at")
-        if status_filter != "all":
+        if status_filter == "reviewed":
+            qs = qs.exclude(status=SubscriptionRequest.Status.PENDING).order_by(
+                Coalesce("reviewed_at", "created_at").desc(), "-id"
+            )[:100]
+        elif status_filter != "all":
             qs = qs.filter(status=status_filter)
         serializer = SubscriptionRequestSerializer(qs, many=True)
         return Response(serializer.data)
+
+
+class SuperadminIncomeAPIView(APIView):
+    """
+    GET /api/v1/superadmin/income/: what the approved subscription requests brought in (so'm),
+    for all time and by month of the approval, at most the last 12 months, newest first.
+    """
+
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def get(self, request):
+        rows = (
+            SubscriptionRequest.objects.filter(status=SubscriptionRequest.Status.APPROVED)
+            # The month by the clock in Tashkent, the project's time zone
+            .annotate(month=TruncMonth(Coalesce("reviewed_at", "created_at")))
+            .values("month")
+            .annotate(amount=Sum("amount"), count=Count("id"))
+            .order_by()
+        )
+        income = {f"{r['month']:%Y-%m}": (r["amount"], r["count"]) for r in rows}
+        oldest = min(income, default=None)
+        day = timezone.localdate().replace(day=1)
+        months = []
+        while True:
+            month = f"{day:%Y-%m}"
+            amount, count = income.get(month, (0, 0))
+            months.append({"month": month, "amount": amount, "count": count})
+            if len(months) == 12 or oldest is None or month <= oldest:
+                break
+            day = (day - timedelta(days=1)).replace(day=1)
+        return Response(
+            {
+                "total": sum(amount for amount, _ in income.values()),
+                "count": sum(count for _, count in income.values()),
+                "months": months,
+            }
+        )
 
 
 def _already_reviewed(sub_req: SubscriptionRequest) -> Response:
