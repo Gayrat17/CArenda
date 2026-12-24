@@ -1,13 +1,14 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Wrench } from "lucide-react";
+import { ChevronRight, Pencil, Wrench } from "lucide-react";
 import { getCarDetail, updateCar } from "@/lib/api";
 import { CarDetail } from "@/types/fleet";
 import { formatDate, formatUSD, getContractStatusInfo } from "@/lib/utils";
 import { useAction } from "@/lib/useAction";
+import { notify } from "@/lib/notify";
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
+import { Button, IconButton } from "@/components/ui/Button";
 import { Fact, Facts } from "@/components/ui/Facts";
 import { LoadError } from "@/components/ui/LoadError";
 import { Notice } from "@/components/ui/Notice";
@@ -16,6 +17,9 @@ import { Sheet } from "@/components/ui/Sheet";
 import { Loading, Skeleton } from "@/components/ui/Skeleton";
 import { StaleNotice } from "@/components/ui/StaleNotice";
 import type { PaymentTarget } from "./PaymentModal";
+import { CarEditSheet } from "./CarEditSheet";
+import { ClosedBadge } from "./ClosedBadge";
+import { ClosedContractSheet } from "./ClosedContractSheet";
 import { CloseContractModal } from "./CloseContractModal";
 import { ContractActions } from "./ContractActions";
 import { ContractRenter } from "./ContractRenter";
@@ -50,6 +54,8 @@ export function CarDetailModal({
   const [retrying, setRetrying] = useState(false);
   const lastLoad = useRef(0);
   const [closeModalOpen, setCloseModalOpen] = useState(false);
+  const [editingCar, setEditingCar] = useState(false);
+  const [openClosedId, setOpenClosedId] = useState<number | null>(null);
   const status = useAction<"maintenance">();
 
   // Promise chain so state is only set in callbacks (no synchronous setState in the effect).
@@ -212,17 +218,22 @@ export function CarDetailModal({
           </div>
         )}
 
-        {car && (car.year || car.notes) && (
+        {car && (
           <section className="mt-5">
-            <h3 className="mb-2.5 font-semibold">Mashina</h3>
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <h3 className="font-semibold">Mashina</h3>
+              <IconButton icon={Pencil} label="Mashinani tahrirlash" size="s" onClick={() => setEditingCar(true)} />
+            </div>
             <div className="rounded-control bg-soft p-3.5">
-              {car.year && (
-                <Facts>
-                  <Fact label="Yili">{car.year}</Fact>
-                </Facts>
-              )}
+              <Facts>
+                <Fact label="Nomi">
+                  <span className="break-words whitespace-normal">{car.name}</span>
+                </Fact>
+                <Fact label="Davlat raqami">{car.plate_number}</Fact>
+                {car.year && <Fact label="Yili">{car.year}</Fact>}
+              </Facts>
               {car.notes && (
-                <div className={car.year ? "mt-2.5 border-t border-line pt-2.5" : undefined}>
+                <div className="mt-2.5 border-t border-line pt-2.5">
                   <p className="text-[15px] text-mute">Izoh</p>
                   <p className="mt-0.5 text-[15px] break-words whitespace-pre-wrap">{car.notes}</p>
                 </div>
@@ -240,17 +251,31 @@ export function CarDetailModal({
         {car?.past_contracts && car.past_contracts.length > 0 && (
           <section className="mt-5">
             <h3 className="mb-2.5 font-semibold">Oldingi shartnomalar ({car.past_contracts.length})</h3>
-            <ul className="divide-y divide-line rounded-control bg-soft px-3.5">
+            <ul className="on-soft divide-y divide-line rounded-control bg-soft px-3.5">
               {car.past_contracts.map((past) => (
-                <li key={past.id} className="py-3">
-                  <p className="font-semibold break-words capitalize">{past.driver_name}</p>
-                  <p className="num text-sm text-mute">
-                    {formatDate(past.start_date)} – {formatDate(past.closed_at)}
-                  </p>
-                  <p className="num text-sm">
-                    {formatUSD(past.monthly_amount)} / oy · {past.months_count} oy
-                  </p>
-                  {past.close_note && <p className="mt-0.5 text-sm break-words text-mute">{past.close_note}</p>}
+                <li key={past.id}>
+                  <button
+                    type="button"
+                    onClick={() => setOpenClosedId(past.id)}
+                    className="flex w-full cursor-pointer touch-manipulation items-center gap-2 py-3 text-left"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 font-semibold break-words capitalize">{past.driver_name}</span>
+                        <ClosedBadge cancelledAmount={past.cancelled_amount} />
+                      </span>
+                      <span className="num block text-sm text-mute">
+                        {formatDate(past.start_date)} – {formatDate(past.closed_at)}
+                      </span>
+                      <span className="num block text-sm">
+                        {formatUSD(past.monthly_amount)} / oy · {past.months_count} oy
+                      </span>
+                      {past.close_note && (
+                        <span className="mt-0.5 block text-sm break-words text-mute">{past.close_note}</span>
+                      )}
+                    </span>
+                    <ChevronRight className="size-5 shrink-0 text-mute" aria-hidden="true" />
+                  </button>
                 </li>
               ))}
             </ul>
@@ -270,6 +295,25 @@ export function CarDetailModal({
               onRefreshParent();
             }}
           />
+        )}
+      </Presence>
+      <Presence>
+        {editingCar && car && (
+          <CarEditSheet
+            car={car}
+            onClose={() => setEditingCar(false)}
+            onSaved={reloadAll}
+            onDeleted={() => {
+              onClose();
+              onRefreshParent();
+              notify("Mashina o'chirildi", "success", car.name);
+            }}
+          />
+        )}
+      </Presence>
+      <Presence>
+        {openClosedId !== null && (
+          <ClosedContractSheet contractId={openClosedId} onClose={() => setOpenClosedId(null)} />
         )}
       </Presence>
     </>

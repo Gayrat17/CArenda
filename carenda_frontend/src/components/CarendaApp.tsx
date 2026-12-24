@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { getBootstrap, getCachedBootstrapSync, getDrivers } from "@/lib/api";
+import { getBootstrap, getCachedBootstrapSync, getDrivers, getTenantRequests } from "@/lib/api";
 import { homePath } from "@/lib/identity";
 import { useRefreshOnReturn } from "@/lib/useRefreshOnReturn";
 import {
@@ -11,6 +11,7 @@ import {
   DashboardResponse,
   Driver,
   OverduePaymentItem,
+  TenantRequest,
   User,
 } from "@/types/fleet";
 import { BottomNav, NavTab } from "@/components/BottomNav";
@@ -117,7 +118,11 @@ export function CarendaApp() {
   );
   // null = not loaded yet
   const [drivers, setDrivers] = useState<Driver[] | null>(null);
-  const [driversFailed, setDriversFailed] = useState(false);
+  const [driversError, setDriversError] = useState<unknown>(null);
+  const [requests, setRequests] = useState<TenantRequest[] | null>(null);
+  const [requestsError, setRequestsError] = useState<unknown>(null);
+  const lastDriversLoad = useRef(0);
+  const lastRequestsLoad = useRef(0);
   const [loading, setLoading] = useState<boolean>(() => !cachedBoot?.me?.is_onboarded);
   // What the last load failed with; older data, when there is any, stays on the screen.
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -134,15 +139,31 @@ export function CarendaApp() {
   const [reminderTarget, setReminderTarget] = useState<OverduePaymentItem | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
 
-  // A failed reload keeps the previous list.
+  // A failed reload keeps the previous list; an answer that comes after a newer one is dropped.
   const loadDrivers = useCallback((forceRefresh: boolean): Promise<void> => {
+    const load = ++lastDriversLoad.current;
     return getDrivers({ forceRefresh })
       .then((list) => {
+        if (load !== lastDriversLoad.current) return;
         setDrivers(list);
-        setDriversFailed(false);
+        setDriversError(null);
       })
-      .catch(() => {
-        setDriversFailed(true);
+      .catch((err: unknown) => {
+        if (load === lastDriversLoad.current) setDriversError(err);
+      });
+  }, []);
+
+  /** Renters who wait for an answer. */
+  const loadRequests = useCallback((): Promise<void> => {
+    const load = ++lastRequestsLoad.current;
+    return getTenantRequests()
+      .then((list) => {
+        if (load !== lastRequestsLoad.current) return;
+        setRequests(list);
+        setRequestsError(null);
+      })
+      .catch((err: unknown) => {
+        if (load === lastRequestsLoad.current) setRequestsError(err);
       });
   }, []);
 
@@ -199,14 +220,23 @@ export function CarendaApp() {
     loadData(true);
   }, [loadData]);
 
-  // Renters connect in the bot, so keep the list fresh: when the tab opens, when the
-  // arendator comes back to the app, and every 10 seconds while they look at the form.
-  const contractTabOpen = activeTab === "contract";
+  // Renters connect in the bot, so keep the lists fresh: when their tab opens, when the
+  // arendator comes back to the app, and every 10 seconds while they look at the form or at
+  // the list of renters (which sees to that itself).
+  const contractsPageOpen = activeTab === "cars";
+  const rentersWanted = activeTab === "contract" || contractsPageOpen;
   const reloadDrivers = useCallback(() => void loadDrivers(true), [loadDrivers]);
+  const reloadRenters = useCallback(() => {
+    void loadDrivers(true);
+    if (contractsPageOpen) void loadRequests();
+  }, [contractsPageOpen, loadDrivers, loadRequests]);
   useEffect(() => {
-    if (contractTabOpen) reloadDrivers();
-  }, [contractTabOpen, reloadDrivers]);
-  useRefreshOnReturn(reloadDrivers, { enabled: contractTabOpen, intervalMs: 10_000 });
+    if (rentersWanted) reloadRenters();
+  }, [rentersWanted, reloadRenters]);
+  useRefreshOnReturn(contractsPageOpen ? reloadRenters : reloadDrivers, {
+    enabled: rentersWanted,
+    intervalMs: contractsPageOpen ? undefined : 10_000,
+  });
 
   const [detailRefreshTrigger, setDetailRefreshTrigger] = useState(0);
 
@@ -215,6 +245,11 @@ export function CarendaApp() {
     void loadData(true);
     setDetailRefreshTrigger((prev) => prev + 1);
   }, [loadData]);
+
+  /** After a change to a renter: the list first, then everything else. */
+  const refreshRenters = () => Promise.all([loadData(true), loadDrivers(true), loadRequests()]).then(() => {
+    setDetailRefreshTrigger((prev) => prev + 1);
+  });
 
   // A renter may have paid online, or a day may have passed, while the app was in the background.
   useRefreshOnReturn(refreshAll);
@@ -313,6 +348,17 @@ export function CarendaApp() {
             overdueContractIds={overdueContractIds}
             onNavigateTab={(tab) => (tab === "contract" ? openContractForm() : setActiveTab(tab))}
             onSelectCar={(id) => setSelectedCarForDetailId(id)}
+            renters={{
+              drivers,
+              driversError,
+              requests,
+              requestsError,
+              inviteLink: user.invite_link,
+              onInvite: () => setInviteOpen(true),
+              onReload: reloadRenters,
+              onChanged: refreshRenters,
+            }}
+            onOpenRenters={reloadRenters}
           />
         )}
 
@@ -321,9 +367,9 @@ export function CarendaApp() {
             user={user}
             cars={cars}
             drivers={drivers}
-            driversFailed={driversFailed}
+            driversFailed={driversError !== null}
             onReloadDrivers={() => {
-              setDriversFailed(false);
+              setDriversError(null);
               loadDrivers(true);
             }}
             selectedCarForRent={selectedCarForRent}

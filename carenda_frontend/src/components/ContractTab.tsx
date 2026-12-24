@@ -23,7 +23,14 @@ import { Notice } from "@/components/ui/Notice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Presence } from "@/components/ui/Presence";
 import { Loading, Skeleton } from "@/components/ui/Skeleton";
-import { formatPercent, getLocalDateString, getUzbekPlateInfo, moneyField, showPhone } from "@/lib/utils";
+import {
+  carYearProblem,
+  formatPercent,
+  getLocalDateString,
+  getUzbekPlateInfo,
+  moneyField,
+  showPhone,
+} from "@/lib/utils";
 
 interface ContractTabProps {
   user: UserType | null;
@@ -232,8 +239,9 @@ export function ContractTab({
       }
     }
 
-    if (carYear && !(/^\d{4}$/.test(carYear) && Number(carYear) >= 1990 && Number(carYear) <= 2099)) {
-      setError("Mashina yilini 1990 va 2099 orasida kiriting yoki bo'sh qoldiring.");
+    const yearError = carYearProblem(carYear);
+    if (yearError) {
+      setError(yearError);
       return;
     }
 
@@ -253,7 +261,7 @@ export function ContractTab({
       ...(carId ? { car_id: Number(carId) } : {}),
       car_name: carName.trim(),
       plate_number: plateNumber.trim().toUpperCase(),
-      car_year: carYear ? parseInt(carYear, 10) : null,
+      car_year: carYear.trim() ? Number(carYear) : null,
       car_notes: carNotes.trim(),
       driver_id: renter.id,
       ...ready,

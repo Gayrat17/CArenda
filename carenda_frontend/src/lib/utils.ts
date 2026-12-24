@@ -66,6 +66,16 @@ export function formatMoneyInput(value: string | number | null | undefined): str
   return formattedInt;
 }
 
+const FIRST_CAR_YEAR = 1950;
+
+/** What is wrong with a typed car year, or null. It may stay empty. */
+export function carYearProblem(text: string): string | null {
+  const year = text.trim();
+  const lastYear = new Date().getFullYear() + 1;
+  if (!year || (/^\d{4}$/.test(year) && Number(year) >= FIRST_CAR_YEAR && Number(year) <= lastYear)) return null;
+  return `Mashina yilini ${FIRST_CAR_YEAR} va ${lastYear} orasida kiriting yoki bo'sh qoldiring.`;
+}
+
 /** A sum from the server for a field: "12000.00" -> "12 000". Empty when there is none. */
 export function moneyField(value: string | number | null | undefined): string {
   const sum = Number(value) || 0;

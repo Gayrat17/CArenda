@@ -1,24 +1,32 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { CircleCheck, FileSpreadsheet, FileText, Plus, User } from "lucide-react";
+import { CircleCheck, FileSpreadsheet, FileText, Plus, User, UserPlus } from "lucide-react";
 import { CarListItem } from "@/types/fleet";
 import { downloadExcelReport, getContracts } from "@/lib/api";
 import { notifyError } from "@/lib/notify";
+import { ClosedBadge } from "@/components/ClosedBadge";
+import { ClosedContractSheet } from "@/components/ClosedContractSheet";
+import { NothingFound } from "@/components/NothingFound";
+import { RentersList, SEARCH_FROM, type RentersProps } from "@/components/RentersList";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, TapCard } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { LoadError } from "@/components/ui/LoadError";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { Presence } from "@/components/ui/Presence";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { Loading, Skeleton } from "@/components/ui/Skeleton";
 import { StaleNotice } from "@/components/ui/StaleNotice";
 import { Tabs } from "@/components/ui/Tabs";
 import { cx } from "@/lib/cx";
+import { matches } from "@/lib/search";
 import { formatDate, formatUSD, getContractStatusInfo } from "@/lib/utils";
 import type { ContractSummary } from "@/types/fleet";
 
 export type ContractFilter = "all" | "active" | "overdue" | "closed";
+type Section = "contracts" | "renters";
 
 interface CarsTabProps {
   cars: CarListItem[];
@@ -30,6 +38,10 @@ interface CarsTabProps {
   initialFilter?: ContractFilter;
   /** Closed contracts count from the dashboard, shown before the list is fetched. */
   closedContractsCount?: number;
+  /** For the "Ijarachilar" part. */
+  renters: RentersProps;
+  /** That part has been opened: its lists should be fresh. */
+  onOpenRenters: () => void;
 }
 
 const isRunning = (key: string) => key === "active" || key === "overdue";
@@ -84,7 +96,13 @@ export function CarsTab({
   onSelectCar,
   initialFilter = "all",
   closedContractsCount = 0,
+  renters,
+  onOpenRenters,
 }: CarsTabProps) {
+  // The page always opens on the contracts
+  const [section, setSection] = useState<Section>("contracts");
+  const [query, setQuery] = useState("");
+  const [openClosedId, setOpenClosedId] = useState<number | null>(null);
   const [filter, setFilter] = useState<ContractFilter>(initialFilter);
   // Closed contracts live on their own: a car can be re-rented, so the car list can't show them.
   // `count` is the prop value the rows were fetched for: once it moves on, their number is stale.
@@ -93,8 +111,12 @@ export function CarsTab({
   const [retryingClosed, setRetryingClosed] = useState(false);
   const [closedAttempt, setClosedAttempt] = useState(0);
 
+  const isSearching = query.trim() !== "";
+  // A search counts the closed contracts too, so it needs them
+  const wantsClosed = section === "contracts" && (filter === "closed" || isSearching);
+
   useEffect(() => {
-    if (filter !== "closed") return;
+    if (!wantsClosed) return;
     let cancelled = false;
     getContracts(false, { forceRefresh: true })
       .then((rows) => {
@@ -111,7 +133,8 @@ export function CarsTab({
     return () => {
       cancelled = true;
     };
-  }, [filter, closedContractsCount, closedAttempt]);
+    // `cars` is new after every reload of the page: a renamed car or renter must show here too
+  }, [wantsClosed, closedContractsCount, closedAttempt, cars]);
 
   const retryClosed = () => {
     setRetryingClosed(true);
@@ -150,33 +173,65 @@ export function CarsTab({
     return getContractStatusInfo(hasActiveContract, isOverdue, car.status === "maintenance");
   }, [overdueContractIds]);
 
+  const found = useMemo(
+    () =>
+      cars.filter((car) => {
+        const contract = car.status === "rented" ? car.active_contract_summary : null;
+        return matches(query, [
+          car.name,
+          car.plate_number,
+          contract?.driver_name,
+          contract?.driver_phone,
+          contract?.driver_secondary_phone,
+        ]);
+      }),
+    [cars, query]
+  );
+  const foundClosed = useMemo(
+    () =>
+      closed?.rows.filter((c) =>
+        matches(query, [c.car_name, c.plate_number, c.driver_name, c.driver_phone, c.driver_secondary_phone])
+      ),
+    [closed, query]
+  );
+
   // Precompute tab counts. "active" is every running contract, debtors included, so it
   // matches the dashboard's active contracts count; "overdue" is a subset of it.
   const counts = useMemo(() => {
     let active = 0;
     let overdue = 0;
 
-    for (const car of cars) {
+    for (const car of found) {
       const status = getItemStatus(car);
       if (isRunning(status.key)) active++;
       if (status.key === "overdue") overdue++;
     }
 
-    return {
-      all: cars.length,
-      active,
-      overdue,
-      closed: closed?.count === closedContractsCount ? closed.rows.length : closedContractsCount,
-    };
-  }, [cars, getItemStatus, closed, closedContractsCount]);
+    // While searching, the total from the dashboard would mislead until the rows arrive
+    let closedCount: number | undefined = closedContractsCount;
+    if (isSearching) closedCount = foundClosed?.length;
+    else if (closed?.count === closedContractsCount) closedCount = closed.rows.length;
+
+    return { all: found.length, active, overdue, closed: closedCount };
+  }, [found, foundClosed, getItemStatus, closed, closedContractsCount, isSearching]);
 
   // Filtered cars list
   const filteredCars = useMemo(() => {
-    if (filter === "all") return cars;
+    if (filter === "all") return found;
     if (filter === "closed") return [];
-    if (filter === "active") return cars.filter((car) => isRunning(getItemStatus(car).key));
-    return cars.filter((car) => getItemStatus(car).key === filter);
-  }, [cars, filter, getItemStatus]);
+    if (filter === "active") return found.filter((car) => isRunning(getItemStatus(car).key));
+    return found.filter((car) => getItemStatus(car).key === filter);
+  }, [found, filter, getItemStatus]);
+
+  const activeTotal = cars.filter((car) => isRunning(getItemStatus(car).key)).length;
+  const showSearch = isSearching || cars.length + (closed?.rows.length ?? closedContractsCount) >= SEARCH_FROM;
+  const nothingFound = <NothingFound query={query} onClear={() => setQuery("")} />;
+
+  const changeSection = (next: Section) => {
+    setQuery("");
+    setSection(next);
+    if (next === "renters") onOpenRenters();
+  };
 
   const renderCar = (car: CarListItem) => {
     const statusInfo = getItemStatus(car);
@@ -227,23 +282,23 @@ export function CarsTab({
   };
 
   const renderClosed = (c: ContractSummary) => (
-    <Card key={c.id} className="p-4">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="min-w-0 truncate text-base font-semibold">{c.car_name}</h3>
-        <Badge>Yopilgan</Badge>
-      </div>
-      <p className="num mt-0.5 text-sm text-mute">{c.plate_number}</p>
-      <div className="mt-3 border-t border-line pt-3">
-        <div className="flex items-center justify-between gap-3">
+    <TapCard key={c.id} onClick={() => setOpenClosedId(c.id)} className="p-4">
+      <span className="flex items-center justify-between gap-2">
+        <span className="min-w-0 truncate text-base font-semibold">{c.car_name}</span>
+        <ClosedBadge cancelledAmount={c.cancelled_amount} />
+      </span>
+      <span className="num mt-0.5 block text-sm text-mute">{c.plate_number}</span>
+      <span className="mt-3 block border-t border-line pt-3">
+        <span className="flex items-center justify-between gap-3">
           <Renter name={c.driver_name} />
           <b className="num shrink-0 font-bold">{formatUSD(c.total_amount)}</b>
-        </div>
-        <p className="num mt-0.5 text-right text-sm text-mute">
+        </span>
+        <span className="num mt-0.5 block text-right text-sm text-mute">
           {formatDate(c.start_date)} – {c.closed_at ? formatDate(c.closed_at) : "—"}
-        </p>
-        {c.close_note && <p className="mt-1.5 text-sm break-words text-mute">{c.close_note}</p>}
-      </div>
-    </Card>
+        </span>
+        {c.close_note && <span className="mt-1.5 block text-sm break-words text-mute">{c.close_note}</span>}
+      </span>
+    </TapCard>
   );
 
   let list: React.ReactNode;
@@ -260,13 +315,19 @@ export function CarsTab({
       list = (
         <div className="space-y-3">
           {closedError !== null && <StaleNotice error={closedError} onRetry={retryClosed} busy={retryingClosed} />}
-          {closed.rows.length === 0 ? <EmptyFilter filter="closed" /> : closed.rows.map(renderClosed)}
+          {foundClosed?.length ? (
+            foundClosed.map(renderClosed)
+          ) : isSearching ? (
+            nothingFound
+          ) : (
+            <EmptyFilter filter="closed" />
+          )}
         </div>
       );
     }
   } else if (loading) {
     list = <ListSkeleton />;
-  } else if (cars.length === 0) {
+  } else if (cars.length === 0 && !isSearching) {
     list = (
       <Card>
         <EmptyState
@@ -282,47 +343,90 @@ export function CarsTab({
       </Card>
     );
   } else if (filteredCars.length === 0) {
-    list = <EmptyFilter filter={filter} />;
+    list = isSearching ? nothingFound : <EmptyFilter filter={filter} />;
   } else {
     list = <div className="space-y-3">{filteredCars.map(renderCar)}</div>;
   }
 
+  const linkedCount = renters.drivers?.filter((d) => d.is_approved).length ?? 0;
+  const waiting = renters.requestsError === null ? (renters.requests?.length ?? 0) : 0;
+
   return (
     <>
       <PageHeader
-        title="Shartnomalar"
-        subtitle={`${cars.length} ta mashina · ${counts.active} ta faol shartnoma`}
+        title={section === "contracts" ? "Shartnomalar" : "Ijarachilar"}
+        subtitle={
+          section === "contracts"
+            ? `${cars.length} ta mashina · ${activeTotal} ta faol shartnoma`
+            : renters.drivers
+              ? `${renters.drivers.length} ta ijarachi · ${linkedCount} ta ulangan`
+              : "Ulangan va ulanmaganlar"
+        }
         action={
-          <Button
-            size="s"
-            look="card"
-            icon={FileSpreadsheet}
-            state={downloadingExcel ? "busy" : undefined}
-            onClick={handleDownloadExcel}
-            aria-label="Excel hisobotini yuklab olish"
-            className="shrink-0"
-          >
-            Excel
-          </Button>
+          section === "contracts" ? (
+            <Button
+              size="s"
+              look="card"
+              icon={FileSpreadsheet}
+              state={downloadingExcel ? "busy" : undefined}
+              onClick={handleDownloadExcel}
+              aria-label="Excel hisobotini yuklab olish"
+              className="shrink-0"
+            >
+              Excel
+            </Button>
+          ) : (
+            renters.inviteLink && (
+              <Button size="s" look="card" icon={UserPlus} onClick={renters.onInvite} className="shrink-0">
+                Taklif qilish
+              </Button>
+            )
+          )
         }
       />
 
-      <Tabs<ContractFilter>
-        label="Shartnomalar ro'yxati"
-        stacked
-        value={filter}
-        onChange={changeFilter}
+      <Tabs<Section>
+        label="Bo'lim"
+        value={section}
+        onChange={changeSection}
         items={[
-          { id: "all", label: "Barchasi", count: counts.all },
-          { id: "active", label: "Faol", count: counts.active },
-          { id: "overdue", label: "Muddati o'tgan", count: counts.overdue, tone: "debt" },
-          { id: "closed", label: "Yopilgan", count: counts.closed },
+          { id: "contracts", label: "Shartnomalar" },
+          { id: "renters", label: "Ijarachilar", count: waiting || undefined, tone: "warn" },
         ]}
       />
 
-      <div key={filter} className="mt-3 animate-rise">
-        {list}
+      <div className="mt-3">
+        {section === "renters" ? (
+          <RentersList {...renters} onOpenCar={onSelectCar} />
+        ) : (
+          <>
+            <Tabs<ContractFilter>
+              label="Shartnomalar ro'yxati"
+              stacked
+              value={filter}
+              onChange={changeFilter}
+              items={[
+                { id: "all", label: "Barchasi", count: counts.all },
+                { id: "active", label: "Faol", count: counts.active },
+                { id: "overdue", label: "Muddati o'tgan", count: counts.overdue, tone: "debt" },
+                { id: "closed", label: "Yopilgan", count: counts.closed },
+              ]}
+            />
+            {showSearch && (
+              <SearchInput value={query} onChange={setQuery} placeholder="Raqam, mashina yoki ijarachi" className="mt-3" />
+            )}
+            <div key={filter} className="mt-3 animate-rise">
+              {list}
+            </div>
+          </>
+        )}
       </div>
+
+      <Presence>
+        {openClosedId !== null && (
+          <ClosedContractSheet contractId={openClosedId} onClose={() => setOpenClosedId(null)} />
+        )}
+      </Presence>
     </>
   );
 }

@@ -141,6 +141,7 @@ export interface ActiveContractSummary {
   contract_id: number;
   driver_name: string;
   driver_phone: string;
+  driver_secondary_phone?: string;
   monthly_amount: string;
   next_due_date: string | null;
 }
