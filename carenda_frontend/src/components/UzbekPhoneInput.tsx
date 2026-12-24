@@ -48,8 +48,9 @@ export function UzbekPhoneInput({
     if (newDigits.startsWith("998")) newDigits = newDigits.slice(3);
     else if (newDigits.startsWith("8") && newDigits.length === 10) newDigits = newDigits.slice(1);
 
-    // If user hit backspace on a formatting char (')', '-', space) and no digit was removed
-    if (rawVal.length < value.length && newDigits.length === prevDigits.length && newDigits.length > 0) {
+    // Backspace on a formatting char (')', '-', space) leaves the same digits: remove one.
+    // Other digits mean that another number was pasted over this one.
+    if (rawVal.length < value.length && newDigits === prevDigits && newDigits.length > 0) {
       newDigits = newDigits.slice(0, -1);
     }
 
