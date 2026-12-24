@@ -13,7 +13,7 @@ from apps.fleet.services import (
     invalidate_tenant_cache,
     record_payment_service,
 )
-from apps.users.models import User, UserSetting
+from apps.users.models import ArendatorTenant, User, UserSetting
 
 
 class Command(BaseCommand):
@@ -32,7 +32,6 @@ class Command(BaseCommand):
                 "phone": "+998901234567",
                 "role": User.RoleChoices.ARENDATOR,
                 "is_registered": True,
-                "tenant_code": "AR-7777",
                 "cars_limit": 50,
                 "plan": User.Plan.STANDARD,
                 "expires_at": timezone.now() + timedelta(days=365),
@@ -44,7 +43,6 @@ class Command(BaseCommand):
             demo_owner.phone = "+998901234567"
             demo_owner.role = User.RoleChoices.ARENDATOR
             demo_owner.is_registered = True
-            demo_owner.tenant_code = "AR-7777"
             demo_owner.cars_limit = 50
             demo_owner.plan = User.Plan.STANDARD
             demo_owner.expires_at = timezone.now() + timedelta(days=365)
@@ -56,8 +54,7 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"✓ Demo Arendator ready: {demo_owner.full_name} (@{demo_owner.username}, Code: "
-                f"{demo_owner.tenant_code})"
+                f"✓ Demo Arendator ready: {demo_owner.full_name} (@{demo_owner.username})"
             )
         )
 
@@ -142,6 +139,14 @@ class Command(BaseCommand):
             driver2.save(update_fields=["user"])
 
         self.stdout.write(self.style.SUCCESS("✓ Created 2 drivers (Jasur Aliyev, Sardor Rahimov)"))
+
+        # Contracts are allowed only for renters the arendator has approved
+        for driver in (driver1, driver2):
+            ArendatorTenant.objects.update_or_create(
+                arendator=demo_owner,
+                tenant=driver.user,
+                defaults={"status": ArendatorTenant.Status.APPROVED},
+            )
 
         today = timezone.localdate()
 

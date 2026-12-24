@@ -1,9 +1,11 @@
 import re
 from decimal import Decimal
 
+from django.utils import timezone
 from rest_framework import serializers
 
-from apps.fleet.models import Car, Contract, Driver, Payment
+from apps.fleet.models import Car, Contract, Driver, Payment, PaymentEntry
+from apps.users.models import ArendatorTenant
 
 UZBEK_PHONE_REGEX = re.compile(r"^\+998(90|91|93|94|95|97|98|99|33|50|55|71|77|78|88)\d{7}$")
 
@@ -68,6 +70,15 @@ UZBEK_PLATE_REGEX = UZBEK_CAR_NUMBER_REGEX
 
 
 class DriverSerializer(serializers.ModelSerializer):
+    # A contract can be made only with an approved driver (see create_contract_service).
+    is_approved = serializers.SerializerMethodField()
+
+    def get_is_approved(self, obj: Driver) -> bool:
+        approved_ids = self.context.get("approved_tenant_ids")  # set by the list view
+        if approved_ids is not None:
+            return obj.user_id in approved_ids
+        return ArendatorTenant.is_approved(obj.owner_id, obj.user_id)
+
     class Meta:
         model = Driver
         fields = [
@@ -77,6 +88,7 @@ class DriverSerializer(serializers.ModelSerializer):
             "secondary_phone",
             "passport_info",
             "notes",
+            "is_approved",
             "created_at",
         ]
         read_only_fields = ["id", "created_at"]
@@ -108,6 +120,7 @@ class PaymentSerializer(serializers.ModelSerializer):
             "paid_at",
             "comment",
             "is_postponed",
+            "promised_date",
         ]
         read_only_fields = [
             "id",
@@ -120,10 +133,16 @@ class PaymentSerializer(serializers.ModelSerializer):
             "status",
             "paid_at",
             "is_postponed",
+            "promised_date",
         ]
 
     def get_is_postponed(self, obj: Payment) -> bool:
         return bool(obj.is_postponed or ("[1 oyga surildi]" in (obj.comment or "")))
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["status"] = instance.effective_status
+        return data
 
 
 class ContractSummarySerializer(serializers.ModelSerializer):
@@ -177,9 +196,36 @@ class ContractSummarySerializer(serializers.ModelSerializer):
 
 class ContractDetailSerializer(ContractSummarySerializer):
     payments = PaymentSerializer(many=True, read_only=True)
+    payment_history = serializers.SerializerMethodField()
 
     class Meta(ContractSummarySerializer.Meta):
-        fields = ContractSummarySerializer.Meta.fields + ["payments"]
+        fields = ContractSummarySerializer.Meta.fields + ["payments", "payment_history"]
+
+    def get_payment_history(self, obj: Contract) -> list[dict]:
+        """
+        Every sum received on the contract, newest first. A payment that covered several months
+        has one entry per month, but it was received once, so it is one row here.
+        """
+        entries = (
+            PaymentEntry.objects.filter(payment__contract=obj)
+            .select_related("payment")
+            .order_by("-received_at", "payment__month_number", "id")
+        )
+        rows: dict[tuple, list[PaymentEntry]] = {}
+        for entry in entries:
+            rows.setdefault((entry.received_at, entry.comment), []).append(entry)
+        return [
+            {
+                "received_at": timezone.localtime(received_at).isoformat(),
+                "amount": f"{sum(e.amount for e in parts):.2f}",
+                "comment": comment,
+                "months": [
+                    {"month_number": e.payment.month_number, "amount": f"{e.amount:.2f}"}
+                    for e in parts
+                ],
+            }
+            for (received_at, comment), parts in rows.items()
+        ]
 
 
 class CarListSerializer(serializers.ModelSerializer):
@@ -391,6 +437,11 @@ CarSerializer = CarCreateUpdateSerializer
 class RecordPaymentSerializer(serializers.Serializer):
     amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
     comment = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    promised_date = serializers.DateField(required=False, allow_null=True)
+
+
+class PromisedDateSerializer(serializers.Serializer):
+    promised_date = serializers.DateField(allow_null=True)
 
 
 class CloseContractSerializer(serializers.Serializer):

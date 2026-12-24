@@ -5,14 +5,27 @@ from decimal import Decimal
 from html import escape as esc
 
 from aiogram import Bot
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from aiogram.exceptions import (
+    TelegramAPIError,
+    TelegramBadRequest,
+    TelegramForbiddenError,
+    TelegramNetworkError,
+)
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InlineQueryResultArticle,
+    InputTextMessageContent,
+    WebAppInfo,
+)
+from aiogram.utils.token import TokenValidationError
 from asgiref.sync import sync_to_async
 from django.conf import settings
-from django.db import connections
+from django.db import connections, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
-from apps.fleet.models import Payment
+from apps.fleet.models import Contract, Payment
 from apps.users.models import User
 
 logger = logging.getLogger(__name__)
@@ -36,6 +49,45 @@ def get_webapp_url() -> str:
     except (OSError, ValueError):
         logger.debug("Could not read WEBAPP_URL from .env", exc_info=True)
     return getattr(settings, "WEBAPP_URL", "http://localhost:3000")
+
+
+def get_display_name(user: User) -> str:
+    return user.full_name or user.username
+
+
+def build_invitation(arendator: User) -> tuple[str, InlineKeyboardMarkup]:
+    """
+    The message a renter gets. The bot writes it and the arendator only passes it on: some
+    third-party clients (iMe) replace the t.me links their user sends, and a replaced link
+    opens in that client instead of Telegram.
+    """
+    link = arendator.invite_link
+    text = (
+        f"🤝 <b>{esc(get_display_name(arendator))}</b> sizni Carenda botiga ijarachi sifatida "
+        "taklif qilmoqda.\n\n"
+        "Bog'lanish uchun havolani oching va «Start» tugmasini bosing:\n"
+        f"{esc(link)}"
+    )
+    button = InlineKeyboardButton(text="🤝 Bog'lanish", url=link)
+    return text, InlineKeyboardMarkup(inline_keyboard=[[button]])
+
+
+async def prepare_invitation(bot: Bot, arendator: User) -> str:
+    """Stores the invitation at Telegram; the Mini App sends it by this ID (shareMessage)."""
+    text, keyboard = build_invitation(arendator)
+    prepared = await bot.save_prepared_inline_message(
+        arendator.telegram_id,
+        InlineQueryResultArticle(
+            id="invitation",
+            title="Ijarachi taklif qilish",
+            input_message_content=InputTextMessageContent(message_text=text, parse_mode="HTML"),
+            reply_markup=keyboard,
+        ),
+        allow_user_chats=True,
+        allow_group_chats=True,
+        request_timeout=8,  # the arendator is waiting; the app has a fallback
+    )
+    return prepared.id
 
 
 def build_overdue_summary_text(owner: User) -> str | None:
@@ -81,6 +133,16 @@ def build_overdue_summary_text(owner: User) -> str | None:
     lines.append("\nTo'lovlarni qabul qilish uchun quyidagi tugma orqali ilovani oching:")
 
     return "\n".join(lines)
+
+
+def build_client_contract_keyboard() -> InlineKeyboardMarkup:
+    """Button under a renter's reminder that opens their contract in the Mini App."""
+    client_url = f"{get_webapp_url().rstrip('/')}/client"
+    button = InlineKeyboardButton(
+        text="🚗 Shartnomani ko'rish (Mini App)",
+        web_app=WebAppInfo(url=client_url),
+    )
+    return InlineKeyboardMarkup(inline_keyboard=[[button]])
 
 
 def format_ijarachi_payment_notification(
@@ -278,17 +340,7 @@ async def send_ijarachi_payment_notifications(
     if not notifications:
         return 0
 
-    client_url = f"{get_webapp_url().rstrip('/')}/client"
-    client_keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="🚗 Shartnomani ko'rish (Mini App)",
-                    web_app=WebAppInfo(url=client_url),
-                )
-            ]
-        ]
-    )
+    client_keyboard = build_client_contract_keyboard()
 
     sent_count = 0
     for item in notifications:
@@ -321,6 +373,148 @@ async def send_ijarachi_payment_notifications(
             )
 
     return sent_count
+
+
+# Manual reminder: the arendator previews the text and confirms it. It shares
+# Payment.last_notified_date with the 09:00 job, so a renter gets at most one per day.
+
+REMINDER_DETAILS = {
+    "nothing_due": "Bu shartnomada muddati o'tgan to'lov yo'q.",
+    "not_linked": (
+        "Ijarachi botga ulanmagan, shuning uchun eslatma yetib bormaydi. Unga taklif "
+        "havolasini yuboring."
+    ),
+    "sent_today": "Bugun bu ijarachiga eslatma yuborilgan. Keyingisini ertaga yuborish mumkin.",
+    "text_changed": "Qarz holati o'zgardi. Yangi matnni ko'rib, qayta tasdiqlang.",
+    "blocked": "Ijarachi botni bloklagan, eslatma yetib bormadi. Unga qo'ng'iroq qiling.",
+    "unknown": (
+        "Telegram javob bermadi. Eslatma yetib borgan bo'lishi mumkin, shuning uchun bugun "
+        "qayta yuborilmaydi."
+    ),
+    "telegram_error": "Telegram eslatmani qabul qilmadi. Birozdan keyin qayta urinib ko'ring.",
+}
+
+
+class ReminderError(Exception):
+    """A manual reminder that was not sent (or may not have been); `code` says why."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+        self.detail = REMINDER_DETAILS[code]
+
+
+def _overdue_installments(contract: Contract, today: date):
+    return Payment.objects.filter(
+        contract_id=contract.pk,
+        contract__is_active=True,
+        status__in=Payment.OPEN_STATUSES,
+        paid_amount__lt=F("expected_amount"),
+        due_date__lt=today,
+    ).order_by("due_date", "month_number")
+
+
+def _build_reminder_text(contract: Contract, payments: list[Payment], today: date) -> str:
+    owner = contract.owner
+    lines = "\n".join(
+        f"• {p.due_date:%d.%m.%Y}: ${p.remaining_amount:,.2f}, "
+        f"{(today - p.due_date).days} kun o'tdi"
+        for p in payments
+    )
+    total = sum((p.remaining_amount for p in payments), Decimal("0.00"))
+    return (
+        "⚠️ To'lov muddati o'tib ketdi!\n\n"
+        f"Hurmatli {contract.driver.full_name}, {contract.car.name} "
+        f"({contract.car.plate_number}) avtomobili uchun to'lov kechikmoqda:\n"
+        f"{lines}\n\n"
+        f"❗ Jami qarz: ${total:,.2f}\n"
+        "Iltimos, to'lovni tezroq amalga oshiring!\n"
+        f"👤 Arendator: {owner.full_name or owner.username} ({owner.phone or '—'})"
+    )
+
+
+def _reminder_state(
+    contract: Contract, overdue: list[Payment], today: date
+) -> tuple[str, list[Payment]]:
+    """Status of the reminder and the installments it would list."""
+    if not overdue:
+        return "nothing_due", []
+    user = contract.driver.user
+    if not user or not user.telegram_id:
+        return "not_linked", []
+    fresh = [p for p in overdue if p.last_notified_date != today]
+    if not fresh:
+        return "sent_today", []
+    return "ready", fresh
+
+
+def preview_contract_reminder(contract: Contract) -> dict:
+    today = timezone.localdate()
+    overdue = list(_overdue_installments(contract, today))
+    state, payments = _reminder_state(contract, overdue, today)
+    ready = state == "ready"
+    return {
+        "status": state,
+        "text": _build_reminder_text(contract, payments, today) if ready else "",
+        "detail": "" if ready else REMINDER_DETAILS[state],
+    }
+
+
+def send_manual_reminder(contract: Contract, confirmed_text: str | None) -> None:
+    """
+    Sends the reminder if the text rebuilt here is the one the arendator confirmed. The day's
+    slot is claimed and committed before sending. Raises ReminderError.
+    """
+    from apps.fleet.services import invalidate_tenant_cache
+
+    today = timezone.localdate()
+    with transaction.atomic():
+        overdue = list(_overdue_installments(contract, today).select_for_update(of=("self",)))
+        state, payments = _reminder_state(contract, overdue, today)
+        if state != "ready":
+            raise ReminderError(state)
+        text = _build_reminder_text(contract, payments, today)
+        if confirmed_text != text:
+            raise ReminderError("text_changed")
+        Payment.objects.filter(pk__in=[p.pk for p in payments]).update(last_notified_date=today)
+
+    owner = contract.owner
+    invalidate_tenant_cache(owner.id, owner.telegram_id)
+
+    async def _send():
+        bot = Bot(token=settings.TELEGRAM_BOT_TOKEN)
+        try:
+            await bot.send_message(
+                chat_id=contract.driver.user.telegram_id,
+                text=text,
+                reply_markup=build_client_contract_keyboard(),
+                request_timeout=8,  # the arendator is waiting
+            )
+        finally:
+            await bot.session.close()
+
+    try:
+        asyncio.run(_send())
+    except (TelegramAPIError, TokenValidationError) as e:
+        logger.warning("Manual reminder for contract %s failed: %s", contract.pk, e)
+        if isinstance(e, TelegramNetworkError) and isinstance(e.__context__, asyncio.TimeoutError):
+            # It may have been delivered: keep the claim so it cannot be sent twice.
+            raise ReminderError("unknown") from e
+        # Release: put the previous dates back
+        for p in payments:
+            Payment.objects.filter(pk=p.pk, last_notified_date=today).update(
+                last_notified_date=p.last_notified_date
+            )
+        invalidate_tenant_cache(owner.id, owner.telegram_id)
+        if isinstance(e, TelegramForbiddenError):
+            raise ReminderError("blocked") from e
+        if isinstance(e, TelegramBadRequest) and "chat not found" in e.message.lower():
+            raise ReminderError("not_linked") from e
+        raise ReminderError("telegram_error") from e
+    except Exception as e:
+        # E.g. an unreadable answer: the message may be delivered, so the claim stays here too.
+        logger.exception("Manual reminder for contract %s: unexpected error", contract.pk)
+        raise ReminderError("unknown") from e
 
 
 @sync_to_async

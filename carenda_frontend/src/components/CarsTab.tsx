@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, FileText, Calendar, User, ChevronRight } from "lucide-react";
+import { Plus, FileText, Calendar, User, ChevronRight, FileSpreadsheet } from "lucide-react";
 import { CarListItem } from "@/types/fleet";
-import { getContracts } from "@/lib/api";
+import { downloadExcelReport, getContracts } from "@/lib/api";
+import { notifyError } from "@/lib/notify";
 import { formatDate, formatUSD, getContractStatusInfo } from "@/lib/utils";
 import type { ContractSummary } from "@/types/fleet";
 
@@ -15,7 +16,7 @@ interface CarsTabProps {
   overdueContractIds?: Set<number>;
   onNavigateTab: (tab: "dashboard" | "cars" | "contract" | "settings") => void;
   onSelectCar: (carId: number) => void;
-  /** Filter to open with (e.g. "closed" when coming from the dashboard's "Yopilgan" card). */
+  /** Filter to open with (the dashboard's cards deep-link into a filtered list). */
   initialFilter?: ContractFilter;
   /** Closed contracts count from the dashboard, shown before the list is fetched. */
   closedContractsCount?: number;
@@ -53,6 +54,19 @@ export function CarsTab({
     };
   }, [filter, closedContracts]);
 
+  const [downloadingExcel, setDownloadingExcel] = useState(false);
+
+  const handleDownloadExcel = async () => {
+    try {
+      setDownloadingExcel(true);
+      await downloadExcelReport();
+    } catch (err: unknown) {
+      notifyError(err, "Excel hisobotini yuklab olishda xatolik.");
+    } finally {
+      setDownloadingExcel(false);
+    }
+  };
+
   // Determine contract status for each car item
   const getItemStatus = useCallback((car: CarListItem) => {
     const hasActiveContract = Boolean(
@@ -67,7 +81,7 @@ export function CarsTab({
   }, [overdueContractIds]);
 
   // Precompute tab counts. "active" is every running contract, debtors included, so it
-  // matches the dashboard's "Faol shartnomalar" card; "overdue" is a subset of it.
+  // matches the dashboard's active contracts count; "overdue" is a subset of it.
   const counts = useMemo(() => {
     let active = 0;
     let overdue = 0;
@@ -97,64 +111,81 @@ export function CarsTab({
   return (
     <div className="space-y-4 pb-28">
       {/* Page Header */}
-      <div>
-        <h1 className="text-xl font-bold text-slate-900 leading-tight">
-          Shartnomalar
-        </h1>
-        <p className="text-xs text-slate-500">
-          {cars.length} ta mashina · {counts.active} ta faol shartnoma
-        </p>
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold text-slate-900 leading-tight">
+            Shartnomalar
+          </h1>
+          <p className="text-xs text-slate-500">
+            {cars.length} ta mashina · {counts.active} ta faol shartnoma
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleDownloadExcel}
+          disabled={downloadingExcel}
+          className="shrink-0 flex items-center gap-1.5 py-2 px-3 bg-white hover:bg-slate-50 active:scale-98 text-slate-700 border border-slate-200/90 rounded-xl text-xs font-semibold shadow-2xs transition disabled:opacity-50 cursor-pointer"
+        >
+          <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span className="whitespace-nowrap">
+            {downloadingExcel ? "Tayyorlanmoqda..." : "Excel hisobot"}
+          </span>
+        </button>
       </div>
 
-      {/* Status Filter Tabs (4-Column Responsive Grid, never overflows viewport) */}
-      <div className="grid grid-cols-4 gap-1 p-1 bg-slate-200/70 rounded-xl text-xs font-medium text-slate-600">
+      {/* Status Filter Tabs (label over count; the longest label gets the widest column) */}
+      <div className="grid grid-cols-[1fr_0.8fr_1.4fr_1fr] gap-1 p-1 bg-slate-200/70 rounded-xl text-xs font-medium text-slate-600">
         <button
           type="button"
           onClick={() => setFilter("all")}
-          className={`py-1.5 px-1 rounded-lg transition cursor-pointer text-center flex items-center justify-center gap-1 ${
+          aria-pressed={filter === "all"}
+          className={`h-11 px-1 rounded-lg transition cursor-pointer text-center flex flex-col items-center justify-center leading-tight ${
             filter === "all"
               ? "bg-white text-slate-900 font-semibold shadow-xs"
               : "text-slate-600 hover:text-slate-900"
           }`}
         >
-          <span className="truncate">Barchasi</span>
-          <span className="text-[12px] opacity-75 font-bold">({counts.all})</span>
+          <span className="whitespace-nowrap">Barchasi</span>
+          <span className="text-[12px] opacity-75 font-bold">{counts.all}</span>
         </button>
         <button
           type="button"
           onClick={() => setFilter("active")}
-          className={`py-1.5 px-1 rounded-lg transition cursor-pointer text-center flex items-center justify-center gap-1 ${
+          aria-pressed={filter === "active"}
+          className={`h-11 px-1 rounded-lg transition cursor-pointer text-center flex flex-col items-center justify-center leading-tight ${
             filter === "active"
               ? "bg-white text-blue-600 font-semibold shadow-xs"
               : "text-slate-600 hover:text-slate-900"
           }`}
         >
-          <span className="truncate">Faol</span>
-          <span className="text-[12px] opacity-75 font-bold">({counts.active})</span>
+          <span className="whitespace-nowrap">Faol</span>
+          <span className="text-[12px] opacity-75 font-bold">{counts.active}</span>
         </button>
         <button
           type="button"
           onClick={() => setFilter("overdue")}
-          className={`py-1.5 px-1 rounded-lg transition cursor-pointer text-center flex items-center justify-center gap-1 ${
+          aria-pressed={filter === "overdue"}
+          className={`h-11 px-1 rounded-lg transition cursor-pointer text-center flex flex-col items-center justify-center leading-tight ${
             filter === "overdue"
               ? "bg-white text-rose-700 font-semibold shadow-xs"
               : "text-slate-600 hover:text-slate-900"
           }`}
         >
-          <span className="truncate">Qarzdor</span>
-          <span className="text-[12px] opacity-75 font-bold">({counts.overdue})</span>
+          <span className="whitespace-nowrap">Muddati o&apos;tgan</span>
+          <span className="text-[12px] opacity-75 font-bold">{counts.overdue}</span>
         </button>
         <button
           type="button"
           onClick={() => setFilter("closed")}
-          className={`py-1.5 px-1 rounded-lg transition cursor-pointer text-center flex items-center justify-center gap-1 ${
+          aria-pressed={filter === "closed"}
+          className={`h-11 px-1 rounded-lg transition cursor-pointer text-center flex flex-col items-center justify-center leading-tight ${
             filter === "closed"
               ? "bg-white text-slate-800 font-semibold shadow-xs"
               : "text-slate-600 hover:text-slate-900"
           }`}
         >
-          <span className="truncate">Yopilgan</span>
-          <span className="text-[12px] opacity-75 font-bold">({counts.closed})</span>
+          <span className="whitespace-nowrap">Yopilgan</span>
+          <span className="text-[12px] opacity-75 font-bold">{counts.closed}</span>
         </button>
       </div>
 

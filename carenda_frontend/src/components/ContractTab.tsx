@@ -6,20 +6,18 @@ import {
   Calculator,
   CheckCircle2,
   AlertCircle,
-  Plus,
   Zap,
 } from "lucide-react";
 import { CarListItem, Driver, User as UserType, CreateContractPayload } from "@/types/fleet";
 import { createContract } from "@/lib/api";
 import { UzbekLicensePlateInput } from "@/components/UzbekLicensePlateInput";
-import { UzbekPhoneInput } from "@/components/UzbekPhoneInput";
+import { InviteLinkCard } from "@/components/InviteLinkCard";
+import { LimitModal } from "@/components/LimitModal";
 import {
   formatUSD,
   formatPercent,
   getLocalDateString,
   getUzbekPlateInfo,
-  validateUzbekPhone,
-  cleanPhoneForBackend,
   formatMoneyInput,
   parseMoneyValue,
 } from "@/lib/utils";
@@ -27,16 +25,25 @@ import {
 interface ContractTabProps {
   user: UserType | null;
   cars: CarListItem[];
-  drivers: Driver[];
+  drivers: Driver[] | null;
+  driversFailed: boolean;
+  onReloadDrivers: () => void;
   selectedCarForRent?: CarListItem | null;
   onSuccess: (carId: number) => void;
   onNavigateCars: () => void;
 }
 
+// Stable, so it runs once per message: the form is long, and the keyboard's «Go» submits it too.
+const scrollToMessage = (element: HTMLElement | null) => {
+  element?.scrollIntoView({ block: "center", behavior: "smooth" });
+};
+
 export function ContractTab({
   user,
   cars,
   drivers,
+  driversFailed,
+  onReloadDrivers,
   selectedCarForRent,
   onSuccess,
   onNavigateCars,
@@ -101,13 +108,16 @@ export function ContractTab({
     selectedCarForRent?.notes || ""
   );
 
-  // Driver State
-  const [driverMode, setDriverMode] = useState<"new" | "existing">("new");
-  const [driverId, setDriverId] = useState<number | "">(drivers[0]?.id || "");
-  const [driverFullName, setDriverFullName] = useState("");
-  const [driverPhone, setDriverPhone] = useState("+998 ");
-  const [driverSecondaryPhone, setDriverSecondaryPhone] = useState("+998 ");
-  const [showSecondaryPhone, setShowSecondaryPhone] = useState(false);
+  // Driver State: only renters connected through the invite link can sign a contract
+  const approvedDrivers = (drivers ?? []).filter((d) => d.is_approved);
+  const [driverChoice, setDriverChoice] = useState<number | "">("");
+  // Derived: a single approved renter is preselected; a choice that left the list counts as empty.
+  const driverId: number | "" =
+    approvedDrivers.length === 1
+      ? approvedDrivers[0].id
+      : approvedDrivers.some((d) => d.id === driverChoice)
+        ? driverChoice
+        : "";
 
   // Financials - blank by default as requested
   // Prefilled from a preselected car (previously done by a mount-time effect)
@@ -128,6 +138,16 @@ export function ContractTab({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Submitted without a renter. The message is derived, so it goes away by itself once a
+  // renter appears in the list.
+  const [renterMissing, setRenterMissing] = useState(false);
+  const renterMessage =
+    drivers === null
+      ? "Ijarachilar ro'yxati hali yuklanmagan. Birozdan so'ng qayta urinib ko'ring."
+      : approvedDrivers.length === 0
+        ? "Avval ijarachi sizga bog'lanishi kerak. Yuqoridagi taklifni unga yuboring: havolani ochishi bilan u ro'yxatda chiqadi."
+        : "Iltimos, ijarachini tanlang.";
+  const submitMessage = error ?? (renterMissing && !driverId ? renterMessage : null);
 
   // Sync form when selectedCarForRent changes (adjusted during render, not in an effect)
   const [prevCarForRent, setPrevCarForRent] = useState(selectedCarForRent);
@@ -224,37 +244,10 @@ export function ContractTab({
       }
     }
 
-    if (driverMode === "new") {
-      if (!driverFullName.trim()) {
-        setError("Iltimos, yangi haydovchining ism-familiyasini kiriting.");
-        return;
-      }
-      const primaryInfo = validateUzbekPhone(driverPhone);
-      if (primaryInfo.hasOperator && !primaryInfo.isValidOperator) {
-        setError("Haydovchi telefon raqamida noto'g'ri operator kodi kiritildi.");
-        return;
-      }
-      if (!primaryInfo.isValid) {
-        setError("Haydovchi telefon raqami to'liq kiritilishi shart (+998 (XX) XXX-XX-XX).");
-        return;
-      }
-
-      if (showSecondaryPhone && driverSecondaryPhone.trim() && driverSecondaryPhone.trim() !== "+998") {
-        const secInfo = validateUzbekPhone(driverSecondaryPhone);
-        if (secInfo.hasOperator && !secInfo.isValidOperator) {
-          setError("Qo'shimcha telefon raqamida noto'g'ri operator kodi kiritildi.");
-          return;
-        }
-        if (!secInfo.isValid) {
-          setError("Qo'shimcha telefon raqami to'liq kiritilishi shart (+998 (XX) XXX-XX-XX) yoki o'chirib tashlang.");
-          return;
-        }
-      }
-    } else {
-      if (!driverId) {
-        setError("Iltimos, mavjud haydovchilardan birini tanlang.");
-        return;
-      }
+    if (!driverId) {
+      setError(null);
+      setRenterMissing(true);
+      return;
     }
 
     if (!carPrice || priceVal <= 0) {
@@ -277,18 +270,7 @@ export function ContractTab({
         plate_number: plateNumber.trim().toUpperCase(),
         car_year: carYear ? parseInt(carYear, 10) : null,
         car_notes: carNotes.trim(),
-        ...(driverMode === "new"
-          ? {
-              driver_full_name: driverFullName.trim(),
-              driver_phone: cleanPhoneForBackend(driverPhone),
-              driver_secondary_phone:
-                showSecondaryPhone && validateUzbekPhone(driverSecondaryPhone).isValid
-                  ? cleanPhoneForBackend(driverSecondaryPhone)
-                  : "",
-            }
-          : {
-              driver_id: Number(driverId),
-            }),
+        driver_id: driverId,
         car_price: priceVal,
         initial_payment: initialVal,
         annual_percent: percentVal,
@@ -325,7 +307,7 @@ export function ContractTab({
           Yangi Shartnoma
         </h1>
         <p className="text-xs text-slate-500">
-          Mashina, haydovchi va to&apos;lov grafigi
+          Mashina, ijarachi va to&apos;lov grafigi
         </p>
       </div>
 
@@ -355,19 +337,12 @@ export function ContractTab({
             className="w-full py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Zap className="w-3.5 h-3.5 text-amber-300" />
-            <span>Standart tarifga o&apos;tish (/subscription)</span>
+            <span>Standart tarifga o&apos;tish</span>
           </button>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-3">
-        {error && (
-          <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-
+      <form onSubmit={handleSubmit} onChange={() => setError(null)} className="space-y-3">
         {/* 1. Inline Car Details & Optional Quick Select */}
         <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-xs space-y-3">
           <div className="flex items-center justify-between">
@@ -488,124 +463,67 @@ export function ContractTab({
           </div>
         </div>
 
-        {/* 2. Driver Selection / Inline Creation */}
+        {/* 2. Approved Renter Selection */}
         <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-xs space-y-3">
-          <div className="flex items-center justify-between">
-            <label className="block text-xs font-bold text-slate-800 uppercase tracking-wide">
-              2. Haydovchi *
-            </label>
-            <div className="flex bg-slate-100 p-0.5 rounded-lg text-xs font-medium">
-              <button
-                type="button"
-                onClick={() => setDriverMode("new")}
-                className={`px-2.5 py-1 rounded-md transition ${
-                  driverMode === "new" ? "bg-white text-blue-700 font-semibold shadow-xs" : "text-slate-600"
-                }`}
-              >
-                Yangi
-              </button>
-              <button
-                type="button"
-                onClick={() => setDriverMode("existing")}
-                className={`px-2.5 py-1 rounded-md transition ${
-                  driverMode === "existing" ? "bg-white text-blue-700 font-semibold shadow-xs" : "text-slate-600"
-                }`}
-              >
-                Mavjud ({drivers.length})
-              </button>
-            </div>
-          </div>
+          <label className="block text-xs font-bold text-slate-800 uppercase tracking-wide">
+            2. Ijarachi *
+          </label>
 
-          {driverMode === "new" ? (
-            <div className="grid grid-cols-1 gap-2.5">
-              <div>
-                <label className="block text-[12px] font-medium text-slate-600 mb-1">
-                  Haydovchi F.I.SH *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={driverFullName}
-                  onChange={(e) => setDriverFullName(e.target.value)}
-                  placeholder="Ali Valiyev"
-                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+          {drivers === null && !driversFailed ? (
+            <p className="text-xs text-slate-500 italic p-2 bg-slate-50 rounded-lg">
+              Ijarachilar ro&apos;yxati yuklanmoqda...
+            </p>
+          ) : drivers === null ? (
+            <>
+              <p className="text-xs text-rose-700 p-2 bg-rose-50 rounded-lg">
+                Ijarachilar ro&apos;yxatini yuklab bo&apos;lmadi. Internetni tekshirib, qayta urinib ko&apos;ring.
+              </p>
+              <button
+                type="button"
+                onClick={onReloadDrivers}
+                className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl transition cursor-pointer"
+              >
+                Qayta urinish
+              </button>
+            </>
+          ) : approvedDrivers.length === 0 ? (
+            <>
+              <p className="text-xs text-amber-800 p-2.5 bg-amber-50 border border-amber-200 rounded-lg">
+                Bog&apos;langan ijarachi yo&apos;q. Shartnoma tuzish uchun ijarachiga taklif yuboring: u havolani ochib, telefon raqamini yuborishi bilan shu yerda chiqadi.
+              </p>
+              {user?.invite_link && (
+                <InviteLinkCard
+                  inviteLink={user.invite_link}
+                  title="Ijarachi taklif qilish"
+                  description="Ijarachi havolani ochib, «Start» tugmasini bosadi va sizga bog'lanadi."
                 />
-              </div>
-              <div className="space-y-2.5">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-[12px] font-medium text-slate-600">
-                      Asosiy telefon raqami *
-                    </label>
-                  </div>
-                  <UzbekPhoneInput
-                    value={driverPhone}
-                    onChange={(formatted) => setDriverPhone(formatted)}
-                    placeholder="+998 (90) 123-45-67"
-                    required
-                  />
-                </div>
-
-                {!showSecondaryPhone ? (
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowSecondaryPhone(true);
-                        setDriverSecondaryPhone("+998 ");
-                      }}
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:text-blue-700 hover:bg-blue-50 py-1.5 px-3 rounded-xl border border-dashed border-blue-200 transition"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Qo&apos;shimcha telefon raqami qo&apos;shish
-                    </button>
-                  </div>
-                ) : (
-                  <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl space-y-1.5 animate-in fade-in duration-150">
-                    <div className="flex items-center justify-between">
-                      <label className="block text-[12px] font-medium text-slate-700">
-                        Qo&apos;shimcha telefon raqami (ixtiyoriy)
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowSecondaryPhone(false);
-                          setDriverSecondaryPhone("+998 ");
-                        }}
-                        className="text-xs text-rose-600 hover:text-rose-700 font-semibold hover:underline"
-                      >
-                        ✕ Bekor qilish
-                      </button>
-                    </div>
-                    <UzbekPhoneInput
-                      value={driverSecondaryPhone}
-                      onChange={(formatted) => setDriverSecondaryPhone(formatted)}
-                      placeholder="+998 (93) 987-65-43"
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div>
-              {drivers.length === 0 ? (
-                <p className="text-xs text-slate-500 italic p-2 bg-slate-50 rounded-lg">
-                  Avvalroq kiritilgan haydovchilar mavjud emas. Yangi haydovchi kiriting.
-                </p>
-              ) : (
-                <select
-                  value={driverId}
-                  onChange={(e) => setDriverId(Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 text-sm font-medium bg-white border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                >
-                  {drivers.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.full_name} ({d.phone}{d.secondary_phone ? `, ${d.secondary_phone}` : ""})
-                    </option>
-                  ))}
-                </select>
               )}
-            </div>
+              <button
+                type="button"
+                onClick={onReloadDrivers}
+                className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition cursor-pointer"
+              >
+                Ro&apos;yxatni yangilash
+              </button>
+            </>
+          ) : (
+            <>
+              <select
+                value={driverId}
+                onChange={(e) => setDriverChoice(e.target.value ? Number(e.target.value) : "")}
+                className="w-full px-3.5 py-2.5 text-sm font-medium bg-white border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+              >
+                <option value="">Ijarachini tanlang</option>
+                {approvedDrivers.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.full_name} ({d.phone}{d.secondary_phone ? `, ${d.secondary_phone}` : ""})
+                  </option>
+                ))}
+              </select>
+              <p className="text-[12px] text-slate-500 leading-relaxed">
+                Kerakli ijarachi ro&apos;yxatda yo&apos;qmi? Unga «Sozlamalar»dagi taklif havolasini yuboring: ochishi bilan shu yerda chiqadi.
+              </p>
+            </>
           )}
         </div>
 
@@ -782,6 +700,18 @@ export function ContractTab({
           </div>
         </div>
 
+        {/* Next to the button: at the top of the form it would be off screen */}
+        {submitMessage && (
+          <div
+            ref={scrollToMessage}
+            role="alert"
+            className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center gap-2"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{submitMessage}</span>
+          </div>
+        )}
+
         {/* Submit Button */}
         <button
           type="submit"
@@ -795,43 +725,15 @@ export function ContractTab({
 
       {/* Subscription Limit Modal */}
       {showLimitModal && (
-        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl p-5 max-w-sm w-full space-y-4 shadow-2xl text-center animate-in zoom-in-95 duration-200">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-200/70 shadow-xs">
-              <Zap className="w-7 h-7" />
-            </div>
-            <div className="space-y-1.5">
-              <h3 className="font-bold text-base text-slate-900">
-                Tarif Limiti Yetib Keldi
-              </h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                {limitModalReason || contractLimitReason}
-              </p>
-            </div>
-
-            <div className="space-y-2 pt-2">
-              <button
-                type="button"
-                onClick={() => router.push("/subscription")}
-                className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Zap className="w-4 h-4 text-amber-300" />
-                <span>Standart tarifga o&apos;tish</span>
-              </button>
-              <button
-                data-dialog-close
-                type="button"
-                onClick={() => {
-                  setShowLimitModal(false);
-                  onNavigateCars();
-                }}
-                className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition cursor-pointer"
-              >
-                Orqaga qaytish
-              </button>
-            </div>
-          </div>
-        </div>
+        <LimitModal
+          title="Limit tugadi"
+          reason={limitModalReason || contractLimitReason}
+          closeLabel="Orqaga qaytish"
+          onClose={() => {
+            setShowLimitModal(false);
+            onNavigateCars();
+          }}
+        />
       )}
     </div>
   );

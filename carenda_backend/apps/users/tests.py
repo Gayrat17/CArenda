@@ -14,6 +14,7 @@ from rest_framework.test import APIClient
 from apps.fleet.models import Car
 from apps.users.models import SubscriptionSettings, User, UserSetting
 from apps.users.serializers import UserMeSerializer
+from apps.users.test_helpers import approve_driver
 
 
 def make_tg_init_data(
@@ -105,10 +106,15 @@ class UserModelTests(TestCase):
         self.user.expires_at = timezone.now() - timedelta(days=1)
         self.assertFalse(self.user.can_add_car)
 
-    def test_owner_tenant_code_auto_generation(self):
-        self.assertIsNotNone(self.user.tenant_code)
-        self.assertTrue(self.user.tenant_code.startswith("AR-"))
-        self.assertRegex(self.user.tenant_code, r"^AR-[A-Z0-9]{6}$")
+    def test_profile_carries_no_code_of_the_arendator(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        for profile in (
+            client.get("/api/v1/me/").json(),
+            client.get("/api/v1/bootstrap/").json()["me"],
+        ):
+            self.assertEqual(profile["id"], self.user.id)
+            self.assertEqual([key for key in profile if "code" in key], [])
 
     def test_user_driver_role_properties(self):
         user_driver = User.objects.create_user(
@@ -466,6 +472,7 @@ class SubscriptionFlowTests(TestCase):
             full_name="Haydovchi Sinov",
             phone="+998901234567",
         )
+        approve_driver(driver)
 
         # Create 3 contracts (allowed)
         for i in range(1, 4):
@@ -600,46 +607,6 @@ class AuthOnboardingRBACFlowTests(TestCase):
         self.client_arendator = APIClient()
         self.client_arendator.force_authenticate(user=self.arendator)
 
-    def test_verify_code_invalid_returns_exact_uzbek_message(self):
-        res = self.client_raw.post(
-            "/api/v1/auth/verify-code/",
-            {"code": "INVALID_XYZ"},
-            format="json",
-        )
-        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
-        data = res.json()
-        self.assertFalse(data.get("valid"))
-        self.assertEqual(
-            data.get("detail"),
-            "Kiritilgan maxsus kod xato! Iltimos, arendatoringizdan to'g'ri kodni so'rang.",
-        )
-
-    def test_verify_code_with_contract_and_arendator_codes(self):
-        # 1. Verify contract invite code
-        res_contract = self.client_raw.post(
-            "/api/v1/auth/verify-code/",
-            {"code": self.contract.invite_code},
-            format="json",
-        )
-        self.assertEqual(res_contract.status_code, status.HTTP_200_OK)
-        c_data = res_contract.json()
-        self.assertTrue(c_data["valid"])
-        self.assertEqual(c_data["type"], "contract")
-        self.assertEqual(c_data["car_name"], "Chevrolet Cobalt")
-        self.assertEqual(c_data["plate_number"], "01A999AA")
-
-        # 2. Verify Arendator tenant/invite code
-        res_arendator = self.client_raw.post(
-            "/api/v1/auth/verify-code/",
-            {"code": self.arendator.tenant_code},
-            format="json",
-        )
-        self.assertEqual(res_arendator.status_code, status.HTTP_200_OK)
-        a_data = res_arendator.json()
-        self.assertTrue(a_data["valid"])
-        self.assertEqual(a_data["type"], "arendator")
-        self.assertEqual(a_data["arendator_name"], "Arendator Aka")
-
     def test_complete_onboarding_arendator(self):
         res = self.client_raw.post(
             "/api/v1/auth/complete-onboarding/",
@@ -659,18 +626,11 @@ class AuthOnboardingRBACFlowTests(TestCase):
         self.raw_user.refresh_from_db()
         self.assertTrue(self.raw_user.is_onboarded)
         self.assertEqual(self.raw_user.role, User.RoleChoices.ARENDATOR)
-        self.assertTrue(bool(self.raw_user.tenant_code))
+        self.assertTrue(bool(self.raw_user.invite_code))
 
-    def test_complete_onboarding_ijarachi_links_contract_and_driver(self):
-        res = self.client_raw.post(
-            "/api/v1/auth/complete-onboarding/",
-            {
-                "role": "ijarachi",
-                "phone_number": "+998912223344",
-                "invite_code": self.contract.invite_code,
-                "full_name": "Haydovchi Botirjon",
-            },
-            format="json",
+    def test_complete_onboarding_ijarachi_saves_role_and_phone_without_linking(self):
+        res = self._onboard_ijarachi(
+            self.client_raw, phone_number="+998912223344", full_name="Haydovchi Botirjon"
         )
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         data = res.json()
@@ -679,16 +639,20 @@ class AuthOnboardingRBACFlowTests(TestCase):
 
         self.raw_user.refresh_from_db()
         self.assertEqual(self.raw_user.role, User.RoleChoices.IJARACHI)
-        self.assertEqual(self.raw_user.linked_arendator, self.arendator)
+        self.assertIn("222 33 44", self.raw_user.phone)
+        self.assertIsNone(self.raw_user.linked_arendator)
 
-        # Check driver linked
         self.driver.refresh_from_db()
-        self.assertEqual(self.driver.user, self.raw_user)
+        self.assertIsNone(self.driver.user)
 
-    def _onboard_ijarachi(self, client, code, **extra):
-        payload = {"role": "ijarachi", "phone_number": "+998935556677", "invite_code": code}
+    def _onboard_ijarachi(self, client, **extra):
+        payload = {"role": "ijarachi", "phone_number": "+998935556677"}
         payload.update(extra)
         return client.post("/api/v1/auth/complete-onboarding/", payload, format="json")
+
+    def _link_driver_to_raw_user(self):
+        self.driver.user = self.raw_user
+        self.driver.save(update_fields=["user"])
 
     def _new_raw_client(self, telegram_id):
         user = User.objects.create_user(
@@ -701,64 +665,40 @@ class AuthOnboardingRBACFlowTests(TestCase):
         client.force_authenticate(user=user)
         return user, client
 
-    def test_contract_code_cannot_take_over_already_linked_driver(self):
-        self.assertEqual(
-            self._onboard_ijarachi(self.client_raw, self.contract.invite_code).status_code, 200
-        )
+    def test_onboarding_cannot_take_over_already_linked_driver(self):
+        self._link_driver_to_raw_user()
 
         attacker, attacker_client = self._new_raw_client(111222333)
-        res = self._onboard_ijarachi(attacker_client, self.contract.invite_code)
+        res = self._onboard_ijarachi(
+            attacker_client, phone_number="+998912223344", full_name="Haydovchi Botir"
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
 
-        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("boshqa Telegram akkauntga", res.json()["detail"])
         self.driver.refresh_from_db()
         self.assertEqual(self.driver.user, self.raw_user)
         attacker.refresh_from_db()
-        self.assertFalse(attacker.is_onboarded)
+        attacker_client.force_authenticate(user=attacker)
+        res = attacker_client.get("/api/v1/client/dashboard/")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.json()["contracts"], [])
 
-    def test_arendator_code_does_not_link_driver_by_typed_name_or_phone(self):
+    def test_typed_name_or_phone_does_not_link_driver(self):
         res = self._onboard_ijarachi(
-            self.client_raw,
-            self.arendator.tenant_code,
-            phone_number="+998912223344",
-            full_name="Haydovchi Botir",
+            self.client_raw, phone_number="+998912223344", full_name="Haydovchi Botir"
         )
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.driver.refresh_from_db()
         self.assertIsNone(self.driver.user)
 
-    def test_invite_code_guessing_is_locked_after_repeated_failures(self):
-        from django.core.cache import cache
-
-        from apps.users.throttling import CODE_FAILURE_LIMIT
-
-        self.addCleanup(cache.clear)
-        for _ in range(CODE_FAILURE_LIMIT):
-            self.assertEqual(self._onboard_ijarachi(self.client_raw, "CRWRONG1").status_code, 400)
-
-        res = self._onboard_ijarachi(self.client_raw, self.contract.invite_code)
-        self.assertEqual(res.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
-        self.driver.refresh_from_db()
-        self.assertIsNone(self.driver.user)
-
-    def test_new_codes_are_longer(self):
+    def test_new_contract_codes_are_longer(self):
         from apps.fleet.models import generate_contract_invite_code
-        from apps.users.models import generate_unique_tenant_code
 
         self.assertRegex(generate_contract_invite_code(), r"^CR[A-Z0-9]{6}$")
-        self.assertRegex(generate_unique_tenant_code(), r"^AR-[A-Z0-9]{6}$")
 
     def test_strict_rbac_ijarachi_cannot_access_arendator_endpoints(self):
         # Onboard as Ijarachi
-        self.client_raw.post(
-            "/api/v1/auth/complete-onboarding/",
-            {
-                "role": "ijarachi",
-                "phone_number": "+998912223344",
-                "invite_code": self.contract.invite_code,
-            },
-            format="json",
-        )
+        self._onboard_ijarachi(self.client_raw, phone_number="+998912223344")
+        self._link_driver_to_raw_user()
 
         # 1. Accessing Arendator Dashboard must return 403 Forbidden
         res_dash = self.client_raw.get("/api/v1/dashboard/")
@@ -781,15 +721,8 @@ class AuthOnboardingRBACFlowTests(TestCase):
 
     def test_client_dashboard_and_excel_export(self):
         # Onboard as Ijarachi
-        self.client_raw.post(
-            "/api/v1/auth/complete-onboarding/",
-            {
-                "role": "ijarachi",
-                "phone_number": "+998912223344",
-                "invite_code": self.contract.invite_code,
-            },
-            format="json",
-        )
+        self._onboard_ijarachi(self.client_raw, phone_number="+998912223344")
+        self._link_driver_to_raw_user()
 
         # GET /api/v1/client/dashboard/
         res_dash = self.client_raw.get("/api/v1/client/dashboard/")

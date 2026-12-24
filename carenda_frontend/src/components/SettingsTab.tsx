@@ -7,7 +7,6 @@ import {
   Check,
   Save,
   AlertCircle,
-  Copy,
   Lock,
   ChevronRight,
   LogOut,
@@ -16,6 +15,8 @@ import { User as UserType } from "@/types/fleet";
 import { logout, updateMe } from "@/lib/api";
 import { formatDateTime, formatPercent } from "@/lib/utils";
 import { resolveUserIdentity } from "@/lib/identity";
+import { MerchantSettingsCard } from "@/components/MerchantSettingsCard";
+import { InviteLinkCard } from "@/components/InviteLinkCard";
 
 interface SettingsTabProps {
   user: UserType | null;
@@ -31,7 +32,6 @@ export function SettingsTab({ user, activeContractsCount, onRefreshUser }: Setti
   );
   const [loading, setLoading] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Logout state
@@ -79,17 +79,6 @@ export function SettingsTab({ user, activeContractsCount, onRefreshUser }: Setti
   };
 
   const presetPercents = ["15", "20", "25", "30"];
-
-  const handleCopyCode = async () => {
-    if (!user?.tenant_code) return;
-    try {
-      await navigator.clipboard.writeText(user.tenant_code);
-      setCopiedCode(true);
-      setTimeout(() => setCopiedCode(false), 2000);
-    } catch {
-      // fallback
-    }
-  };
 
   return (
     <div className="space-y-3">
@@ -201,30 +190,17 @@ export function SettingsTab({ user, activeContractsCount, onRefreshUser }: Setti
         </div>
       </div>
 
-      {/* Tenant Code Card for Arendator */}
-      {(user?.role === "arendator" || user?.role === "owner") && (user?.invite_code || user?.tenant_code) && (
-        <div className="bg-blue-50 border border-blue-200 px-4 py-3 rounded-2xl shadow-xs space-y-2">
-          <span className="block text-xs font-bold text-blue-900 uppercase tracking-wide">
-            Arendator kodingiz
-          </span>
-          <div className="flex items-center justify-between bg-white px-3.5 py-2.5 rounded-xl border border-blue-200">
-            <span className="font-mono font-extrabold text-lg tracking-wider text-blue-700">
-              {user.invite_code || user.tenant_code}
-            </span>
-            <button
-              type="button"
-              onClick={handleCopyCode}
-              className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition active:scale-95"
-            >
-              {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedCode ? "Nusxalandi" : "Nusxalash"}</span>
-            </button>
-          </div>
-          <p className="text-[12px] text-blue-700 leading-relaxed">
-            Mijozlar (ijarachilar) shartnomasini ko&apos;rish uchun shu kodni kiritadi.
-          </p>
-        </div>
+      {/* Renter invite link for Arendator */}
+      {(user?.role === "arendator" || user?.role === "owner") && user.invite_link && (
+        <InviteLinkCard
+          inviteLink={user.invite_link}
+          title="Ijarachi taklif qilish"
+          description="Havolani ijarachiga yuboring: ochishi bilan u sizga bog'lanadi. QR kod va havolani yangilash botdagi «Ijarachi taklif qilish» tugmasida."
+        />
       )}
+
+      {/* Click / Payme cashbox for renters' online payments */}
+      {(user?.role === "arendator" || user?.role === "owner") && <MerchantSettingsCard />}
 
       {/* Profile and Settings Form */}
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -280,12 +256,9 @@ export function SettingsTab({ user, activeContractsCount, onRefreshUser }: Setti
                 value={user?.phone || identity.phone || "Kiritilmagan"}
                 className="w-full px-3.5 py-2.5 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-500 cursor-not-allowed select-none"
               />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[12px] font-semibold text-slate-500 bg-slate-200/70 px-2 py-0.5 rounded-md">
-                Telegram orqali
-              </span>
             </div>
             <p className="text-[12px] text-slate-400 mt-1 leading-normal">
-              Telefon raqami Telegram profilingiz orqali tasdiqlangan va xavfsizlik maqsadida o&apos;zgartirilmaydi.
+              Raqam ro&apos;yxatdan o&apos;tishda kiritilgan va xavfsizlik uchun bu yerda o&apos;zgartirilmaydi. O&apos;zgartirish kerak bo&apos;lsa, qo&apos;llab-quvvatlash xizmatiga yozing.
             </p>
           </div>
         </div>

@@ -4,6 +4,7 @@ import re
 from datetime import timedelta
 from html import escape as esc
 
+import segno
 from django.conf import settings
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
@@ -47,13 +48,7 @@ from apps.users.services import (
     process_subscription_approval,
     process_subscription_rejection,
 )
-from apps.users.throttling import (
-    CODE_ATTEMPTS_BLOCKED_MESSAGE,
-    AuthRateThrottle,
-    InviteCodeRateThrottle,
-    code_attempts_blocked,
-    register_code_failure,
-)
+from apps.users.throttling import AuthRateThrottle, InviteShareThrottle
 
 logger = logging.getLogger(__name__)
 
@@ -157,7 +152,6 @@ def notify_admins_of_subscription_request(sub_request: SubscriptionRequest) -> b
         f"👤 <b>Mijoz:</b> {esc(user.full_name or user.username or '')}"
         f" (@{esc(user.username or 'mavjud emas')})\n"
         f"📱 <b>Telefon:</b> {esc(user.phone or 'kiritilmagan')}\n"
-        f"🔑 <b>Arendator kodi:</b> <code>{esc(user.tenant_code or '—')}</code>\n"
         f"📦 <b>Tarif:</b> <b>{plan_name}</b>\n💰 <b>Summa:</b> <b>{amount_str} UZS</b>\n"
         f"📝 <b>Izoh:</b> {esc((sub_request.note or 'Kiritilmagan')[:500])}\n"
         f"📅 <b>Vaqt:</b> {created_str}\n\n"
@@ -207,6 +201,64 @@ def notify_admins_of_subscription_request(sub_request: SubscriptionRequest) -> b
     except Exception:
         logger.exception("Error sending subscription admin alerts")
         return False
+
+
+class InviteShareAPIView(APIView):
+    """Prepares the arendator's own invitation for the Mini App's share dialog."""
+
+    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly]
+    throttle_classes = [InviteShareThrottle]
+
+    def post(self, request):
+        from aiogram import Bot
+        from aiogram.exceptions import TelegramAPIError
+        from aiogram.utils.token import TokenValidationError
+
+        from apps.bot.services import prepare_invitation
+
+        arendator = request.user
+        if not arendator.invite_link:
+            return Response(
+                {"detail": "Taklif havolasi faqat arendatorlarda bo'ladi."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        async def _prepare():
+            bot = Bot(token=settings.TELEGRAM_BOT_TOKEN)
+            try:
+                return await prepare_invitation(bot, arendator)
+            finally:
+                await bot.session.close()
+
+        try:
+            message_id = asyncio.run(_prepare())
+        except (TelegramAPIError, TokenValidationError) as e:
+            logger.warning("Could not prepare an invitation: %s", e)
+            return Response(
+                {"detail": "Telegram taklif xabarini tayyorlay olmadi."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response({"prepared_message_id": message_id})
+
+
+class InviteQrAPIView(APIView):
+    """The arendator's invite link and its QR code, for the Mini App to show."""
+
+    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly]
+
+    def get(self, request):
+        link = request.user.invite_link
+        if not link:
+            return Response(
+                {"detail": "Taklif havolasi faqat arendatorlarda bo'ladi."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        # micro=False: phone cameras do not read Micro QR codes. The white background keeps
+        # the code scannable on any page colour.
+        qr = segno.make(link, error="m", micro=False)
+        return Response(
+            {"invite_link": link, "qr": qr.svg_data_uri(scale=8, border=4, light="#fff")}
+        )
 
 
 class PaymentSettingsAPIView(APIView):
@@ -385,109 +437,9 @@ class TelegramAuthAPIView(APIView):
         return Response(UserMeSerializer(user).data, status=status.HTTP_200_OK)
 
 
-def _find_contract_or_arendator_by_code(raw_code: str):
-    """Finds an active Contract or Arendator matching the normalized invite code."""
-    clean = str(raw_code or "").strip().upper().replace(" ", "")
-    if not clean:
-        return None, None
-    candidates = [clean]
-    if clean.startswith("AR") and "-" not in clean and len(clean) >= 5:
-        candidates.append(f"AR-{clean[2:]}")
-    if clean.startswith("CR") and "-" in clean:
-        candidates.append(clean.replace("-", ""))
-
-    for code in candidates:
-        contract = (
-            Contract.objects.filter(invite_code__iexact=code, is_active=True)
-            .select_related("owner", "car", "driver")
-            .first()
-        )
-        if contract:
-            return contract, contract.owner
-        arendator = User.objects.filter(
-            Q(tenant_code__iexact=code) | Q(invite_code__iexact=code),
-            role=User.RoleChoices.ARENDATOR,
-        ).first()
-        if arendator:
-            return None, arendator
-    return None, None
-
-
-class VerifyInviteCodeAPIView(APIView):
-    """
-    Verifies a special invite code entered by an Ijarachi/client.
-    Accepts: {"code": "CR4829"} (or {"invite_code": "..."}).
-    Returns 200 with metadata if valid, or 400 with exact Uzbek error message if invalid.
-    """
-
-    # Only Telegram users: anonymous callers could enumerate codes and read the details.
-    permission_classes = [IsAuthenticated]
-    throttle_classes = [InviteCodeRateThrottle]
-
-    def post(self, request):
-        user = request.user
-        attempt_id = user.telegram_id or f"user-{user.pk}"
-        if code_attempts_blocked(attempt_id):
-            return Response(
-                {"valid": False, "detail": CODE_ATTEMPTS_BLOCKED_MESSAGE},
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
-
-        raw_code = str(request.data.get("code") or request.data.get("invite_code") or "")
-        contract, arendator = _find_contract_or_arendator_by_code(raw_code)
-        # A contract already taken by another account is reported like a wrong code, so its
-        # details are only shown to the person it can still be linked to.
-        if contract and contract.driver and contract.driver.user_id not in (None, user.pk):
-            contract = arendator = None
-
-        if contract:
-            owner_name = contract.owner.full_name or contract.owner.username or "Arendator"
-            return Response(
-                {
-                    "valid": True,
-                    "type": "contract",
-                    "code": contract.invite_code,
-                    "contract_id": contract.id,
-                    "arendator_id": contract.owner.id,
-                    "arendator_name": owner_name,
-                    "car_name": contract.car.name,
-                    "plate_number": contract.car.plate_number,
-                    "monthly_amount": str(contract.monthly_amount),
-                },
-                status=status.HTTP_200_OK,
-            )
-
-        if arendator:
-            owner_name = arendator.full_name or arendator.username or "Arendator"
-            return Response(
-                {
-                    "valid": True,
-                    "type": "arendator",
-                    "code": arendator.invite_code or arendator.tenant_code,
-                    "arendator_id": arendator.id,
-                    "arendator_name": owner_name,
-                    "car_name": None,
-                    "plate_number": None,
-                },
-                status=status.HTTP_200_OK,
-            )
-
-        register_code_failure(attempt_id)
-        return Response(
-            {
-                "valid": False,
-                "detail": (
-                    "Kiritilgan maxsus kod xato! Iltimos, arendatoringizdan to'g'ri kodni so'rang."
-                ),
-            },
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-
-
 class CompleteOnboardingAPIView(APIView):
     """
-    Completes user onboarding by setting role, saving verified phone,
-    and linking Ijarachi to their Arendator/Contract.
+    Completes user onboarding by setting the role and saving the phone.
     """
 
     permission_classes = [IsAuthenticated]
@@ -531,73 +483,15 @@ class CompleteOnboardingAPIView(APIView):
             )
         formatted_phone = format_uzbek_phone(raw_phone)
 
-        invite_code = (
-            str(request.data.get("invite_code") or request.data.get("code") or "").strip().upper()
-        )
         full_name = str(request.data.get("full_name") or "").strip()
 
-        if role == User.RoleChoices.IJARACHI:
-            if not invite_code:
-                return Response(
-                    {"detail": "Ijarachi uchun maxsus kod kiritilishi majburiy."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            attempt_id = user.telegram_id or f"user-{user.pk}"
-            if code_attempts_blocked(attempt_id):
-                return Response(
-                    {"detail": CODE_ATTEMPTS_BLOCKED_MESSAGE},
-                    status=status.HTTP_429_TOO_MANY_REQUESTS,
-                )
-
-            # Match contract or arendator
-            contract, matched_arendator = _find_contract_or_arendator_by_code(invite_code)
-            if contract and contract.driver and contract.driver.user_id not in (None, user.pk):
-                register_code_failure(attempt_id)
-                return Response(
-                    {
-                        "detail": "Bu shartnoma allaqachon boshqa Telegram akkauntga bog'langan. "
-                        "Iltimos, arendatoringizga murojaat qiling."
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if not matched_arendator:
-                register_code_failure(attempt_id)
-                return Response(
-                    {
-                        "valid": False,
-                        "detail": (
-                            "Kiritilgan maxsus kod xato! Iltimos, arendatoringizdan to'g'ri kodni "
-                            "so'rang."
-                        ),
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            user.linked_arendator = matched_arendator
-            user.parent_owner = matched_arendator
-            if contract:
-                if contract.driver:
-                    contract.driver.user = user
-                    if not contract.driver.phone:
-                        contract.driver.phone = formatted_phone
-                    contract.driver.save(update_fields=["user", "phone"])
-                if (
-                    not User.objects.filter(invite_code__iexact=contract.invite_code)
-                    .exclude(pk=user.pk)
-                    .exists()
-                ):
-                    user.invite_code = contract.invite_code
-            # With only an arendator code, the driver record is linked by the bot once the
-            # user shares a Telegram-verified contact (save_user_phone); the phone typed here
-            # is unverified, so matching on it (or on a name) would let anyone claim a contract.
-
-            user.role = User.RoleChoices.IJARACHI
-
-        else:  # Arendator
-            user.role = User.RoleChoices.ARENDATOR
+        user.role = role
+        if role == User.RoleChoices.ARENDATOR:
             user.linked_arendator = None
             user.parent_owner = None
+        # An ijarachi is not linked to anyone here: the phone typed in this form is unverified,
+        # so matching on it (or on a name) would let anyone claim a contract. Linking happens
+        # in the bot, through the arendator's invite link and approval.
 
         user.phone = formatted_phone
         user.phone_number = formatted_phone
@@ -666,7 +560,6 @@ class SwitchRoleAPIView(APIView):
 
         # If user is an arendator and has active contracts with real clients,
         # block the destructive switch
-        from apps.fleet.models import Contract
 
         if user.role == User.RoleChoices.ARENDATOR:
             active_contracts_count = Contract.objects.filter(owner=user, is_active=True).count()
@@ -682,19 +575,14 @@ class SwitchRoleAPIView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+        # invite_code stays: the link works only while its arendator is onboarded, and a
+        # shared link or printed QR code must not die when the same role is chosen again.
         user.is_onboarded = False
         user.is_registered = False
         user.linked_arendator = None
         user.parent_owner = None
-        user.invite_code = None
         user.save(
-            update_fields=[
-                "is_onboarded",
-                "is_registered",
-                "linked_arendator",
-                "parent_owner",
-                "invite_code",
-            ]
+            update_fields=["is_onboarded", "is_registered", "linked_arendator", "parent_owner"]
         )
 
         invalidate_tenant_cache(user.id, getattr(user, "telegram_id", None))
@@ -734,12 +622,13 @@ class SuperadminArendatorsAPIView(APIView):
                 annotated_active_contracts=Count(
                     "contracts", filter=Q(contracts__is_active=True), distinct=True
                 ),
+                annotated_total_contracts=Count("contracts", distinct=True),
             )
             .order_by("-date_joined")
         )
 
         # Compute global KPIs across all registered Arendators and platform stats
-        from apps.fleet.models import Car, Contract
+        from apps.fleet.models import Car
 
         total_cars = Car.objects.count()
         total_contracts = Contract.objects.count()
@@ -760,7 +649,14 @@ class SuperadminArendatorsAPIView(APIView):
             "active_contracts": active_contracts,
             "total_drivers": total_drivers,
         }
-        all_arendators = list(base_qs)
+        # A superadmin may also run a fleet; only then is it counted as an arendator.
+        all_arendators = [
+            u
+            for u in base_qs
+            if u.role != User.RoleChoices.SUPERADMIN
+            or u.annotated_cars_count
+            or u.annotated_total_contracts
+        ]
         for u in all_arendators:
             kpi["total"] += 1
             if u.is_frozen:
@@ -787,7 +683,6 @@ class SuperadminArendatorsAPIView(APIView):
                             u.phone,
                             u.phone_number,
                             u.username,
-                            u.tenant_code,
                         ],
                     )
                 ).lower()

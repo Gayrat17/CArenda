@@ -2,13 +2,14 @@ import asyncio
 import calendar
 import logging
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from html import escape as esc
 
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import Count, F, Min, Prefetch, Q, Sum
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -18,11 +19,16 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.bot.services import (
+    ReminderError,
+    preview_contract_reminder,
+    send_manual_reminder,
+)
 from apps.fleet.excel import (
     generate_single_contract_excel_report,
     generate_tenant_excel_report,
 )
-from apps.fleet.models import Car, Contract, Driver, Payment, normalize_phone
+from apps.fleet.models import Car, Contract, Driver, Payment, PaymentEntry
 from apps.fleet.permissions import (
     IsActiveSubscriptionOrTrial,
     IsArendatorOnly,
@@ -40,9 +46,11 @@ from apps.fleet.serializers import (
     ContractSummarySerializer,
     DriverSerializer,
     PaymentSerializer,
+    PromisedDateSerializer,
     RecordPaymentSerializer,
 )
 from apps.fleet.services import (
+    ContractLimitReached,
     calculate_contract_totals,
     close_contract_service,
     create_car_service,
@@ -50,13 +58,21 @@ from apps.fleet.services import (
     invalidate_tenant_cache,
     postpone_contract_payments_service,
     record_payment_service,
+    set_promised_date_service,
     unlink_driver_telegram_service,
 )
-from apps.users.models import User, UserSetting
+from apps.users.models import ArendatorTenant, User, UserSetting
 from apps.users.serializers import UserMeSerializer
-from apps.users.throttling import SensitiveActionThrottle
+from apps.users.throttling import ReminderThrottle, SensitiveActionThrottle
 
 logger = logging.getLogger(__name__)
+
+
+def _comment_date(payment: Payment) -> str | None:
+    """A note is saved together with money, so paid_at tells when it was written."""
+    if not payment.comment or not payment.paid_at:
+        return None
+    return str(timezone.localdate(payment.paid_at))
 
 
 def get_dashboard_data_for_owner(owner, today=None):
@@ -89,71 +105,67 @@ def get_dashboard_data_for_owner(owner, today=None):
     active_contracts_count = contract_stats["active"] or 0
     completed_contracts_count = contract_stats["completed"] or 0
 
-    # Expected/remaining amounts and monthly figures cover active contracts only
+    # Expected/remaining amounts cover active contracts only
     active_payments = Payment.objects.filter(contract__owner=owner, contract__is_active=True)
-    # Whole-contract and current-calendar-month totals in a single query
     start_of_month = date(today.year, today.month, 1)
     last_day = calendar.monthrange(today.year, today.month)[1]
     end_of_month = date(today.year, today.month, last_day)
-    in_month = Q(due_date__gte=start_of_month, due_date__lte=end_of_month)
+    # Still to come this month: from today on, so overdue debt is never counted here
+    pending = Q(
+        status__in=Payment.OPEN_STATUSES,
+        paid_amount__lt=F("expected_amount"),
+        due_date__gte=today,
+        due_date__lte=end_of_month,
+    )
     sums = active_payments.aggregate(
         expected=Sum("expected_amount"),
         paid=Sum("paid_amount"),
-        month_expected=Sum("expected_amount", filter=in_month),
-        month_paid=Sum("paid_amount", filter=in_month),
+        pending=Sum(F("expected_amount") - F("paid_amount"), filter=pending),
+        pending_count=Count("id", filter=pending),
     )
     active_expected_usd = sums["expected"] or Decimal("0.00")
     active_collected_usd = sums["paid"] or Decimal("0.00")
     total_remaining_usd = max(Decimal("0.00"), active_expected_usd - active_collected_usd)
 
+    # Local month borders for the received_at datetimes
+    month_from = timezone.make_aware(datetime.combine(start_of_month, time.min))
+    month_to = timezone.make_aware(datetime.combine(end_of_month + timedelta(days=1), time.min))
     # Money received on closed contracts stays in the all-time totals; their cancelled
     # installments are no longer owed, so collected + remaining == expected still holds.
     closed_collected_usd = Payment.objects.filter(
         contract__owner=owner, contract__is_active=False
     ).aggregate(paid=Sum("paid_amount"))["paid"] or Decimal("0.00")
+    # From the history, because an installment can be paid in parts over several months
+    month_installments_usd = PaymentEntry.objects.filter(
+        payment__contract__owner=owner, received_at__gte=month_from, received_at__lt=month_to
+    ).aggregate(received=Sum("amount"))["received"] or Decimal("0.00")
     # Initial payments are received when the contract is signed and are not part of the
     # installment schedule, so they count as both expected and collected.
     initial_usd = contract_stats["initial"] or Decimal("0.00")
     total_expected_usd = active_expected_usd + closed_collected_usd + initial_usd
     total_collected_usd = active_collected_usd + closed_collected_usd + initial_usd
 
-    this_month_expected_usd = sums["month_expected"] or Decimal("0.00")
-    this_month_collected_usd = sums["month_paid"] or Decimal("0.00")
-    this_month_remaining_usd = max(
-        Decimal("0.00"), this_month_expected_usd - this_month_collected_usd
-    )
-
-    if this_month_expected_usd > Decimal("0.00"):
-        collection_rate = float(
-            min(
-                Decimal("100.0"),
-                (this_month_collected_usd / this_month_expected_usd) * Decimal("100.0"),
-            )
-        )
-    else:
-        collection_rate = 100.0 if this_month_collected_usd > Decimal("0.00") else 0.0
+    month_initial_usd = Contract.objects.filter(
+        owner=owner, start_date__gte=start_of_month, start_date__lte=today
+    ).aggregate(initial=Sum("initial_payment"))["initial"] or Decimal("0.00")
 
     # Overdue debt, one row per contract. Only a contract's oldest unpaid month can take a
     # payment, so listing every overdue month made the list (and the payload) grow with
     # each month of debt while the extra rows were locked anyway.
-    overdue_base = Payment.objects.filter(
-        contract__owner=owner,
-        contract__is_active=True,
-        status__in=Payment.OPEN_STATUSES,
-        due_date__lt=today,
-    )
-    overdue_totals = {
-        row["contract_id"]: row
-        for row in overdue_base.values("contract_id").annotate(
-            months=Count("id"),
-            debt=Sum(F("expected_amount") - F("paid_amount")),
+    overdue_qs = (
+        Payment.objects.filter(
+            contract__owner=owner,
+            contract__is_active=True,
+            status__in=Payment.OPEN_STATUSES,
+            due_date__lt=today,
         )
-    }
-    oldest_overdue = (
-        overdue_base.select_related("contract__car", "contract__driver")
+        .select_related("contract__car", "contract__driver")
         .order_by("contract_id", "due_date", "month_number")
-        .distinct("contract_id")
     )
+    # All overdue installments in one query, oldest first within each contract
+    overdue_by_contract: dict[int, list[Payment]] = {}
+    for p in overdue_qs:
+        overdue_by_contract.setdefault(p.contract_id, []).append(p)
 
     # Precompute minimum unpaid month per contract in 1 single query to avoid N+1 queries
     min_unpaid_months = dict(
@@ -166,9 +178,12 @@ def get_dashboard_data_for_owner(owner, today=None):
 
     total_overdue_usd = Decimal("0.00")
     overdue_payments_data = []
-    for p in sorted(oldest_overdue, key=lambda x: (x.due_date, x.contract_id)):
-        totals = overdue_totals[p.contract_id]
-        contract_debt = max(Decimal("0.00"), totals["debt"] or Decimal("0.00"))
+    for rows in sorted(
+        overdue_by_contract.values(), key=lambda r: (r[0].due_date, r[0].contract_id)
+    ):
+        p = rows[0]
+        debt = sum((r.expected_amount - r.paid_amount for r in rows), Decimal("0.00"))
+        contract_debt = max(Decimal("0.00"), debt)
         total_overdue_usd += contract_debt
         has_prior_unpaid = min_unpaid_months.get(p.contract_id, 999999) < p.month_number
         overdue_payments_data.append(
@@ -185,11 +200,25 @@ def get_dashboard_data_for_owner(owner, today=None):
                 "paid_amount": f"{p.paid_amount:.2f}",
                 "remaining_amount": f"{p.remaining_amount:.2f}",
                 "days_overdue": max(0, (today - p.due_date).days),
-                "overdue_months": totals["months"],
+                "overdue_months": len(rows),
                 "overdue_total": f"{contract_debt:.2f}",
                 "comment": p.comment or "",
                 "can_pay": not has_prior_unpaid,
                 "is_postponed": bool(p.is_postponed or "[1 oyga surildi]" in (p.comment or "")),
+                "comment_date": _comment_date(p),
+                "installments": [
+                    {
+                        "id": r.id,
+                        "month_number": r.month_number,
+                        "due_date": str(r.due_date),
+                        "remaining_amount": f"{r.remaining_amount:.2f}",
+                        "days_overdue": (today - r.due_date).days,
+                    }
+                    for r in rows
+                ],
+                "reminded_today": all(r.last_notified_date == today for r in rows),
+                "promised_date": str(p.promised_date) if p.promised_date else None,
+                "promised_in_days": (p.promised_date - today).days if p.promised_date else None,
             }
         )
 
@@ -229,10 +258,13 @@ def get_dashboard_data_for_owner(owner, today=None):
                 "remaining_amount": f"{rem:.2f}",
                 "days_until_due": days_until_due,
                 "comment": p.comment or "",
+                "comment_date": _comment_date(p),
                 "can_pay": not has_prior_unpaid,
                 "is_postponed": bool(p.is_postponed or "[1 oyga surildi]" in (p.comment or "")),
             }
         )
+
+    can_create_contract, create_contract_error = owner.check_can_create_contract()
 
     data = {
         # Legacy fields for test compatibility
@@ -248,11 +280,15 @@ def get_dashboard_data_for_owner(owner, today=None):
         "total_expected_usd": f"{total_expected_usd:.2f}",
         "total_collected_usd": f"{total_collected_usd:.2f}",
         "total_remaining_usd": f"{total_remaining_usd:.2f}",
-        # Current Month Collection Rate
-        "this_month_expected_usd": f"{this_month_expected_usd:.2f}",
-        "this_month_collected_usd": f"{this_month_collected_usd:.2f}",
-        "this_month_remaining_usd": f"{this_month_remaining_usd:.2f}",
-        "this_month_collection_rate": round(collection_rate, 1),
+        # Current month: still to come, and already received
+        "this_month_pending_usd": f"{sums['pending'] or Decimal('0.00'):.2f}",
+        "this_month_pending_count": sums["pending_count"],
+        "this_month_received_installments_usd": f"{month_installments_usd:.2f}",
+        "this_month_received_initial_usd": f"{month_initial_usd:.2f}",
+        "this_month_received_usd": f"{month_installments_usd + month_initial_usd:.2f}",
+        # Plan limit, so the app can show it before opening the form
+        "can_create_contract": can_create_contract,
+        "create_contract_error": create_contract_error,
         # Overdue stats & list
         "overdue_count": len(overdue_payments_data),
         "total_overdue_usd": f"{total_overdue_usd:.2f}",
@@ -296,22 +332,9 @@ def get_cars_data_for_owner(owner):
 def get_user_schedule_data(user):
     has_driver = Driver.objects.filter(user=user).exists()
     # Deliberately no matching on user.phone here: the web onboarding form stores the
-    # phone as typed (unverified), so matching on it would let anyone with an arendator
-    # code claim another renter's contract. Phone-based linking happens only in the bot
-    # (save_user_phone), where the contact is verified to belong to the sender.
-
-    if not has_driver and getattr(user, "invite_code", None):
-        c = (
-            Contract.objects.filter(invite_code__iexact=user.invite_code, is_active=True)
-            .select_related("driver", "owner")
-            .first()
-        )
-        if c and c.driver and c.driver.user_id in (None, user.pk):
-            has_driver = True
-            if not c.driver.user_id:
-                c.driver.user = user
-                c.driver.save(update_fields=["user"])
-
+    # phone as typed (unverified), so matching on it would let anyone claim another
+    # renter's contract. Phone-based linking happens only in the bot (save_user_phone),
+    # where the contact is verified to belong to the sender.
     if not has_driver:
         return []
 
@@ -346,7 +369,7 @@ def get_user_schedule_data(user):
                     "expected_amount": f"{p.expected_amount:.2f}",
                     "paid_amount": f"{p.paid_amount:.2f}",
                     "remaining_amount": f"{p.remaining_amount:.2f}",
-                    "status": p.status,
+                    "status": p.effective_status,
                     "paid_at": timezone.localtime(p.paid_at).isoformat() if p.paid_at else None,
                     "comment": p.comment,
                     "days_overdue": max(0, days_overdue),
@@ -561,7 +584,15 @@ class DriverListCreateAPIView(APIView):
     def get(self, request):
         owner = request.user.tenant_owner
         drivers = owner.drivers.all().order_by("-created_at")
-        return Response(DriverSerializer(drivers, many=True).data)
+        approved_tenant_ids = set(
+            owner.tenant_links.filter(status=ArendatorTenant.Status.APPROVED).values_list(
+                "tenant_id", flat=True
+            )
+        )
+        serializer = DriverSerializer(
+            drivers, many=True, context={"approved_tenant_ids": approved_tenant_ids}
+        )
+        return Response(serializer.data)
 
     def post(self, request):
         owner = request.user.tenant_owner
@@ -651,16 +682,13 @@ class ContractCalculateAPIView(APIView):
 def _linked_user_for_phone(owner, phone):
     """Telegram account already linked to one of this arendator's drivers with this phone.
 
-    The arendator typed the phone and that driver was linked by the renter's own code or
+    The arendator typed the phone and that driver was linked by an approved request or a
     verified contact, so a new contract for the same number belongs to the same renter.
     """
-    wanted = normalize_phone(phone)
-    if not wanted:
-        return None
     for d in Driver.objects.filter(owner=owner, user__isnull=False).only(
         "phone", "secondary_phone", "user_id"
     ):
-        if wanted in (normalize_phone(p) for p in d.all_phones):
+        if d.has_phone(phone):
             return d.user_id and User.objects.filter(pk=d.user_id).first()
     return None
 
@@ -707,44 +735,54 @@ class ContractListCreateAPIView(APIView):
         if car_id:
             car = get_object_or_404(Car, id=car_id, owner=owner)
 
-        driver_id = data.get("driver_id")
-        driver_secondary_phone = (data.get("driver_secondary_phone") or "").strip()
-        if driver_id:
-            driver = get_object_or_404(Driver, id=driver_id, owner=owner)
-            if driver_secondary_phone and not driver.secondary_phone:
-                driver.secondary_phone = driver_secondary_phone
-                driver.save(update_fields=["secondary_phone"])
-        else:
-            phone = data["driver_phone"].strip()
-            driver = Driver.objects.create(
-                owner=owner,
-                full_name=data["driver_full_name"].strip(),
-                phone=phone,
-                secondary_phone=driver_secondary_phone,
-                user=_linked_user_for_phone(owner, phone),
-            )
-
         try:
-            contract = create_contract_service(
-                owner=owner,
-                car=car,
-                car_name=data.get("car_name"),
-                plate_number=data.get("plate_number"),
-                car_year=data.get("car_year"),
-                car_notes=data.get("car_notes"),
-                driver=driver,
-                car_price=data["car_price"],
-                initial_payment=data.get("initial_payment", Decimal("0.00")),
-                months_count=data["months_count"],
-                payment_day=data["payment_day"],
-                start_date=data["start_date"],
-                annual_percent=data.get("annual_percent"),
+            # One transaction: a refused contract must not leave a new driver record behind.
+            with transaction.atomic():
+                contract = create_contract_service(
+                    owner=owner,
+                    car=car,
+                    car_name=data.get("car_name"),
+                    plate_number=data.get("plate_number"),
+                    car_year=data.get("car_year"),
+                    car_notes=data.get("car_notes"),
+                    driver=self._get_driver(owner, data),
+                    car_price=data["car_price"],
+                    initial_payment=data.get("initial_payment", Decimal("0.00")),
+                    months_count=data["months_count"],
+                    payment_day=data["payment_day"],
+                    start_date=data["start_date"],
+                    annual_percent=data.get("annual_percent"),
+                )
+        except ContractLimitReached as e:
+            return Response(
+                {"detail": e.messages[0], "code": "subscription_limit_reached"},
+                status=status.HTTP_403_FORBIDDEN,
             )
         except DjangoValidationError as e:
             msg = e.messages[0] if hasattr(e, "messages") else str(e)
             return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(ContractDetailSerializer(contract).data, status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def _get_driver(owner, data) -> Driver:
+        """The chosen driver, or a new record for a typed name and phone."""
+        secondary_phone = (data.get("driver_secondary_phone") or "").strip()
+        if data.get("driver_id"):
+            driver = get_object_or_404(Driver, id=data["driver_id"], owner=owner)
+            if secondary_phone and not driver.secondary_phone:
+                driver.secondary_phone = secondary_phone
+                driver.save(update_fields=["secondary_phone"])
+            return driver
+
+        phone = data["driver_phone"].strip()
+        return Driver.objects.create(
+            owner=owner,
+            full_name=data["driver_full_name"].strip(),
+            phone=phone,
+            secondary_phone=secondary_phone,
+            user=_linked_user_for_phone(owner, phone),
+        )
 
 
 class ContractDetailAPIView(APIView):
@@ -793,6 +831,47 @@ class ContractCloseAPIView(APIView):
             return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(ContractSummarySerializer(closed_contract).data)
+
+
+class ContractReminderAPIView(APIView):
+    """Overdue reminder to the renter: GET previews the text, POST sends the confirmed one."""
+
+    permission_classes = [
+        IsAuthenticated,
+        IsOnboarded,
+        IsArendatorOnly,
+        IsActiveSubscriptionOrTrial,
+    ]
+
+    def get_throttles(self):
+        if self.request.method == "POST":
+            return [ReminderThrottle()]
+        return super().get_throttles()
+
+    def _get_contract(self, request, pk):
+        return get_object_or_404(
+            Contract.objects.select_related("car", "driver__user", "owner"),
+            pk=pk,
+            owner=request.user.tenant_owner,
+        )
+
+    def get(self, request, pk):
+        return Response(preview_contract_reminder(self._get_contract(request, pk)))
+
+    def post(self, request, pk):
+        contract = self._get_contract(request, pk)
+        text = request.data.get("text") if isinstance(request.data, dict) else None
+        try:
+            send_manual_reminder(contract, text)
+        except ReminderError as e:
+            failed = e.code in ("unknown", "telegram_error")
+            return Response(
+                {"code": e.code, "detail": e.detail},
+                status=(
+                    status.HTTP_503_SERVICE_UNAVAILABLE if failed else status.HTTP_409_CONFLICT
+                ),
+            )
+        return Response({"status": "sent", "detail": "Eslatma yuborildi."})
 
 
 class OverduePaymentsAPIView(APIView):
@@ -867,12 +946,69 @@ class PaymentPayAPIView(APIView):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        amount = serializer.validated_data["amount"]
-        comment = serializer.validated_data.get("comment", "")
+        data = serializer.validated_data
+        try:
+            with transaction.atomic():
+                updated_payment = record_payment_service(
+                    owner=owner,
+                    payment=payment,
+                    amount=data["amount"],
+                    comment=data.get("comment", ""),
+                )
+                if "promised_date" in data:
+                    updated_payment = self._promise_rest(
+                        owner, updated_payment, data["promised_date"]
+                    )
+        except DjangoValidationError as e:
+            msg = e.messages[0] if hasattr(e, "messages") else str(e)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(PaymentSerializer(updated_payment).data)
+
+    @staticmethod
+    def _promise_rest(owner, payment, promised_date):
+        """The promise is about the debt that is left, which may be the next installment."""
+        debt = (
+            Payment.objects.filter(
+                contract_id=payment.contract_id,
+                status__in=Payment.OPEN_STATUSES,
+                due_date__lt=timezone.localdate(),
+            )
+            .select_related("contract")
+            .order_by("month_number")
+            .first()
+        )
+        if debt is None:
+            return payment
+        debt = set_promised_date_service(owner=owner, payment=debt, promised_date=promised_date)
+        return debt if debt.pk == payment.pk else payment
+
+
+class PaymentPromiseAPIView(APIView):
+    permission_classes = [
+        IsAuthenticated,
+        IsOnboarded,
+        IsArendatorOnly,
+        IsActiveSubscriptionOrTrial,
+    ]
+    throttle_classes = [SensitiveActionThrottle]
+
+    def patch(self, request, pk):
+        owner = request.user.tenant_owner
+        payment = get_object_or_404(
+            Payment.objects.select_related("contract"),
+            pk=pk,
+            contract__owner=owner,
+        )
+        serializer = PromisedDateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            updated_payment = record_payment_service(
-                owner=owner, payment=payment, amount=amount, comment=comment
+            updated_payment = set_promised_date_service(
+                owner=owner,
+                payment=payment,
+                promised_date=serializer.validated_data["promised_date"],
             )
         except DjangoValidationError as e:
             msg = e.messages[0] if hasattr(e, "messages") else str(e)
@@ -942,7 +1078,7 @@ class ExportExcelAPIView(APIView):
                         try:
                             doc = BufferedInputFile(excel_bytes, filename=filename)
                             caption = (
-                                f"📊 <b>CArenda umumiy park hisoboti</b>\n"
+                                f"📊 <b>Carenda umumiy park hisoboti</b>\n"
                                 f"🏢 Arendator: <b>{esc(owner.full_name or owner.username)}</b>"
                             )
                             await bot.send_document(
@@ -1059,6 +1195,7 @@ class ClientDashboardAPIView(APIView):
     Dedicated read-only dashboard endpoint for logged-in Ijarachi (client).
     Returns:
     - client: basic identity (full_name, phone, telegram_id, is_onboarded)
+    - connected_arendators: names of those the renter is connected to, contract or not
     - contracts: list of contracts with car info, financials, and payment schedule
     - summary: total_contracts, active_contracts, total_paid_usd, total_remaining_usd,
       next_payment info
@@ -1116,19 +1253,17 @@ class ClientDashboardAPIView(APIView):
             "phone": user.phone_number or user.phone or "",
             "telegram_id": user.telegram_id,
             "is_onboarded": getattr(user, "is_onboarded", True),
-            "invite_code": getattr(user, "invite_code", "")
-            or (contracts[0].get("invite_code") if contracts else "")
-            or getattr(user, "tenant_code", "")
-            or "",
-            "renter_code": getattr(user, "invite_code", "")
-            or (contracts[0].get("invite_code") if contracts else "")
-            or getattr(user, "tenant_code", "")
-            or "",
         }
+        arendators = User.objects.filter(
+            tenant_links__tenant=user, tenant_links__status=ArendatorTenant.Status.APPROVED
+        )
 
         return Response(
             {
                 "client": client_data,
+                "connected_arendators": [
+                    a.full_name or a.username or "Arendator" for a in arendators
+                ],
                 "contracts": contracts,
                 "summary": {
                     "total_contracts": len(contracts),

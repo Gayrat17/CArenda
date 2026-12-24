@@ -21,12 +21,15 @@ import {
 import ClientProfileDrawer from "@/components/ClientProfileDrawer";
 import { ApiError, getClientDashboard, downloadClientContractExcel, logout } from "@/lib/api";
 import { notify } from "@/lib/notify";
+import { useRefreshOnReturn } from "@/lib/useRefreshOnReturn";
+import { OnlinePayButtons } from "@/components/OnlinePayButtons";
 import {
   ClientDashboardResponse,
 } from "@/types/fleet";
 import {
   formatUSD,
   formatDate,
+  formatUzbekPhone,
   initiatePhoneCall,
 } from "@/lib/utils";
 
@@ -55,8 +58,6 @@ export default function ClientPortalPage() {
           "jwt",
           "user_role",
           "role",
-          "renter_code",
-          "invite_code",
           "user_data",
           "carenda_auth_token",
           "carenda_role",
@@ -148,8 +149,9 @@ export default function ClientPortalPage() {
   // callback; the initial load relies on loading=true from useState and refreshes go
   // through refreshDashboard(). selectedContractId is set via an updater, so picking a
   // contract no longer recreates this function and refetches the whole dashboard.
+  // `quiet`: nobody asked for this refresh, so a failed one leaves the page as it is.
   const loadDashboard = useCallback(
-    (forceRefresh = false) => {
+    (forceRefresh = false, quiet = false) => {
       if (typeof window !== "undefined" && window.sessionStorage.getItem("carenda_logged_out") === "true") {
         router.replace("/login?logged_out=1");
         return Promise.resolve();
@@ -167,6 +169,7 @@ export default function ClientPortalPage() {
           }
         })
         .catch((err: unknown) => {
+          if (quiet) return;
           // 403: not a renter (e.g. an arendator) or not onboarded. "/" routes every
           // role to its own home and sends non-onboarded users to /login.
           if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
@@ -191,12 +194,18 @@ export default function ClientPortalPage() {
   };
 
   useEffect(() => {
-    if (typeof window !== "undefined" && window.Telegram?.WebApp) {
-      window.Telegram.WebApp.ready?.();
-      window.Telegram.WebApp.expand?.();
-    }
     loadDashboard();
   }, [loadDashboard]);
+
+  // The arendator may make the contract while this page is already open: look for it when
+  // the renter comes back, and every 10 seconds until there is one. While there is none,
+  // a refused login must not stay hidden: the contract would never appear.
+  const hasContract = Boolean(data?.contracts?.length);
+  const refreshInBackground = useCallback(
+    () => void loadDashboard(true, hasContract),
+    [loadDashboard, hasContract]
+  );
+  useRefreshOnReturn(refreshInBackground, { intervalMs: hasContract ? undefined : 10_000 });
 
   // Selected contract
   const contracts = data?.contracts;
@@ -249,6 +258,7 @@ export default function ClientPortalPage() {
     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
 
     return {
+      id: p.id,
       monthNumber: p.month_number,
       dueDate: p.due_date,
       amount: p.remaining_amount,
@@ -286,7 +296,7 @@ export default function ClientPortalPage() {
   // SKELETON LOADER
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 text-slate-900 p-4 max-w-md mx-auto space-y-4">
+      <div className="min-h-app bg-slate-50 text-slate-900 p-4 max-w-md mx-auto space-y-4">
         {/* Header Skeleton */}
         <div className="flex items-center justify-between pt-2 pb-1">
           <div className="space-y-2">
@@ -315,7 +325,7 @@ export default function ClientPortalPage() {
   // ERROR STATE
   if (error && !data) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center max-w-md mx-auto">
+      <div className="min-h-app bg-slate-50 flex flex-col items-center justify-center p-6 text-center max-w-md mx-auto">
         <div className="w-14 h-14 bg-rose-100 text-rose-600 rounded-3xl flex items-center justify-center mb-3 shadow-xs">
           <AlertCircle className="w-7 h-7" />
         </div>
@@ -336,8 +346,10 @@ export default function ClientPortalPage() {
 
   // EMPTY STATE: No contracts
   if (!data?.contracts?.length) {
+    // Already connected: only the arendator's step is left, so no instructions
+    const connectedTo = data?.connected_arendators?.join(", ");
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col justify-between p-4 sm:p-6 max-w-md mx-auto">
+      <div className="min-h-app bg-slate-50 flex flex-col justify-between p-4 pb-[calc(1rem+var(--safe-bottom))] sm:p-6 max-w-md mx-auto">
         {/* Header */}
         <div className="pt-3 flex items-center justify-between border-b border-slate-200/80 pb-3">
           <button
@@ -386,27 +398,37 @@ export default function ClientPortalPage() {
             <Car className="w-8 h-8" />
           </div>
           <h2 className="text-lg font-bold text-slate-900">
-            Shartnomangiz hali ulanmagan
+            {connectedTo ? "Shartnoma kutilmoqda" : "Shartnomangiz hali ulanmagan"}
           </h2>
           <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
-            Hurmatli <span className="font-semibold text-slate-800">{data?.client?.full_name}</span>, siz arendatorga ulandingiz, lekin shartnomangiz hali hisobingizga biriktirilmagan.
+            {connectedTo ? (
+              <>
+                Siz <span className="font-semibold text-slate-800">{connectedTo}</span> bilan bog&apos;langansiz. Arendator shartnoma tuzishi bilan u shu yerda o&apos;zi chiqadi.
+              </>
+            ) : (
+              <>
+                Hurmatli <span className="font-semibold text-slate-800">{data?.client?.full_name}</span>, shartnomangiz hali hisobingizga biriktirilmagan.
+              </>
+            )}
           </p>
           <div className="pt-2 space-y-2">
-            <div className="p-3.5 bg-white border border-slate-200 rounded-2xl text-slate-700 text-xs text-left leading-relaxed shadow-2xs">
-              <p className="font-bold text-slate-900 mb-2">Shartnomani ulash uchun:</p>
-              <ol className="list-decimal pl-4 space-y-1.5">
-                <li>Telegram botni oching.</li>
-                <li>
-                  <code className="font-mono font-bold bg-slate-100 px-1 py-0.5 rounded">/start</code> tugmasini bosing.
-                </li>
-                <li>
-                  <b>&quot;📱 Telefon raqamni yuborish&quot;</b> tugmasi orqali raqamingizni yuboring. Raqam arendatoringiz kiritgan raqam bilan bir xil bo&apos;lishi kerak.
-                </li>
-              </ol>
-            </div>
-            <div className="p-3.5 bg-amber-50 border border-amber-200/80 rounded-2xl text-amber-800 text-xs text-left leading-relaxed">
-              💡 <b>Boshqa usul:</b> arendatoringizdan shartnoma kodini (<code className="font-mono font-bold bg-white px-1 py-0.5 rounded border border-amber-200">CR4829</code> ko&apos;rinishida) so&apos;rang va uni botga kiriting.
-            </div>
+            {!connectedTo && (
+              <>
+                <div className="p-3.5 bg-white border border-slate-200 rounded-2xl text-slate-700 text-xs text-left leading-relaxed shadow-2xs">
+                  <p className="font-bold text-slate-900 mb-2">Arendatorga bog&apos;lanish uchun:</p>
+                  <ol className="list-decimal pl-4 space-y-1.5">
+                    <li>Arendatoringizdan taklif havolasini yoki QR kodni so&apos;rang.</li>
+                    <li>Havolani oching va Telegram botda «Start» tugmasini bosing.</li>
+                    <li>
+                      Bot so&apos;rasa, telefon raqamingizni yuboring. Shu bilan bog&apos;lanasiz, arendator tuzgan shartnoma shu yerda ko&apos;rinadi.
+                    </li>
+                  </ol>
+                </div>
+                <div className="p-3.5 bg-amber-50 border border-amber-200/80 rounded-2xl text-amber-800 text-xs text-left leading-relaxed">
+                  💡 Shartnomangiz allaqachon tuzilgan bo&apos;lsa: botga «📱 Telefon raqamni yuborish» tugmasi orqali raqamingizni yuboring. Raqam arendatoringiz shartnomaga yozgan raqam bilan bir xil bo&apos;lishi kerak.
+                </div>
+              </>
+            )}
             <button
               type="button"
               onClick={refreshDashboard}
@@ -453,7 +475,7 @@ export default function ClientPortalPage() {
   const client = data.client;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-[calc(4rem+var(--safe-bottom))] pt-[calc(0.75rem+var(--safe-top))] px-3 sm:px-4 max-w-md mx-auto space-y-3.5">
+    <div className="min-h-app bg-slate-50 text-slate-900 pb-[calc(4rem+var(--safe-bottom))] pt-3 px-3 sm:px-4 max-w-md mx-auto space-y-3.5">
       {/* Top Header with Interactive Profile Trigger */}
       <div className="bg-white p-4 rounded-3xl border border-slate-100 shadow-2xs space-y-3">
         <div className="flex items-center justify-between">
@@ -476,7 +498,7 @@ export default function ClientPortalPage() {
               </h1>
               {client.phone && (
                 <span className="text-[12px] text-slate-500 font-mono font-bold block">
-                  {client.phone}
+                  {formatUzbekPhone(client.phone)}
                 </span>
               )}
             </div>
@@ -664,6 +686,17 @@ export default function ClientPortalPage() {
               </span>
             )}
           </div>
+
+          {activeContract?.is_active && (
+            <OnlinePayButtons
+              key={nextPaymentForActive.id}
+              purpose="rent"
+              installmentId={nextPaymentForActive.id}
+              title="Click yoki Payme orqali to'lash"
+              className="p-3 bg-white rounded-2xl"
+              onPaid={() => refreshDashboard()}
+            />
+          )}
         </div>
       ) : (
         /* Completed all payments banner */

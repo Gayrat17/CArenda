@@ -3,7 +3,8 @@
 import React from "react";
 import { LayoutDashboard, FileText, PlusCircle, Settings } from "lucide-react";
 
-export type NavTab = "dashboard" | "cars" | "contract" | "settings";
+// "report" has no button of its own: it is opened from the home screen.
+export type NavTab = "dashboard" | "cars" | "contract" | "settings" | "report";
 
 interface BottomNavProps {
   activeTab: NavTab;
@@ -42,7 +43,7 @@ export function BottomNav({ activeTab, onTabChange, overdueCount = 0 }: BottomNa
       <div className="max-w-md mx-auto grid grid-cols-4 px-2 pt-1.5 pb-[calc(0.375rem+var(--safe-bottom))]">
         {tabs.map((tab) => {
           const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
+          const isActive = activeTab === tab.id || (tab.id === "dashboard" && activeTab === "report");
 
           return (
             <button

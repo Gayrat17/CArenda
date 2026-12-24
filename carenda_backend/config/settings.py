@@ -79,6 +79,7 @@ INSTALLED_APPS = [
     "apps.users",
     "apps.fleet",
     "apps.bot",
+    "apps.payments",
 ]
 
 MIDDLEWARE = [
@@ -299,6 +300,8 @@ TELEGRAM_BOT_TOKEN = config(
     "BOT_TOKEN",
     default=config("TELEGRAM_BOT_TOKEN", default="dev_bot_token_123456"),
 )
+# Invite links point to this bot: https://t.me/<username>?start=a_<code>
+TELEGRAM_BOT_USERNAME = config("BOT_USERNAME", default="C_arenda_bot").strip().lstrip("@")
 WEBAPP_URL = config("WEBAPP_URL", default="http://localhost:3000")
 ADMIN_TELEGRAM_ID = config("ADMIN_TELEGRAM_ID", default=None, cast=lambda v: int(v) if v else None)
 SUPERADMIN_TELEGRAM_IDS = _parse_int_list(config("SUPERADMIN_TELEGRAM_IDS", default=""))
@@ -318,6 +321,10 @@ DEFAULT_CARD_HOLDER = config("NEXT_PUBLIC_ADMIN_CARD_HOLDER", default="")
 DEV_AUTH_ENABLED = config("DEV_AUTH_ENABLED", default=DEBUG, cast=bool)
 
 TELEGRAM_INIT_DATA_MAX_AGE = config("TELEGRAM_INIT_DATA_MAX_AGE", default=3600, cast=int)
+
+# Online payments (apps/payments). Rent is kept in USD; Click/Payme charge so'm at the CBU rate
+# unless a fixed rate is set here.
+PAYMENTS_USD_UZS_RATE = config("PAYMENTS_USD_UZS_RATE", default="") or None
 
 # Django Rest Framework Configuration
 REST_FRAMEWORK = {
@@ -340,7 +347,6 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "anon": "120/minute",
         "user": "300/minute",
-        "invite_code": "5/minute",
         "auth": "10/minute",
         "sensitive": "5/minute",
     },

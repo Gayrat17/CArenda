@@ -103,14 +103,6 @@ export function WelcomeOnboarding({ onComplete }: WelcomeOnboardingProps) {
   };
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const tg = (window as unknown as { Telegram?: { WebApp?: { ready?: () => void; expand?: () => void } } }).Telegram?.WebApp;
-      tg?.ready?.();
-      tg?.expand?.();
-    }
-  }, []);
-
-  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "ArrowRight" && currentSlide < slides.length - 1) {
         setCurrentSlide((prev) => prev + 1);
@@ -127,7 +119,7 @@ export function WelcomeOnboarding({ onComplete }: WelcomeOnboardingProps) {
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
-      className="min-h-[100dvh] h-full flex flex-col justify-between p-3.5 sm:p-5 select-none bg-gradient-to-b from-blue-50/70 via-slate-50 to-slate-100 max-w-md mx-auto overflow-y-auto no-scrollbar"
+      className="min-h-app h-full flex flex-col justify-between p-3.5 pb-[calc(0.875rem+var(--safe-bottom))] sm:p-5 select-none bg-gradient-to-b from-blue-50/70 via-slate-50 to-slate-100 max-w-md mx-auto overflow-y-auto no-scrollbar"
     >
       {/* Top Header */}
       <header className="flex items-center justify-between pt-0.5 sm:pt-1 shrink-0">

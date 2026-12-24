@@ -51,6 +51,7 @@ services:
       DB_PORT: 5432
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       BOT_TOKEN: ${BOT_TOKEN:-}
+      BOT_USERNAME: ${BOT_USERNAME:-C_arenda_bot}
       WEBAPP_URL: ${WEBAPP_URL:-http://localhost:3000}
       SUPERADMIN_TELEGRAM_IDS: ${SUPERADMIN_TELEGRAM_IDS:-}
       ADMIN_TELEGRAM_ID: ${ADMIN_TELEGRAM_ID:-}
@@ -89,6 +90,7 @@ services:
       DB_PORT: 5432
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       BOT_TOKEN: ${BOT_TOKEN:-}
+      BOT_USERNAME: ${BOT_USERNAME:-C_arenda_bot}
       WEBAPP_URL: ${WEBAPP_URL:-http://localhost:3000}
       SUPERADMIN_TELEGRAM_IDS: ${SUPERADMIN_TELEGRAM_IDS:-}
       ADMIN_TELEGRAM_ID: ${ADMIN_TELEGRAM_ID:-}
@@ -119,6 +121,7 @@ services:
       DB_PORT: 5432
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       BOT_TOKEN: ${BOT_TOKEN:-}
+      BOT_USERNAME: ${BOT_USERNAME:-C_arenda_bot}
       WEBAPP_URL: ${WEBAPP_URL:-http://localhost:3000}
       SUPERADMIN_TELEGRAM_IDS: ${SUPERADMIN_TELEGRAM_IDS:-}
       ADMIN_TELEGRAM_ID: ${ADMIN_TELEGRAM_ID:-}
@@ -147,6 +150,7 @@ services:
       DB_PORT: 5432
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       BOT_TOKEN: ${BOT_TOKEN:-}
+      BOT_USERNAME: ${BOT_USERNAME:-C_arenda_bot}
       WEBAPP_URL: ${WEBAPP_URL:-http://localhost:3000}
       SUPERADMIN_TELEGRAM_IDS: ${SUPERADMIN_TELEGRAM_IDS:-}
       ADMIN_TELEGRAM_ID: ${ADMIN_TELEGRAM_ID:-}

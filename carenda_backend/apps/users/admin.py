@@ -1,7 +1,13 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from .models import SubscriptionRequest, SubscriptionSettings, User, UserSetting
+from .models import (
+    ArendatorTenant,
+    SubscriptionRequest,
+    SubscriptionSettings,
+    User,
+    UserSetting,
+)
 
 
 @admin.register(User)
@@ -11,7 +17,6 @@ class UserAdmin(BaseUserAdmin):
         "username",
         "full_name",
         "role",
-        "tenant_code",
         "is_registered",
         "parent_owner",
         "phone",
@@ -32,7 +37,7 @@ class UserAdmin(BaseUserAdmin):
         "is_staff",
         "is_superuser",
     )
-    search_fields = ("username", "full_name", "phone", "tenant_code", "telegram_id", "email")
+    search_fields = ("username", "full_name", "phone", "telegram_id", "email")
     ordering = ("-id",)
     raw_id_fields = ("parent_owner",)
 
@@ -53,7 +58,7 @@ class UserAdmin(BaseUserAdmin):
         ),
         (
             "Carenda Role & Multi-Tenancy",
-            {"fields": ("role", "tenant_code", "is_registered", "parent_owner")},
+            {"fields": ("role", "is_registered", "parent_owner")},
         ),
         (
             "Carenda SaaS Subscription",
@@ -89,6 +94,27 @@ class UserSettingAdmin(admin.ModelAdmin):
     list_display = ("id", "owner", "default_annual_percent")
     search_fields = ("owner__username", "owner__full_name", "owner__phone")
     raw_id_fields = ("owner",)
+
+
+@admin.register(ArendatorTenant)
+class ArendatorTenantAdmin(admin.ModelAdmin):
+    """View only: a request is decided by its arendator in the bot, not by an admin."""
+
+    list_display = ("id", "arendator", "tenant", "status", "created_at")
+    list_filter = ("status", "created_at")
+    search_fields = (
+        "arendator__full_name",
+        "arendator__phone",
+        "tenant__full_name",
+        "tenant__phone",
+    )
+    list_select_related = ("arendator", "tenant")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(SubscriptionSettings)

@@ -74,6 +74,8 @@ DATABASE_URL=postgres://carenda_user:kuchli_va_murakkab_parol_123!@db:5432/caren
 
 # Telegram Bot
 BOT_TOKEN=123456789:YOUR_BOT_TOKEN_FROM_BOTFATHER
+# Botning username'i (@ belgisiz), ijarachi taklif havolalari shu botga olib boradi
+BOT_USERNAME=C_arenda_bot
 WEBAPP_URL=https://carenda.sizningdomen.uz
 
 # Frontend Internal API Proxy

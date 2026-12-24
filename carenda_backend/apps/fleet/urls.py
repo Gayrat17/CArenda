@@ -11,6 +11,7 @@ from apps.fleet.views import (
     ContractDetailAPIView,
     ContractExcelExportAPIView,
     ContractListCreateAPIView,
+    ContractReminderAPIView,
     DashboardAPIView,
     DriverDetailAPIView,
     DriverListCreateAPIView,
@@ -19,6 +20,7 @@ from apps.fleet.views import (
     OverduePaymentsAPIView,
     PaymentPayAPIView,
     PaymentPostponeAPIView,
+    PaymentPromiseAPIView,
     UserScheduleAPIView,
 )
 
@@ -48,6 +50,11 @@ urlpatterns = [
     path("contracts/<int:pk>/", ContractDetailAPIView.as_view(), name="fleet-contract-detail"),
     path("contracts/<int:pk>/close/", ContractCloseAPIView.as_view(), name="fleet-contract-close"),
     path(
+        "contracts/<int:pk>/reminder/",
+        ContractReminderAPIView.as_view(),
+        name="fleet-contract-reminder",
+    ),
+    path(
         "contracts/<int:pk>/export/excel/",
         ContractExcelExportAPIView.as_view(),
         name="fleet-contract-export-excel",
@@ -59,6 +66,11 @@ urlpatterns = [
         "payments/<int:pk>/postpone/",
         PaymentPostponeAPIView.as_view(),
         name="fleet-payment-postpone",
+    ),
+    path(
+        "payments/<int:pk>/promise/",
+        PaymentPromiseAPIView.as_view(),
+        name="fleet-payment-promise",
     ),
     # Client / User (Driver) Read-only Schedule & Dedicated Dashboard
     path("my-schedule/", UserScheduleAPIView.as_view(), name="my-schedule"),

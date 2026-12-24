@@ -13,12 +13,10 @@ import {
   ArrowLeft,
   FileSpreadsheet,
   MessageSquare,
+  CalendarCheck,
   Lock,
   Plus,
   Pencil,
-  Copy,
-  Check,
-  Key,
 } from "lucide-react";
 import {
   downloadSingleContractExcel,
@@ -40,9 +38,12 @@ import {
 } from "@/lib/utils";
 import { UzbekPhoneInput } from "./UzbekPhoneInput";
 import { CloseContractModal } from "./CloseContractModal";
+import { InviteLinkCard } from "./InviteLinkCard";
+import { PaymentHistory } from "./PaymentHistory";
 
 interface CarDetailModalProps {
   carId: number | null;
+  inviteLink?: string | null;
   refreshTrigger?: number;
   onClose: () => void;
   onRentClick: (car: CarDetail) => void;
@@ -52,6 +53,7 @@ interface CarDetailModalProps {
 
 export function CarDetailModal({
   carId,
+  inviteLink,
   refreshTrigger,
   onClose,
   onRentClick,
@@ -66,7 +68,6 @@ export function CarDetailModal({
   const [editingSecondaryPhone, setEditingSecondaryPhone] = useState(false);
   const [secondaryPhoneInput, setSecondaryPhoneInput] = useState("");
   const [savingSecondaryPhone, setSavingSecondaryPhone] = useState(false);
-  const [copiedInviteCode, setCopiedInviteCode] = useState(false);
 
   const handleSaveSecondaryPhone = async () => {
     if (!activeContract?.driver) return;
@@ -152,7 +153,7 @@ export function CarDetailModal({
     const driverId = activeContract?.driver_id ?? activeContract?.driver;
     if (!driverId) return;
     const ok = window.confirm(
-      "Mijozning hozirgi Telegram akkaunti bu shartnomadan uziladi. Keyin u yangi akkauntdan shartnoma kodini kiritib qayta ulanishi mumkin."
+      "Mijozning hozirgi Telegram akkaunti uziladi va u bilan bog'lanish bekor bo'ladi. Qayta ulash uchun unga taklif havolasini yuborasiz va so'rovini botda tasdiqlaysiz."
     );
     if (!ok) return;
     try {
@@ -362,6 +363,14 @@ export function CarDetailModal({
                       </button>
                     )}
 
+                    {!activeContract.driver_telegram_linked && inviteLink && (
+                      <InviteLinkCard
+                        inviteLink={inviteLink}
+                        title="Ijarachi Telegramga ulanmagan"
+                        description="Unga taklif havolasini yuboring. Havolani ochgan ijarachining raqami shartnomadagi bilan bir xil bo'lsa, shartnoma unga ulanadi. Avval siz uzgan ijarachining so'rovini botda tasdiqlaysiz."
+                      />
+                    )}
+
                     <div className="space-y-1.5">
 
                       {/* Secondary Phone if available */}
@@ -459,49 +468,17 @@ export function CarDetailModal({
                           </div>
                         </div>
                       )}
-
-                      {/* Contract Invite Code for Client */}
-                      {activeContract.invite_code && (
-                        <div className="flex items-center justify-between bg-white px-3 py-2 rounded-xl border border-blue-100 shadow-2xs">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Key className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                            <div className="min-w-0">
-                              <span className="text-[12px] text-slate-400 block font-medium">Mijoz uchun maxsus kod</span>
-                              <span className="text-xs font-mono font-extrabold text-blue-700 tracking-wider">
-                                {activeContract.invite_code}
-                              </span>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (activeContract.invite_code) {
-                                navigator.clipboard.writeText(activeContract.invite_code);
-                                setCopiedInviteCode(true);
-                                setTimeout(() => setCopiedInviteCode(false), 2000);
-                              }
-                            }}
-                            className="flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[12px] font-semibold rounded-lg transition active:scale-95 cursor-pointer shrink-0"
-                          >
-                            {copiedInviteCode ? (
-                              <>
-                                <Check className="w-3 h-3 text-emerald-600" />
-                                <span className="text-emerald-700">Nusxalandi</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3 h-3" />
-                                <span>Nusxalash</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      )}
                     </div>
                   </div>
 
                   {/* Contract Financial Breakdown */}
                   <div className="px-4 py-3 bg-white border border-slate-200/80 rounded-2xl space-y-2 text-xs shadow-2xs">
+                    {activeContract.invite_code && (
+                      <div className="flex justify-between items-center">
+                        <span className="text-slate-500">Shartnoma raqami:</span>
+                        <span className="font-mono font-semibold text-slate-900">{activeContract.invite_code}</span>
+                      </div>
+                    )}
                     <div className="flex justify-between items-center">
                       <span className="text-slate-500">Shartnoma boshlangan sana:</span>
                       <span className="font-semibold text-slate-900">{formatDate(activeContract.start_date)}</span>
@@ -551,6 +528,8 @@ export function CarDetailModal({
                     <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
                     {downloadingExcel ? "⏳ Yuklanmoqda..." : "📥 Shartnoma Excel (.xlsx) yuklab olish"}
                   </button>
+
+                  <PaymentHistory key={activeContract.id} history={activeContract.payment_history ?? []} />
 
                   {/* Payment Schedule - Full list without nested max-h scroll */}
                   <div className="space-y-2.5 pt-1">
@@ -615,6 +594,12 @@ export function CarDetailModal({
                                 <div className="flex items-start gap-1.5 text-[12px] text-amber-900 bg-amber-50/90 border border-amber-200/70 rounded-lg px-2 py-1 mt-1 font-medium max-w-[260px]">
                                   <MessageSquare className="w-3 h-3 text-amber-600 shrink-0 mt-0.5" />
                                   <span className="break-words leading-tight">{p.comment}</span>
+                                </div>
+                              )}
+                              {p.promised_date && p.status !== "paid" && p.status !== "cancelled" && (
+                                <div className="flex items-start gap-1.5 text-[12px] text-amber-900 bg-amber-50/90 border border-amber-200/70 rounded-lg px-2 py-1 mt-1 font-medium max-w-[260px]">
+                                  <CalendarCheck className="w-3 h-3 text-amber-600 shrink-0 mt-0.5" />
+                                  <span className="break-words leading-tight">Va&apos;da: {formatDate(p.promised_date)}</span>
                                 </div>
                               )}
                             </div>

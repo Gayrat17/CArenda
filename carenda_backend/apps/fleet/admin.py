@@ -1,6 +1,7 @@
 from django.contrib import admin
 
-from .models import Car, Contract, Driver, Payment
+from .models import Car, Contract, Driver, Payment, PaymentEntry
+from .services import sync_payment_entries
 
 
 class PaymentInline(admin.TabularInline):
@@ -16,6 +17,21 @@ class PaymentInline(admin.TabularInline):
         "comment",
     )
     readonly_fields = ()
+
+
+class PaymentEntryInline(admin.TabularInline):
+    """Read-only: the history follows paid_amount and paid_at of the installment."""
+
+    model = PaymentEntry
+    fields = ("amount", "received_at", "comment")
+    extra = 0
+    can_delete = False
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(Car)
@@ -85,6 +101,14 @@ class ContractAdmin(admin.ModelAdmin):
     raw_id_fields = ("owner", "car", "driver")
     inlines = [PaymentInline]
 
+    def save_formset(self, request, form, formset, change):
+        super().save_formset(request, form, formset, change)
+        if formset.model is Payment:
+            for payment in formset.new_objects:
+                sync_payment_entries(payment)
+            for payment, fields in formset.changed_objects:
+                sync_payment_entries(payment, paid_at_changed="paid_at" in fields)
+
 
 @admin.register(Payment)
 class PaymentAdmin(admin.ModelAdmin):
@@ -107,6 +131,11 @@ class PaymentAdmin(admin.ModelAdmin):
         "comment",
     )
     raw_id_fields = ("contract",)
+    inlines = [PaymentEntryInline]
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        sync_payment_entries(obj, paid_at_changed="paid_at" in form.changed_data)
 
     @admin.display(description="Remaining Amount ($)")
     def remaining_amount(self, obj):

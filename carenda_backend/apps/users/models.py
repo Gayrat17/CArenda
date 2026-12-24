@@ -28,14 +28,24 @@ def get_default_expires_at():
     return timezone.now() + timedelta(days=60)
 
 
-def generate_unique_tenant_code() -> str:
-    from apps.users.models import User
+INVITE_CODE_LENGTH = 16
+INVITE_CODE_MIN_LENGTH = 10
+INVITE_CODE_ALPHABET = string.ascii_letters + string.digits
+# /start payload of an invite link: a_<invite_code>
+INVITE_PAYLOAD_PREFIX = "a_"
 
+
+def generate_invite_code() -> str:
+    """Random code for an arendator's invite link, never derived from an ID or a phone."""
     while True:
-        suffix = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
-        code = f"AR-{suffix}"
-        if not User.objects.filter(tenant_code=code).exists():
+        code = "".join(secrets.choice(INVITE_CODE_ALPHABET) for _ in range(INVITE_CODE_LENGTH))
+        if not User.objects.filter(invite_code=code).exists():
             return code
+
+
+def is_valid_invite_code(code: str | None) -> bool:
+    """Codes that are too short or contain other characters are refused: they link nobody."""
+    return bool(code and len(code) >= INVITE_CODE_MIN_LENGTH and code.isascii() and code.isalnum())
 
 
 class User(AbstractUser):
@@ -76,22 +86,13 @@ class User(AbstractUser):
         help_text="Points to the linked Arendator if role is ijarachi/client",
         verbose_name="Bog'langan Arendator",
     )
-    tenant_code = models.CharField(
-        max_length=12,
-        unique=True,
-        null=True,
-        blank=True,
-        db_index=True,
-        help_text="Unique code for Arendator, e.g. AR-4829",
-        verbose_name="Arendator maxsus kodi",
-    )
     invite_code = models.CharField(
-        max_length=12,
+        max_length=32,
         unique=True,
         null=True,
         blank=True,
         db_index=True,
-        help_text="Unique invite code for Arendator",
+        help_text="Random code of the Arendator's invite link (t.me/<bot>?start=a_<code>)",
         verbose_name="Arendator taklif kodi",
     )
     is_registered = models.BooleanField(
@@ -147,6 +148,13 @@ class User(AbstractUser):
         db_index=True,
         verbose_name="Telefon raqam",
     )
+    telegram_phone = models.CharField(
+        max_length=25,
+        blank=True,
+        default="",
+        help_text="From the user's own Telegram contact. phone can also be typed by hand.",
+        verbose_name="Telegram tasdiqlagan raqam",
+    )
     plan = models.CharField(
         max_length=20,
         choices=Plan.choices,
@@ -183,16 +191,17 @@ class User(AbstractUser):
     def save(self, *args, **kwargs):
         if self.role:
             self.role = self.role.lower()
-        # Auto-generate unique tenant_code / invite_code ONLY for arendator if not set
+        # Auto-generate the invite code ONLY for arendator if not set
+        code_before = self.invite_code
         if self.role == self.RoleChoices.ARENDATOR:
-            if not self.tenant_code:
-                # 6 characters from `secrets`; existing 4-character codes stay valid.
-                self.tenant_code = generate_unique_tenant_code()
-            if not self.invite_code:
-                self.invite_code = self.tenant_code
-        elif self.role not in (self.RoleChoices.ARENDATOR, "owner") and self.tenant_code:
-            self.tenant_code = None
+            if not is_valid_invite_code(self.invite_code):
+                self.invite_code = generate_invite_code()
+        elif self.role not in (self.RoleChoices.ARENDATOR, "owner") and self.invite_code:
             self.invite_code = None
+        # save(update_fields=[...]) would silently drop a code changed here, and an invite link
+        # built from this instance would then point to a code that is not in the database.
+        if kwargs.get("update_fields") is not None and self.invite_code != code_before:
+            kwargs["update_fields"] = {*kwargs["update_fields"], "invite_code"}
 
         # Keep phone and phone_number in sync
         if self.phone and not self.phone_number:
@@ -242,6 +251,18 @@ class User(AbstractUser):
         if self.role in (self.RoleChoices.USER, self.RoleChoices.IJARACHI):
             return self.linked_arendator or self.parent_owner or self
         return self
+
+    @property
+    def invite_link(self) -> str | None:
+        """Link (also in the QR code) that a renter opens to ask this arendator to connect."""
+        from django.conf import settings
+
+        if not (
+            self.is_arendator and self.is_onboarded and is_valid_invite_code(self.invite_code)
+        ):
+            return None
+        payload = f"{INVITE_PAYLOAD_PREFIX}{self.invite_code}"
+        return f"https://t.me/{settings.TELEGRAM_BOT_USERNAME}?start={payload}"
 
     @property
     def is_superadmin(self) -> bool:
@@ -551,4 +572,67 @@ class SubscriptionRequest(models.Model):
         return (
             f"So'rov #{self.id} - {self.user} ({self.get_plan_type_display()}: "
             f"{self.get_status_display()})"
+        )
+
+
+class ArendatorTenant(models.Model):
+    """Link between an arendator and a renter who opened the arendator's invite link.
+
+    One renter can be linked to several arendators. Contracts are created only while the link
+    is approved, which it is at once. A row the arendator has rejected is reused: opening the
+    link again makes it pending until they answer.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Kutilmoqda"
+        APPROVED = "approved", "Tasdiqlandi"
+        REJECTED = "rejected", "Rad etildi"
+
+    arendator = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="tenant_links",
+        verbose_name="Arendator",
+    )
+    tenant = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="arendator_links",
+        verbose_name="Ijarachi",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        verbose_name="Holati",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="So'rov vaqti")
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Arendator va ijarachi bog'lanishi"
+        verbose_name_plural = "Arendator va ijarachi bog'lanishlari"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["arendator", "tenant"], name="unique_arendator_tenant"
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(arendator=models.F("tenant")),
+                name="arendator_tenant_not_self",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["arendator", "status"]),
+        ]
+
+    def __str__(self):
+        return f"{self.arendator} / {self.tenant}: {self.get_status_display()}"
+
+    @classmethod
+    def is_approved(cls, arendator_id: int, tenant_id: int | None) -> bool:
+        return (
+            tenant_id is not None
+            and cls.objects.filter(
+                arendator_id=arendator_id, tenant_id=tenant_id, status=cls.Status.APPROVED
+            ).exists()
         )

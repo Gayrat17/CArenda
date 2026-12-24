@@ -16,6 +16,7 @@ import {
 import { PaymentSettings } from "@/types/subscription";
 import { createSubscriptionRequest } from "@/lib/api";
 import { formatSum } from "@/lib/utils";
+import { OnlinePayButtons } from "@/components/OnlinePayButtons";
 
 interface SubscriptionPaymentModalProps {
   planType: "standard";
@@ -24,6 +25,8 @@ interface SubscriptionPaymentModalProps {
   paymentSettings: PaymentSettings | null;
   onClose: () => void;
   onSuccess: () => void;
+  /** Called when a Click/Payme payment is confirmed (no admin review needed). */
+  onOnlinePaid?: () => void;
 }
 
 export function SubscriptionPaymentModal({
@@ -33,6 +36,7 @@ export function SubscriptionPaymentModal({
   paymentSettings,
   onClose,
   onSuccess,
+  onOnlinePaid,
 }: SubscriptionPaymentModalProps) {
   const [copiedCard, setCopiedCard] = useState(false);
   const [note, setNote] = useState("");
@@ -102,7 +106,7 @@ export function SubscriptionPaymentModal({
 
   return (
     <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-200">
-      <div className="bg-white w-full max-w-md max-h-[92vh] overflow-y-auto rounded-t-3xl pb-[var(--safe-bottom)] sm:pb-0 sm:rounded-3xl shadow-2xl flex flex-col animate-in slide-in-from-bottom-6 duration-200">
+      <div className="bg-white w-full max-w-md max-h-[min(92vh,100%)] overflow-y-auto rounded-t-3xl pb-[var(--safe-bottom)] sm:pb-0 sm:rounded-3xl shadow-2xl flex flex-col animate-in slide-in-from-bottom-6 duration-200">
         {/* Modal Header */}
         <div className="flex items-center justify-between p-4 border-b border-slate-100 sticky top-0 bg-white/95 backdrop-blur-xs z-10">
           <div className="flex items-center gap-2.5">
@@ -136,6 +140,14 @@ export function SubscriptionPaymentModal({
               <span>{error}</span>
             </div>
           )}
+
+          {/* Click / Payme: paid online, the subscription turns on by itself */}
+          <OnlinePayButtons
+            purpose="subscription"
+            title="Onlayn to'lash — obuna darhol yoqiladi"
+            className="p-3 bg-slate-50 border border-slate-100 rounded-2xl"
+            onPaid={() => (onOnlinePaid ?? onSuccess)()}
+          />
 
           {/* Quick Paynet Button */}
           {paynetUrl && (

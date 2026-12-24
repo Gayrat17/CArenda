@@ -52,7 +52,8 @@ export default function RootLayout({
           strategy="beforeInteractive"
         />
       </head>
-      <body className="min-h-full flex flex-col" suppressHydrationWarning>
+      {/* --safe-top: every page starts below Telegram's own buttons in fullscreen */}
+      <body className="min-h-full flex flex-col pt-[var(--safe-top)]" suppressHydrationWarning>
         <TelegramChrome />
         <DialogA11y />
         {children}

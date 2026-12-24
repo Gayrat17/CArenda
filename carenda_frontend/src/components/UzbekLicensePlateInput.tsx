@@ -35,12 +35,12 @@ export function UzbekLicensePlateInput({
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawVal = e.target.value;
 
-    // Handle backspace when user deletes a space
+    // Handle backspace when user deletes a space (not when another plate is pasted over)
     let nextVal = rawVal;
-    if (rawVal.length < value.length) {
+    if (rawVal.length === value.length - 1) {
       const prevClean = value.replace(/[^A-Z0-9]/gi, "");
       const newClean = rawVal.replace(/[^A-Z0-9]/gi, "");
-      if (newClean.length === prevClean.length && newClean.length > 0) {
+      if (newClean === prevClean) {
         nextVal = rawVal.slice(0, -1);
       }
     }

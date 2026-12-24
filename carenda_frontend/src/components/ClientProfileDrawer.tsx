@@ -20,7 +20,7 @@ import {
   Info,
 } from "lucide-react";
 import { ClientContract, ClientDashboardResponse } from "@/types/fleet";
-import { formatUSD, formatDate, initiatePhoneCall } from "@/lib/utils";
+import { formatUSD, formatDate, formatUzbekPhone, initiatePhoneCall } from "@/lib/utils";
 
 interface ClientProfileDrawerProps {
   isOpen: boolean;
@@ -60,15 +60,8 @@ export default function ClientProfileDrawer({
   const [copiedCard, setCopiedCard] = useState(false);
   const [prepayMonths, setPrepayMonths] = useState(1);
 
-  // Renter code determination
-  const renterCode = useMemo(() => {
-    return (
-      activeContract?.invite_code ||
-      client.renter_code ||
-      client.invite_code ||
-      "CR4829"
-    );
-  }, [activeContract?.invite_code, client.renter_code, client.invite_code]);
+  // Contract number of the active contract, if any
+  const renterCode = activeContract?.invite_code;
 
   // Copy code helper
   const handleCopyCode = () => {
@@ -241,7 +234,7 @@ export default function ClientProfileDrawer({
           />
 
           {/* Drawer Sheet */}
-          <div className="relative bg-white w-full max-w-md mx-auto rounded-t-3xl shadow-2xl z-10 overflow-hidden animate-in slide-in-from-bottom duration-200 flex flex-col max-h-[85vh]">
+          <div className="relative bg-white w-full max-w-md mx-auto rounded-t-3xl shadow-2xl z-10 overflow-hidden animate-in slide-in-from-bottom duration-200 flex flex-col max-h-[min(85vh,100%)]">
             {/* Grab Handle */}
             <div className="pt-3 pb-1 flex justify-center">
               <div className="w-12 h-1.5 bg-slate-200 rounded-full" />
@@ -260,12 +253,14 @@ export default function ClientProfileDrawer({
                   <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                     {client.phone && (
                       <span className="text-xs font-mono font-medium text-slate-500">
-                        {client.phone}
+                        {formatUzbekPhone(client.phone)}
                       </span>
                     )}
-                    <span className="text-[12px] font-mono font-bold bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded border border-blue-100">
-                      {renterCode}
-                    </span>
+                    {renterCode && (
+                      <span className="text-[12px] font-mono font-bold bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded border border-blue-100">
+                        {renterCode}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -298,7 +293,7 @@ export default function ClientProfileDrawer({
                       Mening ma&apos;lumotlarim
                     </span>
                     <span className="text-[12px] text-slate-400 block">
-                      Ism, telefon, maxsus kod va arendator
+                      Ism, telefon, shartnoma raqami va arendator
                     </span>
                   </div>
                 </div>
@@ -447,7 +442,7 @@ export default function ClientProfileDrawer({
               </div>
             </div>
 
-            <div className="p-3 bg-slate-50 text-center text-[12px] text-slate-400 font-medium border-t border-slate-100">
+            <div className="p-3 pb-[calc(0.75rem+var(--safe-bottom))] bg-slate-50 text-center text-[12px] text-slate-400 font-medium border-t border-slate-100">
               Carenda v2.0 • Mijoz Profil Menyusi
             </div>
           </div>
@@ -463,7 +458,7 @@ export default function ClientProfileDrawer({
             className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={closeModal}
           />
-          <div className="relative bg-white w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl z-10 space-y-4 animate-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto">
+          <div className="relative bg-white w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl z-10 space-y-4 animate-in zoom-in-95 duration-200 max-h-[min(90vh,100%)] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
@@ -506,43 +501,45 @@ export default function ClientProfileDrawer({
                   Telefon raqami
                 </span>
                 <p className="font-mono font-bold text-slate-900 text-sm">
-                  {client.phone || "Kiritilmagan"}
+                  {client.phone ? formatUzbekPhone(client.phone) : "Kiritilmagan"}
                 </p>
               </div>
 
-              {/* Renter kodi */}
-              <div className="p-3.5 bg-blue-50/70 border border-blue-100 rounded-2xl space-y-2">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="text-[12px] font-bold text-blue-700 block">
-                      Mijoz / Renter kodi
-                    </span>
-                    <span className="text-[12px] text-slate-500 block">
-                      Arendator biriktirgan maxsus shartnoma kodingiz
-                    </span>
+              {/* Shartnoma raqami */}
+              {renterCode && (
+                <div className="p-3.5 bg-blue-50/70 border border-blue-100 rounded-2xl space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-[12px] font-bold text-blue-700 block">
+                        Shartnoma raqami
+                      </span>
+                      <span className="text-[12px] text-slate-500 block">
+                        Arendator bilan gaplashganda shu raqamni ayting
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCopyCode}
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition active:scale-95 cursor-pointer shrink-0"
+                    >
+                      {copiedCode ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                          <span>Nusxalandi!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Nusxalash</span>
+                        </>
+                      )}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleCopyCode}
-                    className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs transition active:scale-95 cursor-pointer shrink-0"
-                  >
-                    {copiedCode ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 stroke-[3]" />
-                        <span>Nusxalandi!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Nusxalash</span>
-                      </>
-                    )}
-                  </button>
+                  <div className="bg-white p-2.5 rounded-xl border border-blue-200/80 font-mono font-black text-blue-900 text-center text-lg tracking-wider">
+                    {renterCode}
+                  </div>
                 </div>
-                <div className="bg-white p-2.5 rounded-xl border border-blue-200/80 font-mono font-black text-blue-900 text-center text-lg tracking-wider">
-                  {renterCode}
-                </div>
-              </div>
+              )}
 
               {/* Arendator ma'lumotlari */}
               {activeContract && (
@@ -599,7 +596,7 @@ export default function ClientProfileDrawer({
             className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={closeModal}
           />
-          <div className="relative bg-white w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl z-10 space-y-4 animate-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto">
+          <div className="relative bg-white w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl z-10 space-y-4 animate-in zoom-in-95 duration-200 max-h-[min(90vh,100%)] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
@@ -731,7 +728,7 @@ export default function ClientProfileDrawer({
             className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={closeModal}
           />
-          <div className="relative bg-white w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl z-10 space-y-4 animate-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto">
+          <div className="relative bg-white w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl z-10 space-y-4 animate-in zoom-in-95 duration-200 max-h-[min(90vh,100%)] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
@@ -889,7 +886,7 @@ export default function ClientProfileDrawer({
             className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={closeModal}
           />
-          <div className="relative bg-white w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl z-10 space-y-4 animate-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto">
+          <div className="relative bg-white w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl z-10 space-y-4 animate-in zoom-in-95 duration-200 max-h-[min(90vh,100%)] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center">
@@ -1010,7 +1007,7 @@ export default function ClientProfileDrawer({
             className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={closeModal}
           />
-          <div className="relative bg-white w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl z-10 space-y-4 animate-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto">
+          <div className="relative bg-white w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl z-10 space-y-4 animate-in zoom-in-95 duration-200 max-h-[min(90vh,100%)] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-2xl bg-teal-50 text-teal-600 flex items-center justify-center">
@@ -1123,7 +1120,7 @@ export default function ClientProfileDrawer({
             className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={closeModal}
           />
-          <div className="relative bg-white w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl z-10 space-y-4 animate-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto">
+          <div className="relative bg-white w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl z-10 space-y-4 animate-in zoom-in-95 duration-200 max-h-[min(90vh,100%)] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center">
@@ -1240,7 +1237,7 @@ export default function ClientProfileDrawer({
               </h3>
               <p className="text-xs text-slate-500 leading-relaxed">
                 Hisobdan chiqsangiz, barcha sessiya va avtorizatsiya ma&apos;lumotlari
-                tozalanadi. Qayta kirish uchun maxsus kodingiz kerak bo&apos;ladi.
+                tozalanadi. Qayta kirish uchun telefon raqamingizni yana kiritasiz.
               </p>
             </div>
 

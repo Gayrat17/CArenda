@@ -9,11 +9,13 @@ import {
   CarUpdatePayload,
   CloseContractPayload,
   Contract,
+  ContractReminder,
   ContractSummary,
   CreateContractPayload,
   DashboardResponse,
   Driver,
   DriverCreatePayload,
+  InviteQr,
   MeResponse,
   MeUpdateRequest,
   OverduePaymentItem,
@@ -39,7 +41,15 @@ declare global {
         close?: () => void;
         ready?: () => void;
         expand?: () => void;
+        platform?: string;
+        isFullscreen?: boolean;
+        requestFullscreen?: () => void;
         openLink?: (url: string) => void;
+        openTelegramLink?: (url: string) => void;
+        shareMessage?: (messageId: string, callback?: (sent: boolean) => void) => void;
+        isVersionAtLeast?: (version: string) => boolean;
+        onEvent?: (event: string, handler: (data?: { error?: string }) => void) => void;
+        offEvent?: (event: string, handler: (data?: { error?: string }) => void) => void;
         disableVerticalSwipes?: () => void;
         showAlert?: (message: string, callback?: () => void) => void;
         HapticFeedback?: {
@@ -118,7 +128,6 @@ export async function logout(): Promise<void> {
           "jwt",
           "user_role",
           "role",
-          "renter_code",
           "user_data",
           "carenda_auth_token",
           "carenda_role",
@@ -179,7 +188,6 @@ export async function switchRole(): Promise<void> {
       try {
         window.localStorage.removeItem("user_role");
         window.localStorage.removeItem("role");
-        window.localStorage.removeItem("renter_code");
         window.sessionStorage.removeItem("user_role");
         window.sessionStorage.setItem("carenda_switch_role", "true");
         window.sessionStorage.setItem("carenda_logged_out", "true");
@@ -241,10 +249,23 @@ export interface ApiFetchOptions extends RequestInit {
 
 /** HTTP error from the backend; `status` lets callers branch on 401/403/404 instead of message text. */
 export class ApiError extends Error {
-  constructor(message: string, public readonly status: number) {
+  constructor(message: string, public readonly status: number, public readonly code?: string) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+// DRF validation errors look like {"field": ["message", ...], "non_field_errors": [...]}:
+// show the messages themselves, never the raw JSON.
+function fieldErrorsText(data: unknown): string {
+  const messages: string[] = [];
+  const collect = (value: unknown) => {
+    if (typeof value === "string") messages.push(value);
+    else if (Array.isArray(value)) value.forEach(collect);
+    else if (value && typeof value === "object") Object.values(value).forEach(collect);
+  };
+  collect(data);
+  return messages.length ? Array.from(new Set(messages)).join(" ") : "So'rovda xatolik bor.";
 }
 
 export async function apiFetch<T>(
@@ -339,16 +360,23 @@ export async function apiFetch<T>(
     }
 
     let errorBody = "";
+    let errorCode: string | undefined;
     if (rawText) {
       try {
         const errorData = JSON.parse(rawText);
+        if (typeof errorData?.code === "string") errorCode = errorData.code;
         errorBody =
           errorData.detail ||
           errorData.message ||
-          (typeof errorData === "string" ? errorData : JSON.stringify(errorData));
+          (typeof errorData === "string" ? errorData : fieldErrorsText(errorData));
       } catch {
         errorBody = rawText;
       }
+    }
+
+    // A 503 with a code is the backend's own answer, not an unreachable server.
+    if (response.status === 503 && errorCode) {
+      throw new ApiError(errorBody, response.status, errorCode);
     }
 
     if (
@@ -363,7 +391,7 @@ export async function apiFetch<T>(
       );
     }
 
-    throw new ApiError(errorBody || `HTTP error ${response.status}`, response.status);
+    throw new ApiError(errorBody || `HTTP error ${response.status}`, response.status, errorCode);
   }
 
   // Any mutation clears client-side cache immediately
@@ -413,6 +441,30 @@ export async function updateMe(payload: MeUpdateRequest): Promise<MeResponse> {
   return apiFetch<MeResponse>("/me/", {
     method: "PATCH",
     body: JSON.stringify(payload),
+  });
+}
+
+/** Asks the bot to write the arendator's invitation; the ID goes to WebApp.shareMessage(). */
+export async function prepareInvitation(): Promise<{ prepared_message_id: string }> {
+  return apiFetch<{ prepared_message_id: string }>("/invite/share/", { method: "POST" });
+}
+
+export async function getInviteQr(): Promise<InviteQr> {
+  return apiFetch<InviteQr>("/invite/qr/", { forceRefresh: true });
+}
+
+// Payment reminders to the renter
+export async function getContractReminder(contractId: number): Promise<ContractReminder> {
+  return apiFetch<ContractReminder>(`/contracts/${contractId}/reminder/`, { forceRefresh: true });
+}
+
+export async function sendContractReminder(
+  contractId: number,
+  text: string
+): Promise<{ status: "sent"; detail: string }> {
+  return apiFetch<{ status: "sent"; detail: string }>(`/contracts/${contractId}/reminder/`, {
+    method: "POST",
+    body: JSON.stringify({ text }),
   });
 }
 
@@ -535,6 +587,14 @@ export async function recordPayment(
   });
   clearApiCache();
   return result;
+}
+
+/** Saves the promised date alone, without money. */
+export async function setPromisedDate(paymentId: number, date: string | null): Promise<void> {
+  await apiFetch(`/payments/${paymentId}/promise/`, {
+    method: "PATCH",
+    body: JSON.stringify({ promised_date: date }),
+  });
 }
 
 export async function postponePayment(
@@ -738,13 +798,6 @@ export async function getMySubscriptionStatus(options?: { forceRefresh?: boolean
 export const getSubscriptionStatus = getMySubscriptionStatus;
 
 // Auth & Onboarding APIs
-export async function verifyInviteCode(code: string): Promise<import("@/types/fleet").VerifyInviteCodeResponse> {
-  return apiFetch<import("@/types/fleet").VerifyInviteCodeResponse>("/auth/verify-code/", {
-    method: "POST",
-    body: JSON.stringify({ code: code.trim().toUpperCase() }),
-  });
-}
-
 export async function completeOnboarding(
   payload: import("@/types/fleet").CompleteOnboardingPayload
 ): Promise<import("@/types/fleet").MeResponse> {

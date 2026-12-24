@@ -181,8 +181,9 @@ class TelegramWebAppAuthentication(BaseAuthentication):
         max_age = getattr(settings, "TELEGRAM_INIT_DATA_MAX_AGE", 3600)
         if max_age > 0:
             if now_ts - auth_date > max_age:
+                # Only reopening the Mini App gives new initData (replay attack protection)
                 raise AuthenticationFailed(
-                    "Telegram initData has expired (replay attack protection)"
+                    "Kirish muddati tugagan. Ilovani yopib, botdagi tugma orqali qaytadan oching."
                 )
             if auth_date - now_ts > 120:
                 raise AuthenticationFailed("Telegram initData auth_date is in the future")

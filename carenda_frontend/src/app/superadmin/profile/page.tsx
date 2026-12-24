@@ -41,8 +41,6 @@ export default function SuperadminProfilePage() {
           "jwt",
           "user_role",
           "role",
-          "renter_code",
-          "invite_code",
           "user_data",
           "carenda_auth_token",
           "carenda_role",

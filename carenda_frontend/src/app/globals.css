@@ -42,6 +42,22 @@ body {
   -webkit-text-size-adjust: 100%;
 }
 
+/*
+ * Telegram fullscreen: the title bar is gone and only the ✕ and ••• buttons stay, drawn over
+ * the page. <body> begins below them (layout.tsx); whatever is placed against the screen itself
+ * is moved here. In the normal window --safe-top is 0 and nothing changes.
+ */
+html {
+  scroll-padding-top: var(--safe-top);
+}
+[aria-modal="true"] {
+  top: var(--safe-top);
+}
+/* Page root: the whole screen without the part <body> has already taken */
+@utility min-h-app {
+  min-height: calc(100dvh - var(--safe-top));
+}
+
 /* 
  * Prevent iOS Safari & Mobile Browsers from auto-zooming 
  * when virtual keyboard opens upon focusing any input/select/textarea.

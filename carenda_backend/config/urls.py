@@ -18,6 +18,7 @@ urlpatterns = [
     path("api/v1/health/", health_check, name="health-check"),
     path("api/v1/", include("apps.users.urls")),
     path("api/v1/", include("apps.fleet.urls")),
+    path("api/v1/", include("apps.payments.urls")),
     path("api/", include("apps.users.urls")),
     path("api/", include("apps.fleet.urls")),
     # Only the payment QR images are public; nothing else under MEDIA_ROOT is served.

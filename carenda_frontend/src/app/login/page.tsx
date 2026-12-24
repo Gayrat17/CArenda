@@ -1,24 +1,22 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Car,
   User,
   Shield,
-  Key,
   Phone,
   ArrowRight,
   ArrowLeft,
-  CheckCircle2,
   AlertCircle,
   Loader2,
   Sparkles,
   Check,
 } from "lucide-react";
-import { completeOnboarding, getBootstrap, getMe, switchRole, verifyInviteCode } from "@/lib/api";
+import { completeOnboarding, getBootstrap, getMe, switchRole } from "@/lib/api";
+import { useRefreshOnReturn } from "@/lib/useRefreshOnReturn";
 import { formatUzbekPhone } from "@/lib/utils";
-import { VerifyInviteCodeResponse } from "@/types/fleet";
 import { WelcomeOnboarding } from "@/components/WelcomeOnboarding";
 import { useIsClient } from "@/lib/useIsClient";
 
@@ -62,15 +60,9 @@ export default function LoginPage() {
   const showOnboarding =
     onboardingChoice ?? (clientEnv ? !clientEnv.onboardingSeen && !clientEnv.explicitLoggedOut : false);
 
-  // Onboarding Wizard Steps: 1: Role, 2: Special Code (Ijarachi only), 3: Phone & Identity
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  // Onboarding Wizard Steps: 1: Role, 2: Phone & Identity
+  const [step, setStep] = useState<1 | 2>(1);
   const [selectedRole, setSelectedRole] = useState<"arendator" | "ijarachi" | null>(null);
-
-  // Invite code state for Ijarachi
-  const [inviteCode, setInviteCode] = useState("");
-  const [verifyingCode, setVerifyingCode] = useState(false);
-  const [codeError, setCodeError] = useState<string | null>(null);
-  const [verificationData, setVerificationData] = useState<VerifyInviteCodeResponse | null>(null);
 
   // Phone and Profile state
   const [phoneNumber, setPhoneNumber] = useState("+998 ");
@@ -84,13 +76,7 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  // Tell Telegram the app is ready, and send already-onboarded users to their home page
-  useEffect(() => {
-    const tg = (window as unknown as { Telegram?: { WebApp?: Record<string, unknown> } }).Telegram?.WebApp;
-    if (tg) {
-      if (typeof tg.ready === "function") tg.ready();
-      if (typeof tg.expand === "function") tg.expand();
-    }
+  const openHomeIfOnboarded = useCallback(() => {
     // User explicitly logged out or requested role switch: do not auto-redirect
     if (readLoginClientEnv().explicitLoggedOut) return;
 
@@ -109,13 +95,18 @@ export default function LoginPage() {
       .catch(() => {});
   }, [router]);
 
+  // Send already-onboarded users to their home page
+  useEffect(() => {
+    openHomeIfOnboarded();
+  }, [openHomeIfOnboarded]);
+
+  // Opening an invite link registers a renter in the bot while this page may stay open
+  useRefreshOnReturn(openHomeIfOnboarded, { enabled: selectedRole === null });
+
   // Handle Switch Role action (resets wizard and frees user from wrong role choice)
   const handleSwitchRole = async () => {
     setSelectedRole(null);
     setStep(1);
-    setInviteCode("");
-    setVerificationData(null);
-    setCodeError(null);
     setSubmitError(null);
 
     try {
@@ -126,41 +117,6 @@ export default function LoginPage() {
       await switchRole();
     } catch {
       // Local fallback reset already applied
-    }
-  };
-
-  // Handle Verify Code
-  const handleVerifyCode = async (advanceOnSuccess = false) => {
-    const cleanCode = inviteCode.trim().toUpperCase();
-    if (!cleanCode) {
-      setCodeError("Iltimos, arendatoringiz bergan maxsus kodni kiriting.");
-      return;
-    }
-
-    setVerifyingCode(true);
-    setCodeError(null);
-    try {
-      const res = await verifyInviteCode(cleanCode);
-      if (res && res.valid) {
-        setVerificationData(res);
-        setCodeError(null);
-        if (advanceOnSuccess) {
-          setStep(3);
-        }
-      } else {
-        setVerificationData(null);
-        setCodeError("Kiritilgan maxsus kod xato! Iltimos, arendatoringizdan to'g'ri kodni so'rang.");
-      }
-    } catch (err: unknown) {
-      setVerificationData(null);
-      const msg = err instanceof Error ? err.message : "";
-      if (msg.includes("maxsus kod xato") || msg.includes("400")) {
-        setCodeError("Kiritilgan maxsus kod xato! Iltimos, arendatoringizdan to'g'ri kodni so'rang.");
-      } else {
-        setCodeError("Kiritilgan maxsus kod xato! Iltimos, arendatoringizdan to'g'ri kodni so'rang.");
-      }
-    } finally {
-      setVerifyingCode(false);
     }
   };
 
@@ -177,11 +133,6 @@ export default function LoginPage() {
       return;
     }
 
-    if (selectedRole === "ijarachi" && !inviteCode.trim()) {
-      setSubmitError("Ijarachi uchun maxsus kod kiritilishi majburiy.");
-      return;
-    }
-
     setSubmitting(true);
     setSubmitError(null);
 
@@ -189,7 +140,6 @@ export default function LoginPage() {
       const res = await completeOnboarding({
         role: selectedRole,
         phone_number: phoneToSubmit,
-        invite_code: selectedRole === "ijarachi" ? inviteCode.trim().toUpperCase() : undefined,
         full_name: fullName.trim() || undefined,
       });
 
@@ -283,7 +233,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-[100dvh] bg-gradient-to-b from-blue-50/70 via-slate-50 to-slate-100 flex flex-col justify-between p-3 sm:p-5 max-w-md mx-auto overflow-y-auto no-scrollbar">
+    <div className="min-h-app bg-gradient-to-b from-blue-50/70 via-slate-50 to-slate-100 flex flex-col justify-between p-3 pb-[calc(0.75rem+var(--safe-bottom))] sm:p-5 max-w-md mx-auto overflow-y-auto no-scrollbar">
       {/* Brand Header */}
       <div className="pt-2 sm:pt-4 pb-1 sm:pb-2 text-center space-y-1 shrink-0">
         <div className="inline-flex items-center justify-center w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-blue-600 text-white shadow-md shadow-blue-500/20 mb-0.5">
@@ -306,11 +256,6 @@ export default function LoginPage() {
               step >= 2 ? "w-7 sm:w-8 bg-blue-600" : "w-2 bg-slate-200"
             }`}
           />
-          <div
-            className={`h-1 sm:h-1.5 rounded-full transition-all duration-300 ${
-              step >= 3 ? "w-7 sm:w-8 bg-blue-600" : "w-2 bg-slate-200"
-            }`}
-          />
         </div>
       </div>
 
@@ -321,7 +266,7 @@ export default function LoginPage() {
           <div className="space-y-3 sm:space-y-4 animate-in fade-in duration-200">
             <div>
               <span className="text-[12px] sm:text-[12px] font-bold text-blue-600 uppercase tracking-wider">
-                1-QADAM / 3
+                1-QADAM / 2
               </span>
               <h2 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">
                 Rolingizni tanlang
@@ -399,7 +344,7 @@ export default function LoginPage() {
                     )}
                   </div>
                   <p className="text-[12px] sm:text-[12px] text-slate-500 mt-0.5 leading-snug">
-                    Haydovchi / Mijoz. Arendatoringiz bergan maxsus kod orqali to&apos;lov jadvalingizni kuzatib boring.
+                    Haydovchi / Mijoz. To&apos;lov jadvalingizni kuzatib boring. Bog&apos;lanish uchun arendatoringiz Telegram orqali taklif havolasini yuboradi.
                   </p>
                 </div>
               </button>
@@ -409,13 +354,7 @@ export default function LoginPage() {
               <button
                 type="button"
                 disabled={!selectedRole}
-                onClick={() => {
-                  if (selectedRole === "ijarachi") {
-                    setStep(2);
-                  } else {
-                    setStep(3);
-                  }
-                }}
+                onClick={() => setStep(2)}
                 className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl sm:rounded-2xl shadow-xs transition active:scale-98 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 <span>Davom etish</span>
@@ -437,178 +376,14 @@ export default function LoginPage() {
           </div>
         )}
 
-        {/* STEP 2: Special Invite Code (Ijarachi Only) */}
+        {/* STEP 2: Phone Verification & Identity */}
         {step === 2 && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (verificationData && verificationData.valid) {
-                setStep(3);
-              } else {
-                handleVerifyCode(true);
-              }
-            }}
-            className="space-y-3 sm:space-y-4 animate-in fade-in duration-200"
-          >
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-1.5">
-                <button
-                  type="button"
-                  onClick={() => setStep(1)}
-                  className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-600 font-medium cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Orqaga</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSwitchRole}
-                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-blue-600 hover:text-blue-800 bg-blue-50/80 hover:bg-blue-100/80 px-2 py-0.5 rounded-lg border border-blue-200/60 transition cursor-pointer"
-                  title="Boshlang'ich rol tanlashga qaytish"
-                >
-                  <span>← Rolni o&apos;zgartirish</span>
-                </button>
-              </div>
-
-              <div className="p-2 bg-blue-50/70 border border-blue-100 rounded-xl flex items-center justify-between text-xs mb-2">
-                <span className="text-slate-500">Tanlangan rol:</span>
-                <span className="font-bold text-blue-700">👤 Ijarachi (Mijoz)</span>
-              </div>
-
-              <span className="text-[12px] sm:text-[12px] font-bold text-blue-600 uppercase tracking-wider block">
-                2-QADAM / 3
-              </span>
-              <h2 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">
-                Maxsus kodni kiriting
-              </h2>
-              <p className="text-[12px] sm:text-xs text-slate-500 mt-0.5 leading-relaxed">
-                Arendatoringiz bergan maxsus kodni kiriting (masalan: <code className="bg-slate-100 text-blue-700 px-1 py-0.5 rounded font-mono font-bold text-[12px]">CRD-2026-XXXXX</code> yoki <code className="bg-slate-100 text-blue-700 px-1 py-0.5 rounded font-mono font-bold text-[12px]">CR4829</code>).
-              </p>
-            </div>
-
-            <div className="space-y-2.5 sm:space-y-3 pt-1">
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
-                  Maxsus Kod
-                </label>
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
-                    <Key className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={inviteCode}
-                      onChange={(e) => {
-                        setInviteCode(e.target.value.toUpperCase());
-                        setCodeError(null);
-                        setVerificationData(null);
-                      }}
-                      placeholder="CRD-2026-X8K9L"
-                      maxLength={20}
-                      className="w-full pl-10 pr-3 py-2.5 sm:py-3 font-mono font-bold text-sm tracking-wider uppercase bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleVerifyCode(false)}
-                    disabled={verifyingCode || !inviteCode.trim()}
-                    className="py-2.5 sm:py-3 px-3.5 sm:px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-2xs transition active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-                  >
-                    {verifyingCode ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      "Tekshirish"
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Error banner if invalid */}
-              {codeError && (
-                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-start gap-2 animate-in fade-in duration-150">
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                  <p className="font-medium leading-relaxed">{codeError}</p>
-                </div>
-              )}
-
-              {/* Success card if valid */}
-              {verificationData && verificationData.valid && (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1.5 animate-in fade-in duration-200">
-                  <div className="flex items-center gap-1.5 text-emerald-800 font-bold text-xs">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Kod tasdiqlandi!</span>
-                  </div>
-                  <div className="text-xs text-slate-700 space-y-0.5 pt-0.5">
-                    <p>
-                      🏢 <span className="font-semibold">Arendator:</span>{" "}
-                      {verificationData.arendator_name}
-                    </p>
-                    {verificationData.car_name && (
-                      <p>
-                        🚗 <span className="font-semibold">Avtomobil:</span>{" "}
-                        {verificationData.car_name}{" "}
-                        {verificationData.plate_number && (
-                          <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-emerald-200 text-[12px] font-bold">
-                            {verificationData.plate_number}
-                          </span>
-                        )}
-                      </p>
-                    )}
-                    {verificationData.monthly_amount && (
-                      <p>
-                        💵 <span className="font-semibold">Oylik to&apos;lov:</span>{" "}
-                        ${verificationData.monthly_amount}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="pt-3 sm:pt-4 space-y-2">
-              <button
-                type="submit"
-                disabled={verifyingCode || inviteCode.trim().length < 3}
-                className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl sm:rounded-2xl shadow-xs transition active:scale-98 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-              >
-                {verifyingCode ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Tekshirilmoqda...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Davom etish</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleSwitchRole}
-                className="w-full py-2 px-3 rounded-xl border border-slate-200/90 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-98 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 text-slate-500" />
-                <span>← Rolni o&apos;zgartirish</span>
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* STEP 3: Phone Verification & Identity */}
-        {step === 3 && (
           <form onSubmit={handleCompleteOnboarding} className="space-y-3 sm:space-y-4 animate-in fade-in duration-200">
             <div>
               <div className="flex items-center justify-between gap-2 mb-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    if (selectedRole === "ijarachi") {
-                      setStep(2);
-                    } else {
-                      setStep(1);
-                    }
-                  }}
+                  onClick={() => setStep(1)}
                   className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-600 font-medium cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
@@ -632,7 +407,7 @@ export default function LoginPage() {
               </div>
 
               <span className="text-[12px] sm:text-[12px] font-bold text-blue-600 uppercase tracking-wider block">
-                3-QADAM / 3
+                2-QADAM / 2
               </span>
               <h2 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">
                 Telefon raqamingizni tasdiqlang

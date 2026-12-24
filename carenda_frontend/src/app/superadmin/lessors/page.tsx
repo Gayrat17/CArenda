@@ -184,7 +184,7 @@ export default function SuperadminLessorsPage() {
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Ism, telefon, username yoki tenant kodi bo'yicha qidirish..."
+          placeholder="Ism, telefon yoki username bo'yicha qidirish..."
           className="w-full pl-10 pr-4 py-3 bg-slate-900 border border-slate-800 rounded-2xl text-xs text-white placeholder-slate-500 focus:outline-hidden focus:border-amber-500/60 transition"
         />
       </div>
@@ -265,11 +265,6 @@ export default function SuperadminLessorsPage() {
                       <h3 className="font-extrabold text-sm text-white capitalize truncate">
                         {a.full_name || a.username || "Arendator"}
                       </h3>
-                      {a.tenant_code && (
-                        <span className="font-mono text-[12px] font-bold px-2 py-0.5 rounded bg-slate-800 text-amber-400 border border-slate-700">
-                          {a.tenant_code}
-                        </span>
-                      )}
                       <span
                         className={`text-[12px] font-bold px-2 py-0.5 rounded-full ${
                           a.is_frozen

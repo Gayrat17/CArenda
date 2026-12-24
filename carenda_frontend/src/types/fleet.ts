@@ -9,8 +9,7 @@ export interface User {
   phone: string;
   phone_number?: string;
   role: UserRole;
-  tenant_code?: string | null;
-  invite_code?: string | null;
+  invite_link?: string | null;
   is_registered?: boolean;
   is_onboarded?: boolean;
   is_superuser?: boolean;
@@ -33,23 +32,9 @@ export interface User {
   default_annual_percent: string;
 }
 
-export interface VerifyInviteCodeResponse {
-  valid: boolean;
-  type?: "contract" | "arendator";
-  code?: string;
-  contract_id?: number;
-  arendator_id?: number;
-  arendator_name?: string;
-  car_name?: string | null;
-  plate_number?: string | null;
-  monthly_amount?: string;
-  detail?: string;
-}
-
 export interface CompleteOnboardingPayload {
   role: "arendator" | "ijarachi";
   phone_number: string;
-  invite_code?: string;
   full_name?: string;
 }
 
@@ -123,9 +108,9 @@ export interface ClientDashboardResponse {
     phone: string;
     telegram_id: number | null;
     is_onboarded: boolean;
-    invite_code?: string;
-    renter_code?: string;
   };
+  /** Names of the arendators this renter is connected to, with or without a contract. */
+  connected_arendators: string[];
   contracts: ClientContract[];
   summary: ClientDashboardSummary;
 }
@@ -209,6 +194,7 @@ export interface Driver {
   passport_info: string;
   notes: string;
   created_at: string;
+  is_approved: boolean;
 }
 
 export interface DriverCreatePayload {
@@ -250,6 +236,16 @@ export interface ContractSummary {
 
 export interface Contract extends ContractSummary {
   payments: Payment[];
+  /** Newest first. */
+  payment_history?: PaymentRecord[];
+}
+
+/** One sum received from the renter; it can cover several months. */
+export interface PaymentRecord {
+  received_at: string;
+  amount: string;
+  comment: string;
+  months: { month_number: number; amount: string }[];
 }
 
 export type PaymentStatus = "pending" | "partial" | "overdue" | "paid" | "cancelled";
@@ -266,6 +262,8 @@ export interface Payment {
   paid_at: string | null;
   comment: string;
   is_postponed?: boolean;
+  /** The day the renter promised to pay the debt. */
+  promised_date?: string | null;
 }
 
 export interface OverduePaymentItem {
@@ -288,6 +286,21 @@ export interface OverduePaymentItem {
   comment?: string;
   can_pay?: boolean;
   is_postponed?: boolean;
+  /** All overdue months of the contract, oldest first. */
+  installments?: OverdueInstallment[];
+  comment_date?: string | null;
+  reminded_today?: boolean;
+  promised_date?: string | null;
+  /** Days from today; negative when the promised date has passed. */
+  promised_in_days?: number | null;
+}
+
+export interface OverdueInstallment {
+  id: number;
+  month_number: number;
+  due_date: string;
+  remaining_amount: string;
+  days_overdue: number;
 }
 
 export interface UpcomingPaymentItem {
@@ -304,6 +317,7 @@ export interface UpcomingPaymentItem {
   remaining_amount: string;
   days_until_due: number;
   comment?: string;
+  comment_date?: string | null;
   can_pay?: boolean;
   is_postponed?: boolean;
 }
@@ -319,16 +333,32 @@ export interface DashboardResponse {
   total_expected_usd: string;
   total_collected_usd: string;
   total_remaining_usd: string;
-  this_month_expected_usd?: string;
-  this_month_collected_usd?: string;
-  this_month_remaining_usd?: string;
-  this_month_collection_rate?: number;
+  // Optional: a cached copy from an older version has none of these.
+  this_month_received_usd?: string;
+  this_month_received_installments_usd?: string;
+  this_month_received_initial_usd?: string;
+  this_month_pending_usd?: string;
+  this_month_pending_count?: number;
+  can_create_contract?: boolean;
+  create_contract_error?: string;
   overdue_count?: number;
   total_overdue_usd?: string;
   overdue_payments: OverduePaymentItem[];
   upcoming_count?: number;
   total_upcoming_usd?: string;
   upcoming_payments?: UpcomingPaymentItem[];
+}
+
+export interface ContractReminder {
+  status: "ready" | "nothing_due" | "not_linked" | "sent_today";
+  text: string;
+  detail: string;
+}
+
+export interface InviteQr {
+  invite_link: string;
+  /** Data URI of the QR picture. */
+  qr: string;
 }
 
 export interface CalculatePayload {
@@ -351,10 +381,7 @@ export interface CreateContractPayload {
   plate_number?: string;
   car_year?: number | null;
   car_notes?: string;
-  driver_id?: number;
-  driver_full_name?: string;
-  driver_phone?: string;
-  driver_secondary_phone?: string;
+  driver_id: number;
   car_price: string | number;
   initial_payment?: string | number;
   annual_percent?: string | number | null;
@@ -370,4 +397,6 @@ export interface CloseContractPayload {
 export interface RecordPaymentPayload {
   amount: string | number;
   comment?: string;
+  /** Only when it was changed; null clears it. */
+  promised_date?: string | null;
 }

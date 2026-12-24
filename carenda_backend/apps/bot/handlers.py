@@ -2,17 +2,21 @@ import logging
 import os
 from datetime import timedelta
 from html import escape as esc
+from io import BytesIO
 
-from aiogram import F, Router
+import segno
+from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
+    CopyTextButton,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InputMediaPhoto,
     KeyboardButton,
     Message,
     ReplyKeyboardMarkup,
@@ -23,14 +27,28 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.utils import timezone
 
-from apps.bot.services import build_overdue_summary_text, get_webapp_url
+from apps.bot.services import (
+    build_invitation,
+    build_overdue_summary_text,
+    get_display_name,
+    get_webapp_url,
+)
 from apps.fleet.excel import generate_tenant_excel_report
-from apps.fleet.models import Driver, normalize_phone
-from apps.users.models import User, UserSetting, is_superadmin_telegram_id
-from apps.users.throttling import (
-    CODE_ATTEMPTS_BLOCKED_MESSAGE,
-    code_attempts_blocked,
-    register_code_failure,
+from apps.fleet.models import Driver
+from apps.users.models import (
+    INVITE_PAYLOAD_PREFIX,
+    ArendatorTenant,
+    User,
+    UserSetting,
+    is_superadmin_telegram_id,
+)
+from apps.users.services import (
+    cancel_tenant_link,
+    check_invite,
+    connect_by_invite,
+    decide_tenant_request,
+    pending_tenant_requests,
+    refresh_invite_code,
 )
 
 logger = logging.getLogger(__name__)
@@ -40,14 +58,19 @@ router = Router()
 class RegistrationStates(StatesGroup):
     waiting_for_role = State()
     waiting_for_owner_phone = State()
-    waiting_for_tenant_code = State()
-    waiting_for_user_phone = State()
+    waiting_for_renter_phone = State()  # after an invite link the data holds invite_code
 
 
-# Aliases for OnboardingState compatibility
-RegistrationStates.waiting_for_code = RegistrationStates.waiting_for_tenant_code
-RegistrationStates.waiting_for_phone = RegistrationStates.waiting_for_user_phone
 OnboardingState = RegistrationStates
+
+CANCEL_TEXT = "❌ Bekor qilish"
+HOW_TO_CONNECT_TEXT = (
+    "Arendatoringizdan taklif havolasini yoki QR kodini so'rang. Havolani ochib, «Start» "
+    "tugmasini bosing — kod yozish shart emas.\n\n"
+    "Shartnomangiz allaqachon tuzilgan bo'lsa, pastdagi tugma orqali telefon raqamingizni "
+    "yuboring — u avtomatik ulanadi."
+)
+PENDING_REQUESTS_SHOWN = 10
 
 
 def get_role_selection_keyboard() -> ReplyKeyboardMarkup:
@@ -264,82 +287,6 @@ def get_existing_user(user_or_id) -> User | None:
     return user
 
 
-def _normalize_code_variants(raw_code: str) -> list[str]:
-    clean = raw_code.strip().upper().replace(" ", "")
-    variants = [clean]
-    if clean.startswith("AR") and "-" not in clean and len(clean) >= 5:
-        variants.append(f"AR-{clean[2:]}")
-    if clean.startswith("CR") and "-" in clean:
-        variants.append(clean.replace("-", ""))
-    return list(dict.fromkeys(variants))
-
-
-@sync_to_async
-def find_code_target(code: str) -> dict | None:
-    if not code:
-        return None
-    from django.db.models import Q
-
-    from apps.fleet.models import Contract
-
-    for candidate in _normalize_code_variants(code):
-        contract = (
-            Contract.objects.filter(invite_code__iexact=candidate, is_active=True)
-            .select_related("owner", "car", "driver")
-            .first()
-        )
-        if contract:
-            owner = contract.owner
-            return {
-                "type": "contract",
-                "owner": owner,
-                "contract": contract,
-                "contract_id": contract.id,
-                "car_name": contract.car.name if contract.car else None,
-                "plate_number": contract.car.plate_number if contract.car else None,
-                "driver_name": contract.driver.full_name if contract.driver else None,
-                "code": candidate,
-            }
-        owner = User.objects.filter(
-            Q(tenant_code__iexact=candidate) | Q(invite_code__iexact=candidate),
-            role=User.RoleChoices.ARENDATOR,
-        ).first()
-        if owner:
-            return {
-                "type": "arendator",
-                "owner": owner,
-                "contract": None,
-                "contract_id": None,
-                "car_name": None,
-                "plate_number": None,
-                "driver_name": None,
-                "code": candidate,
-            }
-    return None
-
-
-@sync_to_async
-def find_owner_by_code(code: str) -> User | None:
-    if not code:
-        return None
-    clean = code.strip().upper()
-    from django.db.models import Q
-
-    from apps.fleet.models import Contract
-
-    contract = (
-        Contract.objects.filter(invite_code__iexact=clean, is_active=True)
-        .select_related("owner")
-        .first()
-    )
-    if contract:
-        return contract.owner
-    return User.objects.filter(
-        Q(tenant_code__iexact=clean) | Q(invite_code__iexact=clean),
-        role=User.RoleChoices.ARENDATOR,
-    ).first()
-
-
 @sync_to_async
 def register_owner_user(from_user, phone_number: str) -> User:
     tg_id = from_user.id
@@ -369,6 +316,7 @@ def register_owner_user(from_user, phone_number: str) -> User:
             "last_name": last_name,
             "phone": cleaned_phone,
             "phone_number": cleaned_phone,
+            "telegram_phone": cleaned_phone,
             "role": User.RoleChoices.ARENDATOR,
             "plan": User.Plan.FREE,
             "cars_limit": sub_settings.free_max_contracts,
@@ -381,10 +329,18 @@ def register_owner_user(from_user, phone_number: str) -> User:
 
     user.phone = cleaned_phone
     user.phone_number = cleaned_phone
+    user.telegram_phone = cleaned_phone
     user.role = User.RoleChoices.ARENDATOR
     user.is_registered = True
     user.is_onboarded = True
-    fields = ["phone", "phone_number", "role", "is_registered", "is_onboarded"]
+    fields = [
+        "phone",
+        "phone_number",
+        "telegram_phone",
+        "role",
+        "is_registered",
+        "is_onboarded",
+    ]
     if full_name and user.full_name != full_name:
         user.full_name = full_name
         fields.append("full_name")
@@ -408,148 +364,12 @@ def register_owner_user(from_user, phone_number: str) -> User:
 
 
 @sync_to_async
-def match_and_register_user_driver(
-    from_user,
-    phone_number: str,
-    target_owner_id: int,
-    target_contract_id: int | None = None,
-    invite_code: str | None = None,
-) -> tuple[User | None, str | None]:
-    normalized_incoming = normalize_phone(phone_number)
-    cleaned_phone = phone_number.strip()
-    if not cleaned_phone.startswith("+"):
-        cleaned_phone = f"+{cleaned_phone}"
+def save_user_phone(from_user, phone_number: str, as_renter: bool = False) -> User:
+    """Saves or updates phone number for user and links matching driver if exists.
 
-    tg_id = from_user.id
-    first_name = from_user.first_name or ""
-    last_name = from_user.last_name or ""
-    full_name = f"{first_name} {last_name}".strip()
-    username = from_user.username or f"tg_{tg_id}"
-
-    from apps.fleet.models import Contract
-
-    matched_driver = None
-
-    # 1. If target_contract_id was provided
-    if target_contract_id:
-        contract = (
-            Contract.objects.filter(id=target_contract_id)
-            .select_related("driver", "owner")
-            .first()
-        )
-        if contract and contract.driver:
-            matched_driver = contract.driver
-            if not matched_driver.phone:
-                matched_driver.phone = cleaned_phone
-                matched_driver.save(update_fields=["phone"])
-
-    # 2. If no contract or driver not matched yet, search by phone
-    if not matched_driver and normalized_incoming:
-        drivers = Driver.objects.filter(owner_id=target_owner_id)
-        for d in drivers:
-            driver_norm_phones = [normalize_phone(p) for p in d.all_phones]
-            if normalized_incoming in driver_norm_phones:
-                matched_driver = d
-                break
-
-    # 3. If invite_code provided and matches a contract
-    if not matched_driver and invite_code:
-        contract = (
-            Contract.objects.filter(invite_code__iexact=invite_code.strip())
-            .select_related("driver", "owner")
-            .first()
-        )
-        if contract and contract.driver:
-            matched_driver = contract.driver
-            if not matched_driver.phone:
-                matched_driver.phone = cleaned_phone
-                matched_driver.save(update_fields=["phone"])
-
-    if not matched_driver:
-        return None, None
-
-    # Never take over a driver record that already belongs to another Telegram account.
-    if matched_driver.user_id and getattr(matched_driver.user, "telegram_id", None) != tg_id:
-        return None, None
-
-    if matched_driver and matched_driver.full_name:
-        full_name = matched_driver.full_name
-    elif not full_name:
-        full_name = username
-
-    from apps.users.authentication import resolve_unique_username
-
-    safe_username = resolve_unique_username(username, tg_id)
-
-    user, _ = User.objects.get_or_create(
-        telegram_id=tg_id,
-        defaults={
-            "username": safe_username,
-            "full_name": full_name,
-            "first_name": first_name,
-            "last_name": last_name,
-            "phone": cleaned_phone,
-            "phone_number": cleaned_phone,
-            "role": User.RoleChoices.USER,
-            "parent_owner_id": target_owner_id,
-            "linked_arendator_id": target_owner_id,
-            "is_registered": True,
-            "is_onboarded": True,
-        },
-    )
-
-    user.phone = cleaned_phone
-    user.phone_number = cleaned_phone
-    user.role = User.RoleChoices.USER
-    user.parent_owner_id = target_owner_id
-    user.linked_arendator_id = target_owner_id
-    user.is_registered = True
-    user.is_onboarded = True
-
-    fields = [
-        "phone",
-        "phone_number",
-        "role",
-        "parent_owner_id",
-        "linked_arendator_id",
-        "is_registered",
-        "is_onboarded",
-    ]
-    if full_name and user.full_name != full_name:
-        user.full_name = full_name
-        fields.append("full_name")
-    if first_name and user.first_name != first_name:
-        user.first_name = first_name
-        fields.append("first_name")
-    if last_name and user.last_name != last_name:
-        user.last_name = last_name
-        fields.append("last_name")
-    if (
-        from_user.username
-        and user.username != from_user.username
-        and not User.objects.filter(username=from_user.username).exclude(pk=user.pk).exists()
-    ):
-        user.username = from_user.username
-        fields.append("username")
-    user.save(update_fields=fields)
-
-    if matched_driver:
-        matched_driver.user = user
-        matched_driver.save(update_fields=["user"])
-
-    from apps.fleet.services import invalidate_tenant_cache
-
-    invalidate_tenant_cache(target_owner_id, tg_id)
-
-    return user, (matched_driver.full_name if matched_driver else full_name)
-
-
-match_and_register_client_driver = match_and_register_user_driver
-
-
-@sync_to_async
-def save_user_phone(from_user, phone_number: str) -> User:
-    """Saves or updates phone number for user and links matching driver if exists."""
+    With as_renter (an invite link) someone who is not onboarded yet becomes a registered
+    renter right here, without the Mini App form. An onboarded user keeps their role.
+    """
     tg_id = from_user.id
     first_name = getattr(from_user, "first_name", "") or ""
     last_name = getattr(from_user, "last_name", "") or ""
@@ -563,7 +383,6 @@ def save_user_phone(from_user, phone_number: str) -> User:
     cleaned_phone = phone_number.strip()
     if not cleaned_phone.startswith("+"):
         cleaned_phone = f"+{cleaned_phone}"
-    normalized_incoming = normalize_phone(cleaned_phone)
 
     from apps.users.authentication import resolve_unique_username
 
@@ -579,13 +398,15 @@ def save_user_phone(from_user, phone_number: str) -> User:
             last_name=last_name,
             phone=cleaned_phone,
             phone_number=cleaned_phone,
+            telegram_phone=cleaned_phone,
             is_registered=False,
             is_onboarded=False,
         )
     else:
         user.phone = cleaned_phone
         user.phone_number = cleaned_phone
-        fields = ["phone", "phone_number"]
+        user.telegram_phone = cleaned_phone
+        fields = ["phone", "phone_number", "telegram_phone"]
         if full_name and (not user.full_name or user.full_name.startswith("tg_")):
             user.full_name = full_name
             fields.append("full_name")
@@ -597,14 +418,30 @@ def save_user_phone(from_user, phone_number: str) -> User:
             fields.append("last_name")
         user.save(update_fields=fields)
 
+    if as_renter and not user.is_onboarded:
+        user.role = User.RoleChoices.IJARACHI
+        user.is_registered = True
+        user.is_onboarded = True
+        user.save(update_fields=["role", "is_registered", "is_onboarded"])
+
     # Link every unlinked driver record with this (Telegram-verified) phone number: the
-    # same renter can have several, e.g. one per arendator.
-    if normalized_incoming:
-        for driver in Driver.objects.filter(user__isnull=True).select_related("owner"):
-            if normalized_incoming in [normalize_phone(p) for p in driver.all_phones]:
+    # same renter can have several, e.g. one per arendator. An arendator who rejected or
+    # unlinked this person, or has not answered their request yet, has to approve them first.
+    not_approved_by = (
+        ArendatorTenant.objects.filter(tenant=user)
+        .exclude(status=ArendatorTenant.Status.APPROVED)
+        .values("arendator")
+    )
+    if user.telegram_phone:
+        unlinked = Driver.objects.filter(user__isnull=True).exclude(owner__in=not_approved_by)
+        for driver in unlinked.select_related("owner"):
+            if driver.has_phone(user.telegram_phone):
                 driver.user = user
                 driver.save(update_fields=["user"])
-                if not user.parent_owner:
+                # Never demote a working arendator or a superadmin who also rents a car
+                # elsewhere. (New web users are provisional arendators until onboarded.)
+                is_real_arendator = user.is_onboarded and user.role == User.RoleChoices.ARENDATOR
+                if not user.parent_owner and not (user.is_superadmin or is_real_arendator):
                     user.parent_owner = driver.owner
                     user.linked_arendator = driver.owner
                     user.role = User.RoleChoices.IJARACHI
@@ -632,6 +469,23 @@ async def send_welcome_banner(message: Message, text: str, reply_markup=None):
     return await message.answer(text, parse_mode="HTML", reply_markup=reply_markup)
 
 
+# Registered before handle_start: CommandStart() also matches /start with a payload.
+@router.message(CommandStart(deep_link=True))
+async def handle_invite_start(message: Message, state: FSMContext, command: CommandObject):
+    """/start a_<invite_code>: someone opened an arendator's invite link or QR code."""
+    if not message.from_user:
+        return
+
+    payload = command.args or ""
+    if not payload.startswith(INVITE_PAYLOAD_PREFIX):
+        await handle_start(message, state)
+        return
+
+    user = await ensure_superadmin_user(message.from_user)
+    user = user or await get_existing_user(message.from_user)
+    await show_invite(message, state, user, payload.removeprefix(INVITE_PAYLOAD_PREFIX))
+
+
 @router.message(CommandStart())
 async def handle_start(message: Message, state: FSMContext):
     if not message.from_user:
@@ -642,6 +496,15 @@ async def handle_start(message: Message, state: FSMContext):
     user = super_user or await get_existing_user(message.from_user)
 
     user_has_phone = bool(user and (user.phone or user.phone_number))
+
+    # Still registering as a renter: a second /start must neither lose the invite code nor
+    # lead them into the arendator registration below.
+    current_state = await state.get_state()
+    if current_state == RegistrationStates.waiting_for_renter_phone.state and not (
+        user_has_phone and user.is_registered
+    ):
+        await handle_renter_phone_non_contact(message)
+        return
 
     # 1. Agar raqami bo'lmasa: faqat bitta "📱 Telefon raqamni yuborish" tugmasini chiqarish
     if not user_has_phone:
@@ -681,6 +544,7 @@ async def handle_start(message: Message, state: FSMContext):
             )
         ]
     ]
+    kb_buttons += await get_invite_menu_rows(user)
 
     if is_superadmin_telegram_id(tg_id) or (user and user.is_superuser):
         admin_url = f"{get_webapp_url().rstrip('/')}/superadmin"
@@ -702,17 +566,9 @@ async def handle_start(message: Message, state: FSMContext):
         else ""
     )
 
-    tenant_code_line = (
-        f"\n🔑 Maxsus kodingiz: <b>{user.tenant_code}</b>\n"
-        if (
-            user and getattr(user, "tenant_code", None) and user.role == User.RoleChoices.ARENDATOR
-        )
-        else ""
-    )
-
     welcome_text = (
         f"Assalomu alaykum, <b>{esc(user.full_name or '')}</b>!\n\n"
-        f"Carenda tizimiga xush kelibsiz!{tenant_code_line}"
+        f"Carenda tizimiga xush kelibsiz!\n\n"
         f"Quyidagi tugma orqali ilovani oching:{super_line}"
     )
 
@@ -721,6 +577,46 @@ async def handle_start(message: Message, state: FSMContext):
         welcome_text,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_buttons),
     )
+
+    # A renter without a linked contract (never approved, or unlinked by the arendator)
+    # needs an invite link. An existing contract can also be linked by sharing their
+    # Telegram-verified number: the general contact handler matches it to the arendator's
+    # driver records.
+    if (
+        user
+        and user.role in (User.RoleChoices.USER, User.RoleChoices.IJARACHI)
+        and not await renter_has_linked_contract(user.id)
+    ):
+        waiting_for = await get_arendator_names(user.id, ArendatorTenant.Status.PENDING)
+        if waiting_for:
+            await message.answer(
+                f"⏳ Bog'lanish so'rovingiz yuborilgan: <b>{esc(', '.join(waiting_for))}</b>.\n\n"
+                "Arendator javob bersa, shu yerga xabar keladi.",
+                parse_mode="HTML",
+            )
+            return
+        text = f"📄 Shartnomangiz hali hisobingizga ulanmagan.\n\n{HOW_TO_CONNECT_TEXT}"
+        refused_by = await get_arendator_names(user.id, ArendatorTenant.Status.REJECTED)
+        if refused_by:
+            # Their phone alone does not reconnect them (see save_user_phone).
+            text += (
+                f"\n\nℹ️ Bog'lanish rad etilgan yoki uzilgan: {', '.join(refused_by)}. Qayta "
+                "bog'lanish uchun taklif havolasini oching: arendator tasdiqlasa, bog'lanasiz."
+            )
+        await message.answer(text, reply_markup=get_phone_kb())
+
+
+@sync_to_async
+def renter_has_linked_contract(user_id: int) -> bool:
+    return Driver.objects.filter(user_id=user_id).exists()
+
+
+@sync_to_async
+def get_arendator_names(user_id: int, status: str) -> list[str]:
+    links = ArendatorTenant.objects.filter(tenant_id=user_id, status=status).select_related(
+        "arendator"
+    )
+    return [get_display_name(link.arendator) for link in links]
 
 
 cmd_start = handle_start
@@ -747,12 +643,434 @@ async def handle_admin_command(message: Message):
     )
 
 
+# --- Invite links: a renter asks an arendator to connect ---
+
+
+def get_renter_phone_kb() -> ReplyKeyboardMarkup:
+    """Contact button and a way out for someone registering as a renter."""
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="📱 Telefon raqamni yuborish", request_contact=True)],
+            [KeyboardButton(text=CANCEL_TEXT)],
+        ],
+        resize_keyboard=True,
+        one_time_keyboard=True,
+    )
+
+
+async def get_invite_menu_rows(user: User | None) -> list[list[InlineKeyboardButton]]:
+    """Menu rows of an arendator: the invite link and, if any, requests waiting for an answer."""
+    if not user or not user.invite_link:
+        return []
+    rows = [[InlineKeyboardButton(text="🤝 Ijarachi taklif qilish", callback_data="inv_menu")]]
+    pending = await sync_to_async(pending_tenant_requests(user.telegram_id).count)()
+    if pending:
+        text = f"📥 Kutilayotgan so'rovlar ({pending})"
+        rows.append([InlineKeyboardButton(text=text, callback_data="inv_pending")])
+    return rows
+
+
+def get_invite_answer(step: str, arendator: User | None) -> str:
+    """What to tell whoever opened an invite link, see show_invite."""
+    name = f"<b>{esc(get_display_name(arendator))}</b>" if arendator else ""
+    return {
+        "invalid": (
+            "❌ Bu taklif havolasi noto'g'ri yoki eskirgan.\n\n"
+            "Arendatoringizdan yangi havola yoki QR kod so'rang."
+        ),
+        "own_link": (
+            "ℹ️ Bu sizning o'z taklif havolangiz. Uni ijarachingizga yuboring: ochishi bilan "
+            "sizga bog'lanadi."
+        ),
+        "phone_needed": (
+            f"🤝 {name} sizni ijarachi sifatida taklif qilmoqda.\n\n"
+            "Bog'lanish uchun pastdagi tugma orqali telefon raqamingizni yuboring:"
+        ),
+        "connected": (
+            f"✅ Siz {name} bilan bog'landingiz.\n\n"
+            "Shartnoma va to'lov jadvalingiz ilovada ko'rinadi."
+        ),
+        "asked_again": (
+            f"⏳ {name} avval siz bilan bog'lanishni bekor qilgan, shuning uchun unga so'rov "
+            "yuborildi. Javob bersa, shu yerga xabar keladi."
+        ),
+        "pending": (
+            f"⏳ {name} so'rovingizni hali ko'rib chiqmagan. Javob bersa, shu yerga xabar keladi."
+        ),
+        "approved": (
+            f"✅ Siz {name} bilan allaqachon bog'langansiz.\n\n"
+            "Shartnoma va to'lov jadvalingiz ilovada ko'rinadi."
+        ),
+    }[step]
+
+
+async def show_invite(message: Message, state: FSMContext, user: User | None, code: str | None):
+    """Connects whoever opened an invite link, or tells them what stands in the way."""
+    step, arendator = await sync_to_async(check_invite)(code, user)
+    link = None
+    if step == "can_connect":
+        link, changed = await sync_to_async(connect_by_invite)(arendator=arendator, tenant=user)
+        approved = link.status == ArendatorTenant.Status.APPROVED
+        step = ("connected" if approved else "asked_again") if changed else link.status
+
+    reply_markup = None
+    if step == "phone_needed":
+        reply_markup = get_renter_phone_kb()
+        await state.set_state(RegistrationStates.waiting_for_renter_phone)
+        await state.update_data(invite_code=code)
+    elif step != "invalid":  # a bad link must not break a registration already in progress
+        await state.clear()
+    if step in ("connected", "approved") and user.is_ijarachi:
+        reply_markup = get_client_miniapp_inline_keyboard()
+    await message.answer(
+        get_invite_answer(step, arendator), parse_mode="HTML", reply_markup=reply_markup
+    )
+
+    if step == "connected":
+        await send_new_tenant(message.bot, link)
+    elif step == "asked_again":
+        await send_tenant_request(message.bot, link)
+
+
+@router.message(RegistrationStates.waiting_for_renter_phone, F.contact)
+async def handle_renter_contact(message: Message, state: FSMContext):
+    if not message.from_user or not message.contact:
+        return
+
+    if not is_own_contact(message):
+        await message.answer(
+            "⚠️ Iltimos, boshqa birovning emas, o'zingizning telefon raqamingizni yuboring:",
+            reply_markup=get_renter_phone_kb(),
+        )
+        return
+
+    code = (await state.get_data()).get("invite_code")
+    user = await save_user_phone(message.from_user, message.contact.phone_number, as_renter=True)
+    await state.clear()
+    await message.answer(
+        "✅ Telefon raqamingiz qabul qilindi!", reply_markup=ReplyKeyboardRemove()
+    )
+    if code:
+        # Checked again: the arendator may have replaced the link in the meantime.
+        await show_invite(message, state, user, code)
+    else:
+        await handle_start(message, state)
+
+
+@router.message(RegistrationStates.waiting_for_renter_phone, F.text == CANCEL_TEXT)
+async def handle_renter_cancel(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer(
+        "Bekor qilindi. Davom etish uchun /start buyrug'ini bosing.",
+        reply_markup=ReplyKeyboardRemove(),
+    )
+
+
+@router.message(RegistrationStates.waiting_for_renter_phone)
+async def handle_renter_phone_non_contact(message: Message):
+    await message.answer(
+        (
+            "📱 Iltimos, telefon raqamingizni qo'lda yozmasdan, pastdagi <b>«📱 Telefon "
+            "raqamni yuborish»</b> tugmasini bosing:"
+        ),
+        parse_mode="HTML",
+        reply_markup=get_renter_phone_kb(),
+    )
+
+
+def build_invite_message(arendator: User) -> tuple[BufferedInputFile, str, InlineKeyboardMarkup]:
+    """QR code, caption and buttons of the arendator's current invite link."""
+    link = arendator.invite_link
+    png = BytesIO()
+    # micro=False: phone cameras do not read Micro QR codes.
+    segno.make(link, error="m", micro=False).save(png, kind="png", scale=16, border=4)
+    text = (
+        "🤝 <b>Ijarachi taklif qilish</b>\n\n"
+        "«Ulashish» tugmasini bosing va tayyor xabarni ijarachingizga uzating yoki QR kodni "
+        "uning telefoni bilan skanerlang.\n\n"
+        f"Havola: {esc(link)}\n\n"
+        "Ijarachi havolani ochib, telefon raqamini yuborishi bilan sizga bog'lanadi va shu "
+        "yerga xabar keladi.\n\n"
+        "<i>Havolani faqat ijarachilaringizga bering. «Havolani yangilash» bosilsa, eski "
+        "havola va QR kod ishlamay qoladi, bog'langan ijarachilaringiz saqlanadi.</i>"
+    )
+    keyboard = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="📤 Ulashish", callback_data="inv_share"),
+                InlineKeyboardButton(text="📋 Nusxalash", copy_text=CopyTextButton(text=link)),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🔄 Havolani yangilash", callback_data=f"inv_new:{arendator.invite_code}"
+                )
+            ],
+        ]
+    )
+    return BufferedInputFile(png.getvalue(), filename="carenda_taklif.png"), text, keyboard
+
+
+async def send_invite_message(bot: Bot, arendator: User) -> None:
+    photo, text, keyboard = build_invite_message(arendator)
+    chat_id = arendator.telegram_id
+    try:
+        await bot.send_photo(
+            chat_id, photo, caption=text, parse_mode="HTML", reply_markup=keyboard
+        )
+    except TelegramAPIError:
+        logger.warning("Could not send the invite QR code, sending the link", exc_info=True)
+        await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=keyboard)
+
+
+async def get_pressing_arendator(callback: CallbackQuery) -> User | None:
+    """The arendator who pressed the button; anyone else is told it is not for them."""
+    user = await get_existing_user(callback.from_user.id)
+    if user and user.invite_link:
+        return user
+    await callback.answer("Bu bo'lim faqat arendatorlar uchun.", show_alert=True)
+    return None
+
+
+@router.callback_query(F.data == "inv_menu")
+async def handle_invite_menu(callback: CallbackQuery):
+    arendator = await get_pressing_arendator(callback)
+    if arendator:
+        await callback.answer()
+        await send_invite_message(callback.bot, arendator)
+
+
+@router.callback_query(F.data == "inv_share")
+async def handle_invite_share(callback: CallbackQuery):
+    arendator = await get_pressing_arendator(callback)
+    if not arendator:
+        return
+    text, keyboard = build_invitation(arendator)
+    await callback.bot.send_message(
+        arendator.telegram_id, text, parse_mode="HTML", reply_markup=keyboard
+    )
+    await callback.answer(
+        "Pastdagi yangi xabar ijarachingiz uchun tayyor. Uni bosib turing, «Uzatish» "
+        "(Forward) ni tanlang va ijarachingizga yuboring.",
+        show_alert=True,
+    )
+
+
+@router.callback_query(F.data.startswith("inv_new:"))
+async def handle_invite_refresh(callback: CallbackQuery):
+    current_code = callback.data.partition(":")[2]
+    arendator = await sync_to_async(refresh_invite_code)(callback.from_user.id, current_code)
+    if arendator is None:
+        await callback.answer(
+            "Bu havola allaqachon yangilangan. Yangisini «Ijarachi taklif qilish» tugmasi orqali "
+            "oling.",
+            show_alert=True,
+        )
+        return
+
+    await callback.answer("✅ Havola yangilandi")
+    photo, text, keyboard = build_invite_message(arendator)
+    try:
+        # In place, so that the old QR code does not stay in the chat.
+        await callback.bot.edit_message_media(
+            InputMediaPhoto(media=photo, caption=text, parse_mode="HTML"),
+            chat_id=callback.message.chat.id,
+            message_id=callback.message.message_id,
+            reply_markup=keyboard,
+        )
+    except TelegramAPIError:
+        logger.debug("Could not replace the old invite message", exc_info=True)
+        await send_invite_message(callback.bot, arendator)
+
+
+async def edit_pressed_message(callback: CallbackQuery, text: str, reply_markup=None) -> None:
+    """Shows the result in the message whose button was pressed.
+
+    Sent through the bot, because an old message comes as InaccessibleMessage, which cannot
+    edit itself.
+    """
+    try:
+        await callback.bot.edit_message_text(
+            text,
+            chat_id=callback.message.chat.id,
+            message_id=callback.message.message_id,
+            parse_mode="HTML",
+            reply_markup=reply_markup,
+        )
+    except TelegramAPIError:
+        logger.debug("Could not update the message of a pressed button", exc_info=True)
+
+
+async def notify_user(bot: Bot, user: User, text: str, reply_markup=None) -> None:
+    """Messages the other side. They may have blocked the bot: the request is saved anyway."""
+    try:
+        await bot.send_message(
+            user.telegram_id, text, parse_mode="HTML", reply_markup=reply_markup
+        )
+    except TelegramAPIError:
+        logger.warning("Could not notify user %s about a link request", user.pk, exc_info=True)
+
+
+def get_tenant_lines(tenant: User) -> str:
+    name = esc(get_display_name(tenant))
+    return (
+        f'👤 Ijarachi: <a href="tg://user?id={tenant.telegram_id}">{name}</a>\n'
+        f"📱 Telefon: {esc(tenant.telegram_phone)}"
+    )
+
+
+async def send_tenant_request(bot: Bot, link: ArendatorTenant) -> None:
+    """A renter whom the arendator refused or unlinked asks again: buttons to decide it."""
+    buttons = [
+        InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"inv_ok:{link.pk}"),
+        InlineKeyboardButton(text="❌ Rad etish", callback_data=f"inv_no:{link.pk}"),
+    ]
+    await notify_user(
+        bot,
+        link.arendator,
+        f"🔔 <b>Bog'lanish so'rovi</b>\n\n{get_tenant_lines(link.tenant)}\n\n"
+        "Bu odam bilan bog'lanish uchun sizning tasdig'ingiz kerak. Tasdiqlasangiz, u bilan "
+        "shartnoma tuza olasiz.",
+        InlineKeyboardMarkup(inline_keyboard=[buttons]),
+    )
+
+
+async def send_new_tenant(bot: Bot, link: ArendatorTenant) -> None:
+    """Tells the arendator who has connected. The link may have reached a stranger, so there is
+    a button to undo it."""
+    cancel = InlineKeyboardButton(
+        text="❌ Bog'lanishni bekor qilish", callback_data=f"inv_cut:{link.pk}"
+    )
+    keyboard = get_miniapp_inline_keyboard()
+    keyboard.inline_keyboard.append([cancel])
+    await notify_user(
+        bot,
+        link.arendator,
+        f"🤝 <b>Yangi ijarachi bog'landi</b>\n\n{get_tenant_lines(link.tenant)}\n\n"
+        "Endi u bilan ilovada shartnoma tuzishingiz mumkin. Uni tanimasangiz, bog'lanishni "
+        "bekor qiling.",
+        keyboard,
+    )
+
+
+@router.callback_query(F.data.startswith("inv_cut:"))
+async def handle_invite_cancel(callback: CallbackQuery):
+    """An arendator pressed «Bog'lanishni bekor qilish» under a new renter."""
+    link_id = callback.data.partition(":")[2]
+    link, cancelled = None, False
+    if link_id.isdecimal():
+        # As in handle_invite_decision, the ID alone is not trusted.
+        link, cancelled = await sync_to_async(cancel_tenant_link)(
+            link_id=int(link_id), telegram_id=callback.from_user.id
+        )
+    if link is None:
+        await callback.answer("Bog'lanish topilmadi yoki u sizga tegishli emas.", show_alert=True)
+        return
+    if link.status == ArendatorTenant.Status.APPROVED:
+        await callback.answer(
+            "Bu ijarachi bilan shartnoma bor. Uni ilovadagi mashina sahifasida «Telegramdan "
+            "uzish» tugmasi bilan uzing.",
+            show_alert=True,
+        )
+        return
+
+    await callback.answer("❌ Bog'lanish bekor qilindi")
+    await edit_pressed_message(
+        callback, f"❌ <b>Bog'lanish bekor qilindi</b>\n\n{get_tenant_lines(link.tenant)}"
+    )
+    if cancelled:
+        await notify_user(
+            callback.bot,
+            link.tenant,
+            f"❌ <b>{esc(get_display_name(link.arendator))}</b> siz bilan bog'lanishni bekor "
+            "qildi.\n\nBu xato bo'lsa, arendator bilan gaplashing va taklif havolasini qayta "
+            "oching.",
+        )
+
+
+@router.callback_query(F.data == "inv_pending")
+async def handle_pending_requests(callback: CallbackQuery):
+    links = await sync_to_async(list)(pending_tenant_requests(callback.from_user.id))
+    if not links:
+        await callback.answer("Kutilayotgan so'rovlar yo'q.", show_alert=True)
+        return
+    await callback.answer()
+    for link in links[:PENDING_REQUESTS_SHOWN]:
+        await send_tenant_request(callback.bot, link)
+    if len(links) > PENDING_REQUESTS_SHOWN:
+        await callback.bot.send_message(
+            callback.from_user.id,
+            f"Yana {len(links) - PENDING_REQUESTS_SHOWN} ta so'rov bor. Avval yuqoridagilarga "
+            "javob bering.",
+        )
+
+
+@router.callback_query(F.data.startswith(("inv_ok:", "inv_no:")))
+async def handle_invite_decision(callback: CallbackQuery):
+    """An arendator pressed «Tasdiqlash» or «Rad etish» under a request."""
+    action, _, link_id = callback.data.partition(":")
+    link, decided = None, False
+    if link_id.isdecimal():
+        # The ID is not trusted: the link is looked up together with the presser's Telegram ID.
+        link, decided = await sync_to_async(decide_tenant_request)(
+            link_id=int(link_id),
+            telegram_id=callback.from_user.id,
+            approve=action == "inv_ok",
+        )
+    if link is None:
+        await callback.answer("So'rov topilmadi yoki u sizga tegishli emas.", show_alert=True)
+        return
+
+    approved = link.status == ArendatorTenant.Status.APPROVED
+    if decided:
+        await callback.answer("✅ Tasdiqlandi" if approved else "❌ Rad etildi")
+    else:
+        await callback.answer(
+            f"Bu so'rovga allaqachon javob berilgan: {link.get_status_display()}.",
+            show_alert=True,
+        )
+
+    tenant_lines = get_tenant_lines(link.tenant)
+    if approved:
+        await edit_pressed_message(
+            callback,
+            f"✅ <b>Tasdiqlandi</b>\n\n{tenant_lines}\n\n"
+            "Endi u bilan ilovada shartnoma tuzishingiz mumkin.",
+            get_miniapp_inline_keyboard(),
+        )
+    else:
+        await edit_pressed_message(callback, f"❌ <b>Rad etildi</b>\n\n{tenant_lines}")
+    if not decided:
+        return
+
+    name = f"<b>{esc(get_display_name(link.arendator))}</b>"
+    if approved:
+        await notify_user(
+            callback.bot,
+            link.tenant,
+            f"✅ {name} bog'lanish so'rovingizni tasdiqladi.\n\n"
+            "Shartnoma va to'lov jadvalingiz ilovada ko'rinadi.",
+            get_client_miniapp_inline_keyboard() if link.tenant.is_ijarachi else None,
+        )
+    else:
+        await notify_user(
+            callback.bot,
+            link.tenant,
+            f"❌ {name} bog'lanish so'rovingizni rad etdi.\n\n"
+            "Bu xato bo'lsa, arendator bilan gaplashing va taklif havolasini qayta oching.",
+        )
+
+
 # --- Flow A: Arendator ---
 
 
 @router.message(F.text.func(lambda t: bool(t and "arendator" in t.lower())))
 async def handle_choose_owner(message: Message, state: FSMContext):
     try:
+        user = await get_existing_user(message.from_user)
+        if user and user.is_onboarded:
+            # They have a role already, and a renter writes this word about their arendator.
+            await handle_fallback_text(message, state)
+            return
         await state.set_state(RegistrationStates.waiting_for_owner_phone)
         await message.answer(
             "Arendator sifatida ro'yxatdan o'tish uchun iltimos, "
@@ -777,6 +1095,12 @@ async def handle_owner_contact(message: Message, state: FSMContext):
             )
             return
 
+        user = await get_existing_user(message.from_user)
+        if user and user.is_onboarded and user.is_ijarachi:
+            # Registered as a renter in the Mini App after /start had shown this button.
+            await handle_general_contact(message, state)
+            return
+
         user = await register_owner_user(message.from_user, message.contact.phone_number)
         await state.clear()
 
@@ -795,6 +1119,7 @@ async def handle_owner_contact(message: Message, state: FSMContext):
                 )
             ]
         ]
+        kb_buttons += await get_invite_menu_rows(user)
         tg_id = message.from_user.id
         if is_superadmin_telegram_id(tg_id) or (user and user.is_superuser):
             admin_url = f"{get_webapp_url().rstrip('/')}/superadmin"
@@ -837,166 +1162,23 @@ async def handle_owner_phone_non_contact(message: Message):
 )
 async def handle_choose_user(message: Message, state: FSMContext):
     try:
-        await state.set_state(RegistrationStates.waiting_for_tenant_code)
-        await message.answer(
-            (
-                "🔑 Iltimos, arendatoringiz bergan maxsus kodni kiriting (masalan: AR-4829 yoki "
-                "CR4829):"
-            ),
-            reply_markup=ReplyKeyboardRemove(),
-        )
+        await state.clear()
+        user = await get_existing_user(message.from_user)
+        if user and user.invite_link:
+            await send_invite_message(message.bot, user)
+            return
+        keyboard = get_phone_kb()
+        if not (user and user.is_registered and user.phone):
+            # Their contact will register them as a renter, not as an arendator.
+            await state.set_state(RegistrationStates.waiting_for_renter_phone)
+            keyboard = get_renter_phone_kb()
+        await message.answer(f"🔗 {HOW_TO_CONNECT_TEXT}", reply_markup=keyboard)
     except Exception:
         logger.exception("Error in handle_choose_user")
         await message.answer("Texnik xatolik yuz berdi. Iltimos, /start buyrug'ini bosing.")
 
 
 handle_choose_client = handle_choose_user
-
-
-@router.message(RegistrationStates.waiting_for_tenant_code, F.text)
-async def handle_user_tenant_code(message: Message, state: FSMContext):
-    try:
-        code = (message.text or "").strip().upper()
-        if not code:
-            await message.answer(
-                "❌ Iltimos, maxsus kodni matn ko'rinishida kiriting (masalan: AR-4829):"
-            )
-            return
-
-        tg_id = message.from_user.id if message.from_user else None
-        if tg_id and await sync_to_async(code_attempts_blocked)(tg_id):
-            await message.answer(f"⛔️ {CODE_ATTEMPTS_BLOCKED_MESSAGE}")
-            return
-
-        target_info = await find_code_target(code)
-
-        if not target_info:
-            if tg_id:
-                await sync_to_async(register_code_failure)(tg_id)
-            await message.answer(
-                "❌ Bunday kodli arendator topilmadi! Kiritilgan maxsus kod xato, iltimos "
-                "tekshirib qaytadan kiriting:"
-            )
-            return
-
-        owner = target_info["owner"]
-        await state.update_data(
-            target_owner_id=owner.id,
-            target_owner_name=owner.full_name or owner.username,
-            target_contract_id=target_info.get("contract_id"),
-            target_code=target_info.get("code") or code,
-        )
-        await state.set_state(RegistrationStates.waiting_for_user_phone)
-
-        car_msg = ""
-        if target_info.get("car_name"):
-            plate = (
-                f" ({esc(target_info['plate_number'])})" if target_info.get("plate_number") else ""
-            )
-            car_msg = f"\n🚗 Shartnoma avtomobili: <b>{esc(target_info['car_name'])}{plate}</b>"
-
-        await message.answer(
-            f"✅ Kod tasdiqlandi! Arendator: <b>{esc(owner.full_name or owner.username or '')}</b>"
-            f"{car_msg}\n\n"
-            "Endi tizim va to'lov eslatmalari ishlashi uchun pastdagi tugma orqali "
-            "telefon raqamingizni yuboring:",
-            parse_mode="HTML",
-            reply_markup=get_contact_request_keyboard(),
-        )
-    except Exception:
-        logger.exception("Error in handle_user_tenant_code")
-        await message.answer(
-            "Texnik xatolik yuz berdi. Iltimos, /start buyrug'ini bosib qaytadan urinib ko'ring."
-        )
-
-
-handle_client_tenant_code = handle_user_tenant_code
-
-
-@router.message(RegistrationStates.waiting_for_user_phone, F.contact)
-async def handle_user_contact(message: Message, state: FSMContext):
-    if not message.from_user or not message.contact:
-        return
-
-    try:
-        if not is_own_contact(message):
-            await message.answer(
-                (
-                    "⚠️ Iltimos, boshqa birovning emas, o'zingizning telefon raqamingizni pastdagi "
-                    "tugma orqali yuboring:"
-                ),
-                reply_markup=get_contact_request_keyboard(),
-            )
-            return
-
-        data = await state.get_data()
-        target_owner_id = data.get("target_owner_id")
-        target_contract_id = data.get("target_contract_id")
-        target_code = data.get("target_code")
-
-        if not target_owner_id:
-            await state.clear()
-            await message.answer(
-                "Xatolik yuz berdi. Iltimos, /start buyrug'ini bosib qaytadan boshlang.",
-                reply_markup=ReplyKeyboardRemove(),
-            )
-            return
-
-        raw_phone = message.contact.phone_number
-        user, driver_name = await match_and_register_user_driver(
-            message.from_user,
-            raw_phone,
-            target_owner_id,
-            target_contract_id=target_contract_id,
-            invite_code=target_code,
-        )
-
-        if not user:
-            await state.clear()
-            await message.answer(
-                "🚫 Bazada bunday foydalanuvchi yo'q! "
-                "Avval arendatoringiz sizni o'z tizimiga kiritishi kerak.\n\n"
-                "Boshidan boshlash uchun /start buyrug'ini bosing.",
-                reply_markup=ReplyKeyboardRemove(),
-            )
-            return
-
-        await state.clear()
-        success_text = (
-            f"✅ Tasdiqlandi! Xush kelibsiz, <b>{esc(driver_name or '')}</b>.\n\n"
-            f"🎉 Ro'yxatdan o'tish muvaffaqiyatli yakunlandi! "
-            f"Shartnomangiz va to'lovlar jadvalini ko'rish uchun pastdagi tugmani bosing:"
-        )
-        await message.answer(
-            success_text,
-            parse_mode="HTML",
-            reply_markup=ReplyKeyboardRemove(),
-        )
-        await message.answer(
-            "Mijoz kabinetini ochish:",
-            reply_markup=get_client_miniapp_inline_keyboard(),
-        )
-    except Exception:
-        logger.exception("Error in handle_user_contact")
-        await message.answer(
-            "Texnik xatolik yuz berdi. Iltimos, /start buyrug'ini bosib qaytadan urinib ko'ring.",
-            reply_markup=ReplyKeyboardRemove(),
-        )
-
-
-handle_client_contact = handle_user_contact
-
-
-@router.message(RegistrationStates.waiting_for_user_phone)
-async def handle_user_phone_non_contact(message: Message):
-    await message.answer(
-        (
-            "📱 Iltimos, telefon raqamingizni qo'lda yozmasdan, pastdagi <b>«📞 Telefon "
-            "raqamni yuborish»</b> tugmasini bosing:"
-        ),
-        parse_mode="HTML",
-        reply_markup=get_contact_request_keyboard(),
-    )
 
 
 # --- Default Fallback Contact handler ---
@@ -1012,11 +1194,6 @@ async def handle_general_contact(message: Message, state: FSMContext):
             "⚠️ Iltimos, boshqa birovning emas, o'zingizning telefon raqamingizni yuboring:",
             reply_markup=get_phone_kb(),
         )
-        return
-
-    current_state = await state.get_state()
-    if current_state == RegistrationStates.waiting_for_user_phone.state:
-        await handle_user_contact(message, state)
         return
 
     raw_phone = message.contact.phone_number
@@ -1226,7 +1403,6 @@ async def handle_subscription_info(message: Message):
         return {
             "full_name": user.full_name or user.username,
             "role": user.get_role_display(),
-            "tenant_code": owner.tenant_code or "AR-XXXX",
             "plan_label": plan_label,
             "status_badge": status_badge,
             "usage": f"{used_count} / {limit_str}",
@@ -1238,7 +1414,7 @@ async def handle_subscription_info(message: Message):
     sub_text = (
         f"📊 <b>Mening Obuna Ma'lumotlarim:</b>\n\n"
         f"👤 Foydalanuvchi: <b>{esc(info['full_name'] or '')}</b>\n"
-        f"🛡 Rol: <b>{info['role']}</b>\n🔑 Maxsus kod: <code>{info['tenant_code']}</code>\n"
+        f"🛡 Rol: <b>{info['role']}</b>\n"
         f"📦 Tarif: <b>{info['plan_label']}</b> ({info['status_badge']})\n"
         f"🚗 Shartnomalar: <b>{info['usage']}</b>\n"
         f"📈 Standart yillik foiz: <b>{info['percent']}%</b>\n"
@@ -1398,14 +1574,6 @@ async def handle_fallback_text(message: Message, state: FSMContext):
         return
 
     try:
-        text = message.text.strip()
-        # Check if user pasted a valid invite code directly (e.g. AR-V5WX or CRXUQA)
-        if 4 <= len(text) <= 16 and any(ch.isalnum() for ch in text):
-            target_info = await find_code_target(text)
-            if target_info:
-                await handle_user_tenant_code(message, state)
-                return
-
         user = await get_existing_user(message.from_user.id)
         if user and user.is_registered and user.phone:
             if user.role in (User.RoleChoices.USER, User.RoleChoices.IJARACHI):
@@ -1417,9 +1585,11 @@ async def handle_fallback_text(message: Message, state: FSMContext):
                     reply_markup=get_client_miniapp_inline_keyboard(),
                 )
             else:
+                keyboard = get_miniapp_inline_keyboard()
+                keyboard.inline_keyboard += await get_invite_menu_rows(user)
                 await message.answer(
                     "Boshqaruv panelini ochish uchun pastdagi tugmalardan foydalaning:",
-                    reply_markup=get_miniapp_inline_keyboard(),
+                    reply_markup=keyboard,
                 )
             return
 

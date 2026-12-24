@@ -39,6 +39,7 @@ export default function SubscriptionPage() {
   // Modal State
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [showSuccessToast, setShowSuccessToast] = useState(false);
+  const [paidOnline, setPaidOnline] = useState(false);
 
   // Promise chain (not async/await) so every setState runs in a callback; the initial
   // load relies on loading=true from useState, and handlePaymentSuccess resets it.
@@ -141,7 +142,8 @@ export default function SubscriptionPage() {
   const freeDays = subscriptionSettings?.free_duration_days || 60;
   const pendingReq = subStatus?.pending_request;
 
-  const handlePaymentSuccess = () => {
+  const handlePaymentSuccess = (online = false) => {
+    setPaidOnline(online);
     setPaymentModalOpen(false);
     setShowSuccessToast(true);
     setLoading(true);
@@ -151,7 +153,7 @@ export default function SubscriptionPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-20">
+    <div className="min-h-app bg-slate-50 text-slate-900 pb-20">
       {/* Sticky Navigation Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 py-3 flex items-center justify-between shadow-2xs">
         <div className="flex items-center gap-2">
@@ -177,9 +179,13 @@ export default function SubscriptionPage() {
           <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-2xl flex items-center gap-2.5 shadow-xs animate-in fade-in duration-200">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
             <div>
-              <p className="font-bold">To&apos;lov so&apos;rovi yuborildi!</p>
+              <p className="font-bold">
+                {paidOnline ? "To'lov qabul qilindi!" : "To'lov so'rovi yuborildi!"}
+              </p>
               <p className="text-[12px] text-emerald-700 mt-0.5">
-                Admin to&apos;lovni tekshirgach obunangiz 30 kunga faollashtiriladi.
+                {paidOnline
+                  ? "Obunangiz 30 kunga faollashtirildi."
+                  : "Admin to'lovni tekshirgach obunangiz 30 kunga faollashtiriladi."}
               </p>
             </div>
           </div>
@@ -468,7 +474,8 @@ export default function SubscriptionPage() {
           planPrice={standartPrice}
           paymentSettings={subscriptionSettings}
           onClose={() => setPaymentModalOpen(false)}
-          onSuccess={handlePaymentSuccess}
+          onSuccess={() => handlePaymentSuccess(false)}
+          onOnlinePaid={() => handlePaymentSuccess(true)}
         />
       )}
     </div>

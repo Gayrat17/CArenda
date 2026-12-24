@@ -78,7 +78,7 @@ export default function SuperadminLayout({
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center p-4 text-white">
+      <div className="min-h-app bg-slate-900 flex flex-col items-center justify-center p-4 text-white">
         <div className="w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-400 flex items-center justify-center mb-4">
           <Loader2 className="w-6 h-6 animate-spin" />
         </div>
@@ -91,7 +91,7 @@ export default function SuperadminLayout({
 
   if (!authorized) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center text-white">
+      <div className="min-h-app bg-slate-950 flex flex-col items-center justify-center p-6 text-center text-white">
         <div className="w-16 h-16 rounded-3xl bg-rose-500/20 text-rose-400 flex items-center justify-center mb-4">
           <ShieldAlert className="w-8 h-8" />
         </div>
@@ -138,7 +138,7 @@ export default function SuperadminLayout({
   ];
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+    <div className="min-h-app bg-slate-950 text-slate-100 flex flex-col">
       {/* Top Header */}
       <header className="sticky top-0 z-40 bg-slate-900/90 backdrop-blur-md border-b border-slate-800">
         <div className="max-w-4xl mx-auto px-4 h-14 flex items-center justify-between">

@@ -42,7 +42,7 @@ export function CloseContractModal({
 
   return (
     <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4">
-      <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-xl overflow-hidden pb-[var(--safe-bottom)] sm:pb-0 animate-in fade-in slide-in-from-bottom duration-200">
+      <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-xl max-h-full overflow-y-auto pb-[var(--safe-bottom)] sm:pb-0 animate-in fade-in slide-in-from-bottom duration-200">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
           <div className="flex items-center gap-2">
             <div className="p-2 bg-rose-100 text-rose-700 rounded-full">

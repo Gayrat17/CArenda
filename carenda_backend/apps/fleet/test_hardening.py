@@ -13,6 +13,7 @@ from apps.fleet.excel import generate_single_contract_excel_report, generate_ten
 from apps.fleet.models import Driver
 from apps.fleet.services import create_contract_service
 from apps.users.models import SubscriptionRequest, SubscriptionSettings, User
+from apps.users.test_helpers import approve_driver
 
 EVIL = '=HYPERLINK("http://evil.example","Ochish")'
 
@@ -35,6 +36,7 @@ class ExcelFormulaInjectionTests(TestCase):
     def test_user_text_starting_with_equals_stays_text(self):
         owner = _owner()
         driver = Driver.objects.create(owner=owner, full_name=EVIL, phone="+998901112233")
+        approve_driver(driver)
         contract = create_contract_service(
             owner=owner,
             car_name=EVIL,
@@ -125,3 +127,30 @@ class BotHtmlEscapingTests(TestCase):
         self.assertNotIn("<a href", sent[0])
         self.assertIn("&lt;a href", sent[0])
         self.assertIn("&lt;b&gt;Egasi&lt;/b&gt;", sent[0])
+
+
+class EffectivePaymentStatusTests(TestCase):
+    def test_backdated_contract_shows_overdue_before_daily_job(self):
+        owner = _owner()
+        driver = Driver.objects.create(owner=owner, full_name="Vali", phone="+998945550004")
+        approve_driver(driver)
+        contract = create_contract_service(
+            owner=owner,
+            car_name="Nexia",
+            plate_number="01A333QA",
+            driver=driver,
+            car_price=Decimal(7000),
+            initial_payment=Decimal(1000),
+            months_count=12,
+            payment_day=10,
+            start_date=timezone.localdate() - timedelta(days=130),
+            annual_percent=Decimal(20),
+        )
+        api = APIClient()
+        api.force_authenticate(owner)
+        res = api.get(f"/api/v1/contracts/{contract.id}/")
+        self.assertEqual(res.status_code, 200, res.content)
+        today = timezone.localdate().isoformat()
+        for p in res.json()["payments"]:
+            expected = "overdue" if p["due_date"] < today else "pending"
+            self.assertEqual(p["status"], expected, p)

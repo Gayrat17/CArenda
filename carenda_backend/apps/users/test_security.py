@@ -18,6 +18,7 @@ from apps.bot.services import (
 from apps.fleet.models import Car, Contract, Driver, Payment
 from apps.fleet.services import create_contract_service
 from apps.users.models import User
+from apps.users.test_helpers import approve_driver
 
 
 def make_tg_init_data(
@@ -267,7 +268,7 @@ class SecurityTelegramInitDataReplayTests(TestCase):
             "/api/v1/auth/telegram/", {"initData": expired_init_data}, format="json"
         )
         self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
-        self.assertIn("expired", res.json().get("detail", "").lower())
+        self.assertIn("Kirish muddati tugagan", res.json().get("detail", ""))
 
     def test_tampered_signature_rejected_401(self):
         valid_init_data = make_tg_init_data(
@@ -411,7 +412,6 @@ class SecurityRenterPhoneClaimTests(TestCase):
             role=User.RoleChoices.ARENDATOR,
             is_onboarded=True,
             phone="+998901112233",
-            tenant_code="AR-PHN01",
             expires_at=timezone.now() + timedelta(days=30),
         )
         self.victim_driver = Driver.objects.create(
@@ -437,10 +437,10 @@ class SecurityRenterPhoneClaimTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(user=self.attacker)
 
-    def test_typed_phone_with_arendator_code_does_not_expose_victim_contract(self):
+    def test_typed_phone_in_onboarding_does_not_expose_victim_contract(self):
         res = self.client.post(
             "/api/v1/auth/complete-onboarding/",
-            {"role": "ijarachi", "invite_code": "AR-PHN01", "phone_number": "+998935554433"},
+            {"role": "ijarachi", "phone_number": "+998935554433"},
             format="json",
         )
         self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
@@ -532,8 +532,8 @@ class RenterScheduleDateFormatTests(TestCase):
         self.assertTrue(value.startswith("2026-12-10T03:30"), value)
 
 
-class InviteCodeHardeningTests(TestCase):
-    """Second contracts can be linked; code checks need a Telegram account."""
+class LinkedRenterContractTests(TestCase):
+    """A linked renter sees every contract of theirs, including later and other owners' ones."""
 
     def setUp(self):
         from django.core.cache import cache
@@ -559,8 +559,10 @@ class InviteCodeHardeningTests(TestCase):
             cars_limit=10,
         )
 
-    def _contract(self, owner, plate, phone="+998901112233"):
-        driver = Driver.objects.create(owner=owner, full_name="Ali Valiyev", phone=phone)
+    def _contract(self, owner, plate, renter, phone="+998901112233"):
+        driver = approve_driver(
+            Driver.objects.create(owner=owner, full_name="Ali Valiyev", phone=phone, user=renter)
+        )
         return create_contract_service(
             owner=owner,
             car_name="Cobalt",
@@ -574,21 +576,16 @@ class InviteCodeHardeningTests(TestCase):
             annual_percent=Decimal(0),
         )
 
-    def _renter_with(self, contract, tg=8201):
-        renter = User.objects.create_user(username=f"renter{tg}", telegram_id=tg)
-        api = APIClient()
-        api.force_authenticate(renter)
-        res = api.post(
-            "/api/v1/auth/complete-onboarding/",
-            {
-                "role": "ijarachi",
-                "phone_number": "+998901112233",
-                "invite_code": contract.invite_code,
-            },
-            format="json",
+    def _renter(self, tg=8201):
+        renter = User.objects.create_user(
+            username=f"renter{tg}",
+            telegram_id=tg,
+            role=User.RoleChoices.IJARACHI,
+            phone="+998901112233",
+            is_onboarded=True,
+            is_registered=True,
         )
-        self.assertEqual(res.status_code, 200, res.content)
-        renter.refresh_from_db()
+        api = APIClient()
         api.force_authenticate(renter)
         return renter, api
 
@@ -596,25 +593,15 @@ class InviteCodeHardeningTests(TestCase):
         res = api.get("/api/v1/client/dashboard/")
         return sorted(c["plate_number"] for c in res.json()["contracts"])
 
-    def test_bot_code_links_contract_at_another_arendator(self):
-        from types import SimpleNamespace
-
-        from apps.bot.handlers import match_and_register_user_driver
-
-        renter, api = self._renter_with(self._contract(self.owner, "01A111AA"))
-        second = self._contract(self.other_owner, "01B222BB")
-        user, _ = match_and_register_user_driver.func(
-            SimpleNamespace(id=renter.telegram_id, first_name="Ali", last_name="", username=None),
-            "+998901112233",
-            self.other_owner.id,
-            target_contract_id=second.id,
-            invite_code=second.invite_code,
-        )
-        self.assertEqual(user.pk, renter.pk)
+    def test_renter_sees_contracts_of_several_arendators(self):
+        renter, api = self._renter()
+        self._contract(self.owner, "01A111AA", renter)
+        self._contract(self.other_owner, "01B222BB", renter)
         self.assertEqual(self._plates(api), ["01A111AA", "01B222BB"])
 
     def test_new_contract_for_same_phone_reaches_linked_renter(self):
-        _renter, api = self._renter_with(self._contract(self.owner, "01A111AA"))
+        renter, api = self._renter()
+        self._contract(self.owner, "01A111AA", renter)
         owner_api = APIClient()
         owner_api.force_authenticate(self.owner)
         res = owner_api.post(
@@ -635,36 +622,3 @@ class InviteCodeHardeningTests(TestCase):
         )
         self.assertEqual(res.status_code, 201, res.content)
         self.assertEqual(self._plates(api), ["01A111AA", "01C333CC"])
-
-    def test_verify_code_needs_telegram_account(self):
-        contract = self._contract(self.owner, "01A111AA")
-        res = APIClient().post("/api/v1/auth/verify-code/", {"code": contract.invite_code})
-        self.assertIn(res.status_code, (401, 403))
-
-    def test_verify_code_hides_details_and_counts_failures(self):
-        contract = self._contract(self.owner, "01A111AA")
-        api = APIClient()
-        api.force_authenticate(User.objects.create_user(username="prober", telegram_id=8301))
-
-        ok = api.post("/api/v1/auth/verify-code/", {"code": contract.invite_code}).json()
-        self.assertTrue(ok["valid"])
-        self.assertNotIn("driver_name", ok)
-
-        from apps.users.throttling import CODE_FAILURE_LIMIT, register_code_failure
-
-        for _ in range(CODE_FAILURE_LIMIT):
-            register_code_failure(8301)
-        res = api.post("/api/v1/auth/verify-code/", {"code": contract.invite_code})
-        self.assertEqual(res.status_code, 429)
-
-    def test_verify_code_rejects_contract_taken_by_another_account(self):
-        contract = self._contract(self.owner, "01A111AA")
-        self._renter_with(contract)
-        api = APIClient()
-        api.force_authenticate(User.objects.create_user(username="late", telegram_id=8302))
-        res = api.post("/api/v1/auth/verify-code/", {"code": contract.invite_code})
-        self.assertEqual(res.status_code, 400)
-        self.assertNotIn("car_name", res.json())
-
-    def test_new_arendator_gets_six_char_code(self):
-        self.assertRegex(self.owner.tenant_code, r"^AR-[A-Z0-9]{6}$")

@@ -1,6 +1,6 @@
 import calendar
 import logging
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from dateutil.relativedelta import relativedelta
@@ -10,10 +10,14 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.bot.tasks import send_payment_receipt_notification_task
-from apps.fleet.models import Car, Contract, Driver, Payment
-from apps.users.models import User, UserSetting
+from apps.fleet.models import Car, Contract, Driver, Payment, PaymentEntry
+from apps.users.models import ArendatorTenant, User, UserSetting
 
 logger = logging.getLogger(__name__)
+
+
+class ContractLimitReached(ValidationError):
+    """The tenant's plan does not allow one more contract."""
 
 
 def invalidate_tenant_cache(owner_id: int, telegram_id: int | None = None) -> None:
@@ -47,7 +51,8 @@ def invalidate_tenant_cache(owner_id: int, telegram_id: int | None = None) -> No
 def unlink_driver_telegram_service(*, owner: User, driver: Driver) -> None:
     """
     Detaches a driver record from its Telegram account. If the renter has no other
-    driver records with this owner, the tenant link and invite code are cleared too.
+    driver records with this owner, their link becomes rejected: to see the contract or get
+    a new one they need a new request through the invite link and the owner's approval.
     Raises ValidationError when the driver is not linked.
     """
     if driver.user_id is None:
@@ -59,6 +64,14 @@ def unlink_driver_telegram_service(*, owner: User, driver: Driver) -> None:
 
     has_other = Driver.objects.filter(owner=owner, user=user).exists()
     if not has_other:
+        # Also when they were linked by phone alone: without this row, sharing the same
+        # contact again would undo the unlinking (see save_user_phone).
+        if user.pk != owner.pk:
+            ArendatorTenant.objects.update_or_create(
+                arendator=owner,
+                tenant=user,
+                defaults={"status": ArendatorTenant.Status.REJECTED},
+            )
         update_fields = []
         if user.linked_arendator_id == owner.id:
             user.linked_arendator = None
@@ -66,12 +79,6 @@ def unlink_driver_telegram_service(*, owner: User, driver: Driver) -> None:
         if user.parent_owner_id == owner.id:
             user.parent_owner = None
             update_fields.append("parent_owner")
-        if (
-            user.invite_code
-            and Contract.objects.filter(owner=owner, invite_code=user.invite_code).exists()
-        ):
-            user.invite_code = None
-            update_fields.append("invite_code")
         if update_fields:
             user.save(update_fields=update_fields)
 
@@ -180,10 +187,21 @@ def create_contract_service(
     Validates multi-tenant ownership and car availability, computes financial breakdown,
     creates the contract, sets car status to 'rented', and schedules monthly payments safely.
     Supports either passing an existing available car or inline car_name and plate_number.
+    The driver's Telegram account must have an approved link with the owner.
     """
-    can_create, err = owner.check_can_create_contract()
+    # Lock the owner so two parallel requests cannot both pass the plan limit
+    locked_owner = User.objects.select_for_update().get(pk=owner.pk)
+    can_create, err = locked_owner.check_can_create_contract()
     if not can_create:
-        raise ValidationError(err)
+        raise ContractLimitReached(err)
+
+    if driver.owner_id != owner.id:
+        raise ValidationError("Avtomobil yoki haydovchi sizga tegishli emas.")
+    if not ArendatorTenant.is_approved(owner.id, driver.user_id):
+        raise ValidationError(
+            "Shartnoma faqat sizga bog'langan ijarachi bilan tuziladi. Avval unga taklif "
+            "havolasini yuboring."
+        )
 
     if car is None:
         if not car_name or not car_name.strip():
@@ -223,7 +241,7 @@ def create_contract_service(
                 notes=car_notes or "",
             )
     else:
-        if car.owner_id != owner.id or driver.owner_id != owner.id:
+        if car.owner_id != owner.id:
             raise ValidationError("Avtomobil yoki haydovchi sizga tegishli emas.")
 
         if car.status != Car.Status.AVAILABLE:
@@ -242,9 +260,6 @@ def create_contract_service(
             car_update_fields.append("notes")
         if car_update_fields:
             car.save(update_fields=car_update_fields)
-
-    if driver.owner_id != owner.id:
-        raise ValidationError("Avtomobil yoki haydovchi sizga tegishli emas.")
 
     if annual_percent is None:
         user_setting, _ = UserSetting.objects.get_or_create(owner=owner)
@@ -314,7 +329,8 @@ def record_payment_service(
     comment: str = "",
 ) -> Payment:
     """
-    Safely records a partial or full payment on a tenant contract installment.
+    Safely records a partial or full payment on a tenant contract installment, and one
+    PaymentEntry for every installment it credits.
     """
     if payment.contract.owner_id != owner.id:
         raise ValidationError("Ushbu to'lov sizga tegishli emas.")
@@ -360,6 +376,7 @@ def record_payment_service(
     # Any excess over this installment is carried forward to the following months.
     now = timezone.now()
     left = amount
+    entries = []
     for p in open_payments:
         if left <= Decimal("0.00"):
             break
@@ -373,6 +390,26 @@ def record_payment_service(
         if p.pk == payment.pk and comment:
             p.comment = comment.strip()
         p.save(update_fields=["paid_amount", "status", "paid_at", "comment"])
+        if share:
+            entries.append(
+                PaymentEntry(payment=p, amount=share, received_at=now, comment=comment.strip())
+            )
+    PaymentEntry.objects.bulk_create(entries)
+
+    # A promise that is still ahead is about the whole debt: when this payment closes the
+    # installment it was noted on, it stays with the next overdue one.
+    today = timezone.localdate()
+    promised = open_payments[0].promised_date
+    rest = next((p for p in open_payments if p.status != Payment.Status.PAID), None)
+    if (
+        promised
+        and promised >= today
+        and rest
+        and rest.due_date < today
+        and not rest.promised_date
+    ):
+        rest.promised_date = promised
+        rest.save(update_fields=["promised_date"])
 
     payment = open_payments[0]
     invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
@@ -392,6 +429,66 @@ def record_payment_service(
 
     transaction.on_commit(_safe_dispatch)
 
+    return payment
+
+
+def sync_payment_entries(payment: Payment, *, paid_at_changed: bool = False) -> None:
+    """
+    Carries a hand edit of an installment (Django admin) over to its entries: a changed
+    paid_amount is booked as the difference, otherwise a changed paid_at moves the last entry.
+    """
+    entries = list(payment.entries.all())
+    diff = payment.paid_amount - sum((e.amount for e in entries), Decimal("0.00"))
+    last = entries[-1] if entries else None
+    if diff:
+        # Money taken back belongs to the month in which it was booked
+        fallback = last.received_at if last and diff < 0 else timezone.now()
+        PaymentEntry.objects.create(
+            payment=payment,
+            amount=diff,
+            received_at=payment.paid_at or fallback,
+            comment="Admin panelda o'zgartirildi",
+        )
+    elif paid_at_changed and last and payment.paid_at:
+        last.received_at = payment.paid_at
+        last.save(update_fields=["received_at"])
+
+
+@transaction.atomic
+def set_promised_date_service(
+    *,
+    owner: User,
+    payment: Payment,
+    promised_date: date | None,
+) -> Payment:
+    """
+    Stores the date by which the renter promised to pay an open installment; None clears it.
+    Only a note for the arendator: due dates, statuses and reminders do not depend on it.
+    """
+    if payment.contract.owner_id != owner.id:
+        raise ValidationError("Ushbu to'lov sizga tegishli emas.")
+
+    payment = (
+        Payment.objects.select_for_update(of=("self",))
+        .select_related("contract")
+        .get(pk=payment.pk)
+    )
+    if not payment.contract.is_active:
+        raise ValidationError("Yopilgan shartnoma to'loviga sana belgilab bo'lmaydi.")
+
+    if payment.status not in Payment.OPEN_STATUSES:
+        raise ValidationError("To'langan yoki bekor qilingan to'lovga sana belgilab bo'lmaydi.")
+
+    if promised_date is not None:
+        today = timezone.localdate()
+        if promised_date < today:
+            raise ValidationError("Va'da qilingan sana bugundan oldin bo'lmasin.")
+        if promised_date > today + timedelta(days=366):
+            raise ValidationError("Va'da qilingan sana bir yildan uzoq bo'lmasin.")
+
+    payment.promised_date = promised_date
+    payment.save(update_fields=["promised_date"])
+    invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
     return payment
 
 
@@ -459,6 +556,9 @@ def postpone_contract_payments_service(
         max_days = calendar.monthrange(target.year, target.month)[1]
         p.due_date = date(target.year, target.month, min(contract_day, max_days))
         p.notified_7days_before = False
+        if p.due_date >= today:
+            # The new due date replaces what the renter promised for the old one
+            p.promised_date = None
         if p.status == Payment.Status.OVERDUE and p.due_date >= today:
             p.status = (
                 Payment.Status.PARTIAL
@@ -480,7 +580,14 @@ def postpone_contract_payments_service(
 
     Payment.objects.bulk_update(
         payments_to_shift,
-        ["due_date", "comment", "is_postponed", "status", "notified_7days_before"],
+        [
+            "due_date",
+            "comment",
+            "is_postponed",
+            "status",
+            "notified_7days_before",
+            "promised_date",
+        ],
     )
     invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
     return payments_to_shift

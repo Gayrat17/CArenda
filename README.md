@@ -6,10 +6,11 @@ Carenda — avtomobil ijarasini boshqarish platformasi. U Telegram Mini App sifa
 
 - **Avtopark** — mashinalar va haydovchilar ro'yxati, mashina holati.
 - **Shartnomalar** — oylik to'lov jadvali avtomatik tuziladi, har bir shartnomaga noyob kod beriladi, shartnomani yopish va to'lovlarni keyinga surish mumkin.
-- **To'lovlar** — to'lov qabul qilinadi; ortiqcha summa keyingi oylarga o'tadi, qolgan qarzdan ko'p summa qabul qilinmaydi.
+- **To'lovlar** — to'lov qabul qilinadi; ortiqcha summa keyingi oylarga o'tadi, qolgan qarzdan ko'p summa qabul qilinmaydi. Har bir tushgan summa tarixda alohida saqlanadi, qarzdor va'da qilgan sanani yozib qo'yish mumkin.
 - **Dashboard** — tushum, qarzdorlik va muddati o'tgan to'lovlar.
 - **Excel eksport** — shartnoma va to'lovlarni yuklab olish.
-- **Ijarachi kabineti** — ijarachi shartnoma kodi yoki Telegram'dagi telefon raqami orqali o'z shartnomasiga ulanadi.
+- **Ijarachi taklif qilish** — arendator havola yoki QR kod yuboradi, ijarachi uni ochib, telefon raqamini yuborishi bilan bog'lanadi. Arendatorga xabar keladi va u begona odamni bitta tugma bilan uzadi. Shartnoma faqat bog'langan ijarachi bilan tuziladi, bitta ijarachi bir nechta arendatorga bog'lana oladi.
+- **Ijarachi kabineti** — ijarachi o'z shartnomalari va to'lov jadvalini ko'radi.
 - **Telegram eslatmalari** — har kuni soat 09:00 da (Toshkent vaqti): to'lovdan 7 kun oldin, to'lov kuni va muddati o'tganda.
 - **Obuna** — sinov muddati, tariflar, to'lov so'rovlarini superadmin tasdiqlaydi.
 
@@ -64,7 +65,7 @@ Carenda — avtomobil ijarasini boshqarish platformasi. U Telegram Mini App sifa
 cp .env.example .env
 ```
 
-`.env` faylida kamida `SECRET_KEY`, `DATABASE_URL`, `BOT_TOKEN` va `ADMIN_TELEGRAM_ID` ni to'ldiring. Backend avval `./.env`, keyin `carenda_backend/.env` ni o'qiydi (ikkinchisi ustun).
+`.env` faylida kamida `SECRET_KEY`, `DATABASE_URL`, `BOT_TOKEN` va `ADMIN_TELEGRAM_ID` ni to'ldiring. Bot `@C_arenda_bot` bo'lmasa, `BOT_USERNAME` ni ham yozing: taklif havolalari shu botga olib boradi. Backend avval `./.env`, keyin `carenda_backend/.env` ni o'qiydi (ikkinchisi ustun).
 
 ### 2. Bitta buyruq bilan
 
@@ -72,6 +73,7 @@ cp .env.example .env
 ./start.sh              # backend, celery worker, bot, frontend (dev) va Cloudflare tunnel
 ./start.sh --no-tunnel  # faqat lokal: http://localhost:3000
 ./start.sh --prod       # frontendni production rejimida (build + start)
+./start.sh --stop       # hammasini va ochiq qolgan tunnelni yopish
 ```
 
 Tunnel ochilganda uning manzili ikkala `.env` dagi `WEBAPP_URL` ga yoziladi va botning menyu tugmasiga o'rnatiladi. Loglar `.logs/` papkasida. To'xtatish: `Ctrl+C`.

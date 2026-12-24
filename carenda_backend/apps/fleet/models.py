@@ -7,6 +7,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import IntegrityError, models, transaction
+from django.utils import timezone
 
 
 def generate_contract_invite_code() -> str:
@@ -22,15 +23,18 @@ def generate_contract_invite_code() -> str:
 
 def normalize_phone(phone: str) -> str:
     """
-    Normalizes a phone number by stripping all non-digits and returning the last 9 digits.
+    Digits by which phone numbers are compared: an Uzbek number without its prefix, a foreign
+    one in full, because +7 990 123-45-67 ends exactly like +998 90 123-45-67.
     For example: '+998 (90) 123-45-67' -> '901234567'
                  '998901234567'        -> '901234567'
                  '901234567'           -> '901234567'
+                 '+7 990 123-45-67'    -> '79901234567'
     """
     if not phone:
         return ""
     digits = re.sub(r"\D", "", str(phone))
-    return digits[-9:] if len(digits) >= 9 else digits
+    uzbek = re.fullmatch(r"(?:998|8)?(\d{9})", digits)
+    return uzbek[1] if uzbek else digits
 
 
 class Car(models.Model):
@@ -141,6 +145,10 @@ class Driver(models.Model):
                     phones.append(part)
         return phones
 
+    def has_phone(self, phone: str) -> bool:
+        wanted = normalize_phone(phone)
+        return bool(wanted) and any(normalize_phone(p) == wanted for p in self.all_phones)
+
     def __str__(self):
         return f"{self.full_name} ({self.phone})"
 
@@ -220,7 +228,7 @@ class Contract(models.Model):
         null=True,
         blank=True,
         db_index=True,
-        verbose_name="Shartnoma maxsus kodi",
+        verbose_name="Shartnoma raqami",
     )
     contract_code = models.CharField(
         max_length=20,
@@ -356,6 +364,12 @@ class Payment(models.Model):
     )
     paid_at = models.DateTimeField(null=True, blank=True, verbose_name="Paid At")
     comment = models.CharField(max_length=255, blank=True, verbose_name="Comment")
+    promised_date = models.DateField(
+        null=True,
+        blank=True,
+        verbose_name="Va'da qilingan sana",
+        help_text="Ijarachi qarzni to'lashga va'da qilgan sana (ixtiyoriy).",
+    )
     is_postponed = models.BooleanField(
         default=False,
         db_index=True,
@@ -388,8 +402,43 @@ class Payment(models.Model):
     def remaining_amount(self) -> Decimal:
         return max(Decimal("0.00"), self.expected_amount - self.paid_amount)
 
+    @property
+    def effective_status(self) -> str:
+        """Status as of today: an open installment past its due date is overdue even before
+        the daily 09:00 job has stored that (e.g. a contract entered with a past start date).
+        """
+        if (
+            self.status in (self.Status.PENDING, self.Status.PARTIAL)
+            and self.paid_amount < self.expected_amount
+            and self.due_date < timezone.localdate()
+        ):
+            return self.Status.OVERDUE
+        return self.status
+
     def __str__(self):
         return (
             f"Payment #{self.month_number} for Contract #{self.contract_id} "
             f"(${self.expected_amount} - {self.get_status_display()})"
         )
+
+
+class PaymentEntry(models.Model):
+    """Money received on one installment. Payment.paid_amount is the sum of its entries."""
+
+    payment = models.ForeignKey(
+        Payment,
+        on_delete=models.CASCADE,
+        related_name="entries",
+        verbose_name="Payment",
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="Amount ($)")
+    received_at = models.DateTimeField(db_index=True, verbose_name="Received At")
+    comment = models.CharField(max_length=255, blank=True, verbose_name="Comment")
+
+    class Meta:
+        ordering = ["received_at", "id"]
+        verbose_name = "Payment Entry"
+        verbose_name_plural = "Payment Entries"
+
+    def __str__(self):
+        return f"${self.amount} for Payment #{self.payment_id}"

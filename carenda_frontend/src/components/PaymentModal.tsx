@@ -2,8 +2,8 @@
 
 import React, { useState } from "react";
 import { X, DollarSign, CheckCircle2, Calendar, AlertTriangle, Clock } from "lucide-react";
-import { recordPayment, postponePayment } from "@/lib/api";
-import { formatUSD, formatMoneyInput, parseMoneyValue } from "@/lib/utils";
+import { recordPayment, postponePayment, setPromisedDate } from "@/lib/api";
+import { formatUSD, formatMoneyInput, parseMoneyValue, getLocalDateString } from "@/lib/utils";
 
 interface PaymentTarget {
   id: number;
@@ -17,6 +17,7 @@ interface PaymentTarget {
   driver_name?: string;
   comment?: string;
   is_postponed?: boolean;
+  promised_date?: string | null;
 }
 
 interface PaymentModalProps {
@@ -25,9 +26,15 @@ interface PaymentModalProps {
   onSuccess: () => void;
 }
 
+// The error box is at the top of a scrolling form, out of sight from the button.
+const scrollToError = (element: HTMLElement | null) => {
+  element?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+};
+
 export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps) {
   const [amount, setAmount] = useState("");
   const [comment, setComment] = useState(payment?.comment || "");
+  const [promised, setPromised] = useState(payment?.promised_date || "");
   const [loading, setLoading] = useState(false);
   const [postponing, setPostponing] = useState(false);
   const [confirmPostpone, setConfirmPostpone] = useState(false);
@@ -38,25 +45,42 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
   const remaining = parseFloat(payment.remaining_amount) || 0;
   const payVal = parseMoneyValue(amount);
   const isAmountValid = !isNaN(payVal) && payVal > 0;
+  const today = getLocalDateString();
+  const isOverdue = payment.due_date < today;
+  const promiseChanged = isOverdue && promised !== (payment.promised_date || "");
+  const saveDateOnly = amount === "" && promiseChanged;
+  const noteNotSaved = saveDateOnly && comment.trim() !== (payment.comment || "").trim();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isAmountValid) {
+    if (!isAmountValid && !saveDateOnly) {
       setError("Iltimos, to'g'ri to'lov summasini kiriting.");
+      return;
+    }
+    if (promiseChanged && promised && promised < today) {
+      setError("Va'da qilingan sana bugundan oldin bo'lmasin.");
       return;
     }
 
     try {
       setLoading(true);
       setError(null);
-      await recordPayment(payment.id, {
-        amount: payVal,
-        comment: comment.trim(),
-      });
+      if (saveDateOnly) {
+        await setPromisedDate(payment.id, promised || null);
+      } else {
+        await recordPayment(payment.id, {
+          amount: payVal,
+          comment: comment.trim(),
+          ...(promiseChanged ? { promised_date: promised || null } : {}),
+        });
+      }
       onSuccess();
       onClose();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "To'lovni qabul qilishda xatolik yuz berdi.");
+      const fallback = saveDateOnly
+        ? "Sanani saqlashda xatolik yuz berdi."
+        : "To'lovni qabul qilishda xatolik yuz berdi.";
+      setError(err instanceof Error ? err.message : fallback);
     } finally {
       setLoading(false);
     }
@@ -79,7 +103,7 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
 
   return (
     <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4">
-      <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-xl max-h-[92dvh] pb-[var(--safe-bottom)] sm:pb-0 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom duration-200">
+      <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-xl max-h-[min(92dvh,100%)] pb-[var(--safe-bottom)] sm:pb-0 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom duration-200">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0">
           <div className="flex items-center gap-2">
             <div className="p-2 bg-emerald-100 text-emerald-700 rounded-full">
@@ -104,7 +128,7 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto overscroll-contain flex-1">
           {error && (
-            <div className="p-3 text-xs bg-rose-50 border border-rose-200 text-rose-700 rounded-xl">
+            <div ref={scrollToError} role="alert" className="p-3 text-xs bg-rose-50 border border-rose-200 text-rose-700 rounded-xl">
               {error}
             </div>
           )}
@@ -147,7 +171,7 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
               <input
                 type="text"
                 inputMode="decimal"
-                required
+                required={!saveDateOnly}
                 placeholder="0.00"
                 value={amount}
                 onChange={(e) => setAmount(formatMoneyInput(e.target.value))}
@@ -188,6 +212,40 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
               className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 placeholder:text-slate-400"
             />
           </div>
+
+          {isOverdue && (
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label htmlFor="promised-date" className="text-xs font-medium text-slate-700">
+                  Va&apos;da qilingan sana (ixtiyoriy)
+                </label>
+                {/* The iPhone date picker cannot empty the field by itself */}
+                {promised && (
+                  <button
+                    type="button"
+                    onClick={() => setPromised("")}
+                    className="-my-2.5 px-2 py-2.5 text-xs font-medium text-slate-500 hover:text-slate-700 rounded-lg cursor-pointer"
+                  >
+                    Tozalash
+                  </button>
+                )}
+              </div>
+              <input
+                id="promised-date"
+                type="date"
+                value={promised}
+                onChange={(e) => setPromised(e.target.value)}
+                className="block w-full min-w-0 px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+              />
+              <p className={`text-[12px] mt-1 ${noteNotSaved ? "text-amber-700 font-medium" : "text-slate-500"}`}>
+                {noteNotSaved
+                  ? "Hozir faqat sana saqlanadi. Izoh to'lov yoki surish bilan birga yoziladi."
+                  : promised
+                    ? "Ijarachi qarzni shu kuni to'lashga va'da bergan."
+                    : "Sana tanlanmagan. Ijarachi va'da bergan bo'lsa, kiriting."}
+              </p>
+            </div>
+          )}
 
           {/* Postpone Schedule Action */}
           <div className="pt-1">
@@ -253,11 +311,11 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
             </button>
             <button
               type="submit"
-              disabled={loading || postponing || confirmPostpone || !isAmountValid}
+              disabled={loading || postponing || confirmPostpone || (!isAmountValid && !saveDateOnly)}
               className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl transition shadow-sm disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
               <CheckCircle2 className="w-4 h-4" />
-              {loading ? "Saqlanmoqda..." : "Tasdiqlash"}
+              {loading ? "Saqlanmoqda..." : saveDateOnly ? "Sanani saqlash" : "Tasdiqlash"}
             </button>
           </div>
         </form>

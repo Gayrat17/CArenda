@@ -11,7 +11,7 @@ export default function MyContractsRedirect() {
   }, [router]);
 
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+    <div className="min-h-app bg-slate-50 flex items-center justify-center p-4">
       <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin" />
     </div>
   );

@@ -5,6 +5,7 @@ from decimal import Decimal
 import openpyxl
 from django.contrib.admin.sites import site
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import Client, TestCase
 from django.utils import timezone
@@ -20,6 +21,7 @@ from apps.fleet.services import (
 )
 from apps.fleet.views import get_dashboard_data_for_owner
 from apps.users.models import User, UserSetting
+from apps.users.test_helpers import approve_driver
 
 
 class FleetModelTests(TestCase):
@@ -196,6 +198,7 @@ class FleetServiceTests(TestCase):
             full_name="Haydovchi Ali",
             phone="+998931112233",
         )
+        approve_driver(self.driver)
 
     def test_calculate_contract_totals_benchmarks(self):
         # Benchmark 1: 5000 - 2000 at 25% for 12 months
@@ -639,14 +642,18 @@ class FleetAPIIntegrationTests(TestCase):
         self.assertEqual(calc_data["total_amount"], "3600.00")
         self.assertEqual(calc_data["monthly_amount"], "300.00")
 
-        # 3. Create Contract with inline driver creation
+        # 3. Create Contract for an approved driver
+        driver = approve_driver(
+            Driver.objects.create(
+                owner=self.user_a, full_name="Haydovchi Olim", phone="+998939998877"
+            )
+        )
         today = timezone.localdate()
         contract_resp = self.client_a.post(
             "/api/v1/contracts/",
             {
                 "car_id": car_id,
-                "driver_full_name": "Haydovchi Olim",
-                "driver_phone": "+998939998877",
+                "driver_id": driver.id,
                 "car_price": "5000.00",
                 "initial_payment": "2000.00",
                 "annual_percent": "25.00",
@@ -683,7 +690,8 @@ class FleetAPIIntegrationTests(TestCase):
         )
         self.assertEqual(pay_part_resp.status_code, 200)
         pay_part_data = pay_part_resp.json()
-        self.assertEqual(pay_part_data["status"], "partial")
+        # Month 1 is already past due, so the API reports it as overdue (stored: partial).
+        self.assertEqual(pay_part_data["status"], "overdue")
         self.assertEqual(pay_part_data["paid_amount"], "100.00")
         self.assertEqual(pay_part_data["remaining_amount"], "212.50")
 
@@ -753,6 +761,7 @@ class FleetAPIIntegrationTests(TestCase):
             full_name="Driver A",
             phone="+998901234567",
         )
+        approve_driver(driver_a)
         contract_a = create_contract_service(
             owner=self.user_a,
             car=car_a,
@@ -826,6 +835,7 @@ class ExcelExportAndNotificationTests(TestCase):
             full_name="Olim Haydovchi",
             phone="+998905554433",
         )
+        approve_driver(self.driver_a)
         self.contract_a = create_contract_service(
             owner=self.user_a,
             car=self.car_a,
@@ -850,6 +860,7 @@ class ExcelExportAndNotificationTests(TestCase):
             full_name="Rustam Haydovchi",
             phone="+998907776655",
         )
+        approve_driver(self.driver_b)
         self.contract_b = create_contract_service(
             owner=self.user_b,
             car=self.car_b,
@@ -944,6 +955,7 @@ class ClientPortalAndPermissionTests(TestCase):
             phone="+998909876543",
             passport_info="AB9998877",
         )
+        approve_driver(self.driver)
         self.contract = create_contract_service(
             owner=self.owner,
             car=self.car,
@@ -964,6 +976,7 @@ class ClientPortalAndPermissionTests(TestCase):
         self.assertEqual(self.normalize_phone("8901234567"), "901234567")
         self.assertEqual(self.normalize_phone("+998 (90) 123 45 67"), "901234567")
         self.assertEqual(self.normalize_phone("901234567"), "901234567")
+        self.assertEqual(self.normalize_phone("+7 990 123-45-67"), "79901234567")
         self.assertEqual(self.normalize_phone(""), "")
 
     def test_user_driver_can_view_my_schedule(self):
@@ -1070,6 +1083,7 @@ class PerformanceAndCachingTests(TestCase):
             full_name="Driver Perf",
             phone="+998901234567",
         )
+        approve_driver(self.driver)
         self.client_api = APIClient()
         self.client_api.force_authenticate(user=self.owner)
 
@@ -1308,6 +1322,7 @@ class PerformanceAndCachingTests(TestCase):
         )
         self.driver.user = driver_user
         self.driver.save(update_fields=["user"])
+        approve_driver(self.driver)
 
         c = Car.objects.create(
             owner=self.owner,
@@ -1365,6 +1380,7 @@ class InlineCarContractCreationTests(TestCase):
             full_name="Inline Driver",
             phone="+998909876543",
         )
+        approve_driver(self.driver)
         self.client_api = APIClient()
         self.client_api.force_authenticate(user=self.owner)
 
@@ -1539,6 +1555,7 @@ class PaymentRecordingAndPostponeTests(TestCase):
             phone="+998907778899",
             passport_info="AA9998877",
         )
+        approve_driver(self.driver)
         self.contract = create_contract_service(
             owner=self.owner,
             car=self.car,
@@ -1588,7 +1605,8 @@ class PaymentRecordingAndPostponeTests(TestCase):
         paid_p1 = active_payments[0]
         self.assertEqual(paid_p1["id"], payment_id)
         self.assertEqual(paid_p1["paid_amount"], "150.00")
-        self.assertEqual(paid_p1["status"], "partial")
+        # Due 2026-02-28, i.e. past: shown as overdue while the DB keeps "partial".
+        self.assertEqual(paid_p1["status"], "overdue")
         self.assertEqual(paid_p1["comment"], "Naqd berildi")
 
         # 4. Complete payment to full
@@ -1780,6 +1798,7 @@ class SingleContractExcelExportTests(TestCase):
             phone="+998901234567",
             secondary_phone="+998939876543",
         )
+        approve_driver(self.driver_a)
         self.contract_a = create_contract_service(
             owner=self.owner_a,
             car=self.car_a,
@@ -1789,7 +1808,7 @@ class SingleContractExcelExportTests(TestCase):
             annual_percent=Decimal("15.00"),
             months_count=6,
             payment_day=15,
-            start_date=date(2026, 3, 1),
+            start_date=date(2099, 3, 1),
         )
 
         # Tenant B
@@ -1815,6 +1834,7 @@ class SingleContractExcelExportTests(TestCase):
             full_name="Bekzod Boboev",
             phone="+998907654321",
         )
+        approve_driver(self.driver_b)
         self.contract_b = create_contract_service(
             owner=self.owner_b,
             car=self.car_b,
@@ -1824,7 +1844,7 @@ class SingleContractExcelExportTests(TestCase):
             annual_percent=Decimal("18.00"),
             months_count=12,
             payment_day=20,
-            start_date=date(2026, 3, 1),
+            start_date=date(2099, 3, 1),
         )
 
         # Driver user
@@ -2136,6 +2156,7 @@ class DriverUnlinkTelegramTests(TestCase):
             phone="+998909990001",
             passport_info="AB1112223",
         )
+        approve_driver(self.driver)
         self.contract = create_contract_service(
             owner=self.owner,
             car=car,
@@ -2199,3 +2220,13 @@ class DriverUnlinkTelegramTests(TestCase):
         self.assertEqual(res.status_code, 403)
         self.driver.refresh_from_db()
         self.assertEqual(self.driver.user_id, self.renter.id)
+
+
+class SeedDemoCommandTests(TestCase):
+    def test_seed_demo_is_repeatable_and_creates_contracts(self):
+        out = io.StringIO()
+        call_command("seed_demo", stdout=out)
+        call_command("seed_demo", stdout=out)
+
+        owner = User.objects.get(telegram_id=999999999)
+        self.assertEqual(Contract.objects.filter(owner=owner).count(), 2)

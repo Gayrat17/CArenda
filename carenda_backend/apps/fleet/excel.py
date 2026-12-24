@@ -171,7 +171,7 @@ def generate_tenant_excel_report(owner: User) -> bytes:
             float(p.expected_amount),
             float(p.paid_amount),
             float(p.remaining_amount),
-            payment_status_map.get(p.status, p.status),
+            payment_status_map.get(p.effective_status, p.effective_status),
             p.comment or "—",
         ]
         ws2.append(row2)
@@ -359,7 +359,7 @@ def generate_single_contract_excel_report(contract: Contract) -> bytes:
             float(p.expected_amount),
             float(p.paid_amount),
             float(p.remaining_amount),
-            payment_status_map.get(p.status, p.status),
+            payment_status_map.get(p.effective_status, p.effective_status),
             paid_at_str,
             p.comment or "—",
         ]

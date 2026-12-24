@@ -14,11 +14,11 @@ from apps.bot.handlers import (
     handle_contact,
     handle_owner_contact,
     handle_start,
-    handle_user_contact,
-    handle_user_tenant_code,
+    handle_subscription_info,
 )
 from apps.fleet.models import Driver
 from apps.users.models import User, UserSetting
+from apps.users.test_helpers import approve_driver
 
 
 class MockFSMContext:
@@ -72,14 +72,13 @@ class BotDualOnboardingTests(TestCase):
         self.assertTrue(reply_markup.one_time_keyboard)
         self.assertTrue(reply_markup.resize_keyboard)
 
-    async def test_start_registered_owner_greets_with_tenant_code_and_cleans_reply_kb(self):
+    async def test_start_registered_owner_greets_and_cleans_reply_kb(self):
         user = await User.objects.acreate(
             username="owner_user",
             telegram_id=111222333,
             full_name="Jamshid Karimov",
             phone="+998901234567",
             role=User.RoleChoices.ARENDATOR,
-            tenant_code="AR-TEST",
             is_registered=True,
         )
         await UserSetting.objects.acreate(owner=user)
@@ -101,9 +100,28 @@ class BotDualOnboardingTests(TestCase):
         # Second call is welcome banner with Inline WebApp keyboard
         welcome_args = message.answer.call_args_list[1][0]
         welcome_kwargs = message.answer.call_args_list[1][1]
-        self.assertIn("AR-TEST", welcome_args[0])
-        self.assertIn("Carenda tizimiga xush kelibsiz", welcome_args[0])
+        self.assertIn("Carenda tizimiga xush kelibsiz!\n\nQuyidagi tugma", welcome_args[0])
+        self.assertNotIn("🆔", welcome_args[0])
         self.assertIsInstance(welcome_kwargs.get("reply_markup"), InlineKeyboardMarkup)
+
+    async def test_subscription_info_lists_role_and_plan(self):
+        user = await User.objects.acreate(
+            username="owner_user",
+            telegram_id=111222333,
+            full_name="Jamshid Karimov",
+            phone="+998901234567",
+            role=User.RoleChoices.ARENDATOR,
+            is_registered=True,
+        )
+        message = MagicMock()
+        message.from_user = self.tg_user_mock
+        message.answer = AsyncMock()
+
+        await handle_subscription_info(message)
+
+        text = message.answer.call_args_list[0][0][0]
+        self.assertIn(f"🛡 Rol: <b>{user.get_role_display()}</b>\n📦 Tarif:", text)
+        self.assertNotIn("🆔", text)
 
     async def test_start_registered_user_driver_greets_with_schedule_miniapp(self):
         owner = await User.objects.acreate(
@@ -143,6 +161,7 @@ class BotDualOnboardingTests(TestCase):
 
         # Step 1: User clicks "Men Arendatorman"
         message_role = MagicMock()
+        message_role.from_user = self.tg_user_mock
         message_role.answer = AsyncMock()
         await handle_choose_owner(message_role, state)
         self.assertEqual(
@@ -168,8 +187,7 @@ class BotDualOnboardingTests(TestCase):
         self.assertEqual(user.phone, "+998901234567")
         self.assertEqual(user.role, User.RoleChoices.ARENDATOR)
         self.assertTrue(user.is_registered)
-        self.assertIsNotNone(user.tenant_code)
-        self.assertTrue(user.tenant_code.startswith("AR-"))
+        self.assertIsNotNone(user.invite_code)
 
         # UserSetting created
         setting_exists = await UserSetting.objects.filter(owner=user).aexists()
@@ -189,14 +207,36 @@ class BotDualOnboardingTests(TestCase):
             message_contact.answer.call_args_list[1][1].get("reply_markup"), InlineKeyboardMarkup
         )
 
-    async def test_user_driver_onboarding_flow_success(self):
-        # Setup: Owner and pre-registered Driver in DB
+    async def test_choose_user_explains_invite_link_and_waits_for_renter_phone(self):
+        state = MockFSMContext()
+        await state.set_state(RegistrationStates.waiting_for_owner_phone)
+        await state.update_data(leftover="x")
+
+        message = MagicMock()
+        message.from_user = self.tg_user_mock
+        message.answer = AsyncMock()
+        await handle_choose_user(message, state)
+
+        # The contact of a new user will register them as a renter, not as an arendator.
+        self.assertEqual(
+            await state.get_state(), RegistrationStates.waiting_for_renter_phone.state
+        )
+        self.assertEqual(await state.get_data(), {})
+        message.answer.assert_called_once()
+        args, kwargs = message.answer.call_args
+        self.assertIn("havola", args[0])
+        buttons = [b for row in kwargs["reply_markup"].keyboard for b in row]
+        self.assertEqual(
+            [b.text for b in buttons], ["📱 Telefon raqamni yuborish", "❌ Bekor qilish"]
+        )
+        self.assertTrue(buttons[0].request_contact)
+
+    async def test_renter_contact_links_driver_with_matching_phone(self):
         owner = await User.objects.acreate(
             username="owner_salim",
             full_name="Salim Arendator",
             phone="+998901112233",
             role=User.RoleChoices.ARENDATOR,
-            tenant_code="AR-7777",
             is_registered=True,
         )
         driver = await Driver.objects.acreate(
@@ -205,113 +245,69 @@ class BotDualOnboardingTests(TestCase):
             phone="+998 (90) 555-44-33",
             passport_info="AC1122334",
         )
-
-        state = MockFSMContext()
-
-        # Step 1: Choose user / driver
-        msg_choose = MagicMock()
-        msg_choose.answer = AsyncMock()
-        await handle_choose_user(msg_choose, state)
-        self.assertEqual(
-            await state.get_state(),
-            RegistrationStates.waiting_for_tenant_code.state,
+        await User.objects.acreate(
+            username="renter_anvar",
+            telegram_id=self.tg_user_mock.id,
+            role=User.RoleChoices.IJARACHI,
+            is_registered=True,
+            is_onboarded=True,
         )
 
-        # Step 2: Input valid tenant code
-        msg_code = MagicMock()
-        msg_code.text = "ar-7777"  # case-insensitive test
-        msg_code.answer = AsyncMock()
-        await handle_user_tenant_code(msg_code, state)
-
-        self.assertEqual(
-            await state.get_state(),
-            RegistrationStates.waiting_for_user_phone.state,
-        )
-        state_data = await state.get_data()
-        self.assertEqual(state_data.get("target_owner_id"), owner.id)
-
-        # Step 3: Share phone matching the pre-registered driver
         contact_mock = MagicMock()
         contact_mock.user_id = (
             self.tg_user_mock.id
         )  # the share-phone button sends the sender's own id
         contact_mock.phone_number = "998905554433"  # normalized match
-        msg_phone = MagicMock()
-        msg_phone.from_user = self.tg_user_mock
-        msg_phone.contact = contact_mock
-        msg_phone.answer = AsyncMock()
+        message = MagicMock()
+        message.from_user = self.tg_user_mock
+        message.contact = contact_mock
+        message.answer = AsyncMock()
 
-        await handle_user_contact(msg_phone, state)
+        await handle_contact(message, MockFSMContext())
 
-        # Verify user registered with role USER
-        driver_user = await User.objects.aget(telegram_id=111222333)
-        self.assertEqual(driver_user.role, User.RoleChoices.USER)
+        driver_user = await User.objects.aget(telegram_id=self.tg_user_mock.id)
+        self.assertEqual(driver_user.role, User.RoleChoices.IJARACHI)
         self.assertEqual(driver_user.parent_owner_id, owner.id)
         self.assertTrue(driver_user.is_registered)
 
-        # Verify Driver.user is linked
-        driver_updated = await Driver.objects.aget(id=driver.id)
-        self.assertEqual(driver_updated.user_id, driver_user.id)
+        await driver.arefresh_from_db()
+        self.assertEqual(driver.user_id, driver_user.id)
 
-        # Verify success message sent
-        self.assertEqual(msg_phone.answer.call_count, 2)
-        success_text = msg_phone.answer.call_args_list[0][0][0]
-        self.assertIn("Tasdiqlandi! Xush kelibsiz", success_text)
-        self.assertIn("Anvar Haydovchi", success_text)
+        self.assertEqual(message.answer.call_count, 2)
+        self.assertIn("qabul qilindi", message.answer.call_args_list[0][0][0])
+        keyboard = message.answer.call_args_list[1][1]["reply_markup"]
+        self.assertTrue(keyboard.inline_keyboard[0][0].web_app.url.endswith("/client"))
 
-    async def test_user_driver_onboarding_invalid_tenant_code(self):
-        state = MockFSMContext()
-        await state.set_state(RegistrationStates.waiting_for_tenant_code)
-
-        msg = MagicMock()
-        msg.text = "AR-0000"
-        msg.answer = AsyncMock()
-
-        await handle_user_tenant_code(msg, state)
-
-        msg.answer.assert_called_once()
-        self.assertIn("Bunday kodli arendator topilmadi", msg.answer.call_args[0][0])
-        # Still in waiting_for_tenant_code state
-        self.assertEqual(
-            await state.get_state(),
-            RegistrationStates.waiting_for_tenant_code.state,
-        )
-
-    async def test_user_driver_onboarding_unmatched_phone_rejected(self):
+    async def test_contact_with_unmatched_phone_links_no_driver(self):
         owner = await User.objects.acreate(
             username="owner_aziz",
             full_name="Aziz Arendator",
-            tenant_code="AR-8888",
             role=User.RoleChoices.ARENDATOR,
             is_registered=True,
         )
-        await Driver.objects.acreate(
+        driver = await Driver.objects.acreate(
             owner=owner,
             full_name="Boshqa Haydovchi",
             phone="+998901112233",
         )
-
-        state = MockFSMContext()
-        await state.set_state(RegistrationStates.waiting_for_user_phone)
-        await state.update_data(target_owner_id=owner.id)
 
         contact_mock = MagicMock()
         contact_mock.user_id = (
             self.tg_user_mock.id
         )  # the share-phone button sends the sender's own id
         contact_mock.phone_number = "998979999999"  # Does not match driver
-        msg = MagicMock()
-        msg.from_user = self.tg_user_mock
-        msg.contact = contact_mock
-        msg.answer = AsyncMock()
+        message = MagicMock()
+        message.from_user = self.tg_user_mock
+        message.contact = contact_mock
+        message.answer = AsyncMock()
 
-        await handle_user_contact(msg, state)
+        await handle_contact(message, MockFSMContext())
 
-        msg.answer.assert_called_once()
-        self.assertIn("Bazada bunday foydalanuvchi yo'q", msg.answer.call_args[0][0])
-        # Should not create user
-        user_exists = await User.objects.filter(telegram_id=111222333).aexists()
-        self.assertFalse(user_exists)
+        await driver.arefresh_from_db()
+        self.assertIsNone(driver.user_id)
+        user = await User.objects.aget(telegram_id=self.tg_user_mock.id)
+        self.assertIsNone(user.parent_owner_id)
+        self.assertIsNone(user.linked_arendator_id)
 
     async def test_general_contact_saves_phone_and_clears_reply_keyboard(self):
         user = await User.objects.acreate(
@@ -371,71 +367,21 @@ class BotDualOnboardingTests(TestCase):
         )
         self.assertTrue(client_miniapp_kb.inline_keyboard[0][0].web_app.url.endswith("/client"))
 
-    async def test_contract_code_ijarachi_onboarding_and_fallbacks(self):
-        from decimal import Decimal
+    async def test_fallback_text_does_not_treat_text_as_a_code(self):
+        from apps.bot.handlers import handle_fallback_text
 
-        from asgiref.sync import sync_to_async
-        from django.utils import timezone
-
-        from apps.bot.handlers import handle_fallback_text, handle_user_phone_non_contact
-        from apps.fleet.models import Car
-        from apps.fleet.services import create_contract_service
-
-        owner = await User.objects.acreate(
-            username="owner_contract_test",
-            full_name="Contract Arendator",
-            phone="+998901112200",
-            role=User.RoleChoices.ARENDATOR,
-            tenant_code="AR-9999",
-            is_registered=True,
-        )
-        car = await Car.objects.acreate(
-            owner=owner,
-            name="Gentra",
-            plate_number="01G777GG",
-            default_price=Decimal("15000.00"),
-            status=Car.Status.AVAILABLE,
-        )
-        driver = await Driver.objects.acreate(
-            owner=owner,
-            full_name="Sardor Client",
-            phone="+998901239988",
-        )
-        contract = await sync_to_async(create_contract_service)(
-            owner=owner,
-            car=car,
-            driver=driver,
-            car_price=Decimal("15000.00"),
-            initial_payment=Decimal("3000.00"),
-            annual_percent=Decimal("20.00"),
-            months_count=12,
-            payment_day=10,
-            start_date=timezone.localdate(),
-        )
-
-        # Even if user sends code directly without prior state (fallback handler catches it)
         state = MockFSMContext()
-        msg_code = MagicMock()
-        msg_code.from_user = self.tg_user_mock
-        msg_code.text = contract.invite_code
-        msg_code.answer = AsyncMock()
+        message = MagicMock()
+        message.from_user = self.tg_user_mock
+        message.text = "CR-ABC123"
+        message.answer = AsyncMock()
 
-        await handle_fallback_text(msg_code, state)
-        self.assertEqual(
-            await state.get_state(),
-            RegistrationStates.waiting_for_user_phone.state,
-        )
-        reply_text = msg_code.answer.call_args[0][0]
-        self.assertIn("Kod tasdiqlandi", reply_text)
-        self.assertIn("Gentra", reply_text)
+        # Unregistered sender: any text leads to the same phone prompt as /start
+        await handle_fallback_text(message, state)
 
-        # Typing text instead of pressing contact button reminds politely
-        msg_text_phone = MagicMock()
-        msg_text_phone.from_user = self.tg_user_mock
-        msg_text_phone.text = "+998901239988"
-        msg_text_phone.answer = AsyncMock()
-        await handle_user_phone_non_contact(msg_text_phone)
-        self.assertIn("tugmasini bosing", msg_text_phone.answer.call_args[0][0])
+        self.assertEqual(await state.get_state(), RegistrationStates.waiting_for_owner_phone.state)
+        message.answer.assert_called_once()
+        self.assertIn("telefon raqamingizni tasdiqlang", message.answer.call_args[0][0].lower())
 
         # Sending someone else's contact card is rejected
         bad_contact = MagicMock()
@@ -445,27 +391,31 @@ class BotDualOnboardingTests(TestCase):
         msg_bad_contact.from_user = self.tg_user_mock
         msg_bad_contact.contact = bad_contact
         msg_bad_contact.answer = AsyncMock()
-        await handle_user_contact(msg_bad_contact, state)
+        await handle_contact(msg_bad_contact, state)
         self.assertIn("o'zingizning telefon raqamingizni", msg_bad_contact.answer.call_args[0][0])
+        self.assertFalse(await User.objects.filter(telegram_id=self.tg_user_mock.id).aexists())
 
-        # Sending own contact completes onboarding cleanly
-        good_contact = MagicMock()
-        good_contact.user_id = self.tg_user_mock.id
-        good_contact.phone_number = "998905556677"
-        msg_good_contact = MagicMock()
-        msg_good_contact.from_user = self.tg_user_mock
-        msg_good_contact.contact = good_contact
-        msg_good_contact.answer = AsyncMock()
-        await handle_user_contact(msg_good_contact, state)
+    async def test_fallback_text_offers_registered_renter_the_client_miniapp(self):
+        from apps.bot.handlers import handle_fallback_text
 
-        self.assertIsNone(await state.get_state())
-        self.assertEqual(msg_good_contact.answer.call_count, 2)
-        self.assertIn(
-            "Muvaffaqiyatli yakunlandi".lower(),
-            msg_good_contact.answer.call_args_list[0][0][0].lower(),
+        await User.objects.acreate(
+            username="renter_fallback",
+            telegram_id=self.tg_user_mock.id,
+            phone="+998901239988",
+            role=User.RoleChoices.IJARACHI,
+            is_registered=True,
+            is_onboarded=True,
         )
-        kb_call = msg_good_contact.answer.call_args_list[1][1]["reply_markup"]
-        self.assertTrue(kb_call.inline_keyboard[0][0].web_app.url.endswith("/client"))
+        message = MagicMock()
+        message.from_user = self.tg_user_mock
+        message.text = "CR-ABC123"
+        message.answer = AsyncMock()
+
+        await handle_fallback_text(message, MockFSMContext())
+
+        message.answer.assert_called_once()
+        keyboard = message.answer.call_args[1]["reply_markup"]
+        self.assertTrue(keyboard.inline_keyboard[0][0].web_app.url.endswith("/client"))
 
     async def test_contact_without_user_id_cannot_claim_a_driver(self):
         """A contact card with no user_id (owner hides their number, or isn't on Telegram)
@@ -589,6 +539,7 @@ class IjarachiPaymentNotificationTests(TestCase):
             full_name="Dilshod Mijoz",
             phone="+998909998877",
         )
+        approve_driver(self.driver)
         self.car = Car.objects.create(
             owner=self.owner,
             name="Chevrolet Cobalt",
@@ -882,6 +833,7 @@ class IjarachiCeleryTaskTests(TransactionTestCase):
             plate_number="01 B 777 BB",
             status=Car.Status.AVAILABLE,
         )
+        approve_driver(driver)
         contract = create_contract_service(
             owner=owner,
             car=car,
@@ -998,3 +950,76 @@ class DailyOverdueNotificationsIsolationTests(TestCase):
         ):
             self.assertEqual(await send_daily_overdue_notifications(MagicMock()), 2)
         ijarachi.assert_awaited_once()
+
+
+class RenterRelinkViaBotTests(TestCase):
+    def setUp(self):
+        self.tg = MagicMock()
+        self.tg.id = 444555666
+        self.tg.first_name = "Ali"
+        self.tg.last_name = ""
+        self.tg.username = "ali_tg"
+        self.tg.full_name = "Ali"
+
+    def _message(self, contact_phone=None):
+        message = MagicMock()
+        message.from_user = self.tg
+        message.answer = AsyncMock()
+        message.answer_photo = AsyncMock()
+        if contact_phone:
+            message.contact = MagicMock(phone_number=contact_phone, user_id=self.tg.id)
+        return message
+
+    async def test_start_offers_phone_button_to_renter_without_contract(self):
+        await User.objects.acreate(
+            username="renter_nolink",
+            telegram_id=self.tg.id,
+            phone="+998901110000",
+            role=User.RoleChoices.IJARACHI,
+            is_registered=True,
+            is_onboarded=True,
+        )
+        message = self._message()
+        await handle_start(message, MockFSMContext())
+
+        last_kwargs = message.answer.call_args_list[-1][1]
+        buttons = [b.text for row in last_kwargs["reply_markup"].keyboard for b in row]
+        self.assertEqual(buttons, ["📱 Telefon raqamni yuborish"])
+
+    async def test_start_does_not_nag_linked_renter(self):
+        owner = await User.objects.acreate(username="own_l", role=User.RoleChoices.ARENDATOR)
+        renter = await User.objects.acreate(
+            username="renter_linked",
+            telegram_id=self.tg.id,
+            phone="+998901110000",
+            role=User.RoleChoices.IJARACHI,
+            parent_owner=owner,
+            is_registered=True,
+            is_onboarded=True,
+        )
+        await Driver.objects.acreate(
+            owner=owner, full_name="Ali", phone="+998901110000", user=renter
+        )
+        message = self._message()
+        await handle_start(message, MockFSMContext())
+        for call in message.answer.call_args_list:
+            self.assertNotIn("hali hisobingizga ulanmagan", call[0][0] if call[0] else "")
+
+    async def test_shared_phone_keeps_arendator_role(self):
+        other = await User.objects.acreate(username="other_ar", role=User.RoleChoices.ARENDATOR)
+        me = await User.objects.acreate(
+            username="me_ar",
+            telegram_id=self.tg.id,
+            phone="+998901110000",
+            role=User.RoleChoices.ARENDATOR,
+            is_registered=True,
+            is_onboarded=True,
+        )
+        driver = await Driver.objects.acreate(owner=other, full_name="Men", phone="+998901110000")
+        await handle_contact(self._message("+998901110000"), MockFSMContext())
+
+        await me.arefresh_from_db()
+        await driver.arefresh_from_db()
+        self.assertEqual(me.role, User.RoleChoices.ARENDATOR)
+        self.assertIsNone(me.parent_owner_id)
+        self.assertEqual(driver.user_id, me.id)

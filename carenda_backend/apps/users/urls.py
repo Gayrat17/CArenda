@@ -2,6 +2,8 @@ from django.urls import path
 
 from apps.users.views import (
     CompleteOnboardingAPIView,
+    InviteQrAPIView,
+    InviteShareAPIView,
     LogoutAPIView,
     MeAPIView,
     PaymentSettingsAPIView,
@@ -18,7 +20,6 @@ from apps.users.views import (
     SuperadminTriggerNotificationsAPIView,
     SwitchRoleAPIView,
     TelegramAuthAPIView,
-    VerifyInviteCodeAPIView,
 )
 
 urlpatterns = [
@@ -27,17 +28,13 @@ urlpatterns = [
     path("auth/logout/", LogoutAPIView.as_view(), name="auth-logout"),
     path("auth/switch-role/", SwitchRoleAPIView.as_view(), name="auth-switch-role"),
     path("auth/reset-role/", SwitchRoleAPIView.as_view(), name="auth-reset-role"),
-    path("auth/verify-code/", VerifyInviteCodeAPIView.as_view(), name="auth-verify-code"),
-    path(
-        "auth/verify-invite-code/",
-        VerifyInviteCodeAPIView.as_view(),
-        name="auth-verify-invite-code",
-    ),
     path(
         "auth/complete-onboarding/",
         CompleteOnboardingAPIView.as_view(),
         name="auth-complete-onboarding",
     ),
+    path("invite/qr/", InviteQrAPIView.as_view(), name="invite-qr"),
+    path("invite/share/", InviteShareAPIView.as_view(), name="invite-share"),
     path(
         "subscriptions/settings/", PaymentSettingsAPIView.as_view(), name="subscription-settings"
     ),

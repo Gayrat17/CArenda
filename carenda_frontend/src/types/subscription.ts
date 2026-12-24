@@ -27,7 +27,6 @@ export interface SubscriptionRequest {
   user_name: string;
   user_phone: string;
   user_username?: string | null;
-  user_tenant_code?: string | null;
   created_at: string;
   reviewed_at: string | null;
 }
@@ -51,7 +50,6 @@ export interface SuperadminArendatorItem {
   username: string | null;
   full_name: string;
   phone: string;
-  tenant_code: string | null;
   plan: "free" | "standard";
   plan_label: string;
   cars_limit: number;

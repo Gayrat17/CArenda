@@ -11,8 +11,7 @@ from apps.users.models import (
 
 class UserMeSerializer(serializers.ModelSerializer):
     role = serializers.CharField(read_only=True)
-    tenant_code = serializers.CharField(read_only=True)
-    invite_code = serializers.CharField(read_only=True)
+    invite_link = serializers.CharField(read_only=True)
     is_registered = serializers.BooleanField(read_only=True)
     is_onboarded = serializers.BooleanField(read_only=True)
     phone_number = serializers.CharField(read_only=True)
@@ -47,8 +46,7 @@ class UserMeSerializer(serializers.ModelSerializer):
             "role",
             "is_superuser",
             "is_superadmin",
-            "tenant_code",
-            "invite_code",
+            "invite_link",
             "is_registered",
             "is_onboarded",
             "parent_owner",
@@ -80,8 +78,7 @@ class UserMeSerializer(serializers.ModelSerializer):
             "trial_ends_at",
             "subscription_expires_at",
             "expires_at",
-            "tenant_code",
-            "invite_code",
+            "invite_link",
             "is_registered",
             "is_onboarded",
             "parent_owner",
@@ -270,7 +267,6 @@ class SubscriptionRequestSerializer(serializers.ModelSerializer):
     user_name = serializers.CharField(source="user.full_name", read_only=True)
     user_phone = serializers.CharField(source="user.phone", read_only=True)
     user_username = serializers.CharField(source="user.username", read_only=True)
-    user_tenant_code = serializers.CharField(source="user.tenant_code", read_only=True)
     plan_display = serializers.CharField(source="get_plan_type_display", read_only=True)
     status_display = serializers.CharField(source="get_status_display", read_only=True)
 
@@ -289,7 +285,6 @@ class SubscriptionRequestSerializer(serializers.ModelSerializer):
             "user_name",
             "user_phone",
             "user_username",
-            "user_tenant_code",
             "created_at",
             "reviewed_at",
         ]
@@ -314,7 +309,6 @@ class SuperadminArendatorSerializer(serializers.ModelSerializer):
             "username",
             "full_name",
             "phone",
-            "tenant_code",
             "plan",
             "plan_label",
             "cars_limit",
