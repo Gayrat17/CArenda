@@ -17,8 +17,10 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.bot.services import get_display_name
+from apps.bot.tasks import send_tenant_decision_task
 from apps.fleet.models import Contract, Driver
-from apps.fleet.services import invalidate_tenant_cache
+from apps.fleet.services import invalidate_tenant_cache, queue_after_commit
 from apps.users.authentication import TelegramWebAppAuthentication
 from apps.users.models import (
     PaymentSettings,
@@ -45,7 +47,9 @@ from apps.users.serializers import (
     UserMeUpdateSerializer,
 )
 from apps.users.services import (
+    decide_tenant_request,
     grant_subscription_by_hand,
+    pending_tenant_requests,
     process_subscription_approval,
     process_subscription_rejection,
 )
@@ -260,6 +264,52 @@ class InviteQrAPIView(APIView):
         return Response(
             {"invite_link": link, "qr": qr.svg_data_uri(scale=8, border=4, light="#fff")}
         )
+
+
+class TenantRequestsAPIView(APIView):
+    """Renters whom the arendator once refused or unlinked and who ask to be connected again."""
+
+    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly]
+
+    def get(self, request):
+        links = pending_tenant_requests(request.user.telegram_id or 0)
+        return Response(
+            [
+                {
+                    "id": link.pk,
+                    "name": get_display_name(link.tenant),
+                    "phone": link.tenant.telegram_phone,
+                }
+                for link in links
+            ]
+        )
+
+
+class TenantRequestDecisionAPIView(APIView):
+    """POST {"approve": true | false}: the same answer as under the bot's message."""
+
+    permission_classes = [IsAuthenticated, IsOnboarded, IsArendatorOnly]
+
+    def post(self, request, pk):
+        approve = request.data.get("approve") if isinstance(request.data, dict) else None
+        if not isinstance(approve, bool):
+            return Response(
+                {"detail": "Javob ko'rsatilmagan."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        # Looked up together with the arendator's Telegram ID: another one's is not found
+        link, decided = decide_tenant_request(
+            link_id=pk, telegram_id=request.user.telegram_id or 0, approve=approve
+        )
+        if link is None:
+            return Response({"detail": "So'rov topilmadi."}, status=status.HTTP_404_NOT_FOUND)
+        if not decided:
+            answer = link.get_status_display()
+            return Response(
+                {"detail": f"Bu so'rovga allaqachon javob berilgan: {answer}."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        queue_after_commit(send_tenant_decision_task, link.pk)
+        return Response({"status": link.status})
 
 
 class PaymentSettingsAPIView(APIView):

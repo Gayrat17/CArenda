@@ -150,3 +150,14 @@ def send_payment_cancelled_notification_task(
         "<i>Arendator bu to'lovni xato kiritgan deb belgiladi. Savolingiz bo'lsa, u bilan "
         "bog'laning.</i>",
     )
+
+
+@shared_task(name="apps.bot.tasks.send_tenant_decision_task")
+def send_tenant_decision_task(link_id: int) -> None:
+    """Tells a renter that the arendator has answered their request in the Mini App."""
+    from apps.bot.handlers import notify_tenant_decision
+    from apps.users.models import ArendatorTenant
+
+    link = ArendatorTenant.objects.select_related("arendator", "tenant").filter(pk=link_id).first()
+    if link:
+        _run_with_bot(lambda bot: notify_tenant_decision(bot, link), f"decision on link {link_id}")

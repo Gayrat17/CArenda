@@ -328,7 +328,7 @@ class ContractNeedsApprovedRenterTests(TestCase):
         approve_driver(self.driver)
         Driver.objects.create(owner=self.arendator, full_name="Vali", phone="+998901112233")
         Driver.objects.create(owner=self.other, full_name="Begona", phone="+998901112244")
-        with self.assertNumQueries(2):
+        with self.assertNumQueries(3):  # the renters, their contracts, the approved links
             drivers = self.api.get("/api/v1/drivers/").json()
         self.assertEqual(
             {d["full_name"]: d["is_approved"] for d in drivers}, {"Ali": True, "Vali": False}

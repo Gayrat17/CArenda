@@ -65,7 +65,7 @@ def _lock_contract(contract_id: int) -> bool:
     return contract is not None and contract.is_active
 
 
-def _queue_after_commit(task, *args) -> None:
+def queue_after_commit(task, *args) -> None:
     """Sends a bot message once the change is saved. A broker outage only skips the message."""
 
     def dispatch():
@@ -119,6 +119,42 @@ def unlink_driver_telegram_service(*, owner: User, driver: Driver) -> None:
             cache.delete_pattern(f"user_bootstrap:{user.id}:*")
     except Exception:
         logger.warning("Unlinked user cache invalidation failed for %s", user.id, exc_info=True)
+
+
+@transaction.atomic
+def update_driver_service(*, owner: User, driver: Driver, **fields) -> Driver:
+    """
+    Changes a renter's name, phones or notes. With a corrected main or second phone the record
+    also gets its Telegram account, if a renter connected to this arendator has verified that
+    number: a mistyped phone is why it was not linked before.
+    """
+    if driver.owner_id != owner.id:
+        raise ValidationError("Ushbu ijarachi sizga tegishli emas.")
+
+    for name, value in fields.items():
+        setattr(driver, name, value)
+    if driver.user_id is None and {"phone", "secondary_phone"} & fields.keys():
+        links = owner.tenant_links.filter(status=ArendatorTenant.Status.APPROVED)
+        for link in links.exclude(tenant__telegram_phone="").select_related("tenant"):
+            if driver.has_phone(link.tenant.telegram_phone):
+                driver.user = link.tenant
+                invalidate_tenant_cache(link.tenant_id, link.tenant.telegram_id)
+                break
+    driver.save()
+    invalidate_tenant_cache(owner.id, owner.telegram_id)
+    return driver
+
+
+def delete_driver_service(*, owner: User, driver: Driver) -> None:
+    """Removes a renter who has no contract, for example one entered or connected by mistake."""
+    if driver.owner_id != owner.id:
+        raise ValidationError("Ushbu ijarachi sizga tegishli emas.")
+    if driver.user_id is not None:
+        raise ValidationError("Avval ijarachini Telegramdan uzing.")
+    if driver.contracts.exists():
+        raise ValidationError("Shartnomasi bor ijarachini o'chirib bo'lmaydi.")
+    driver.delete()
+    invalidate_tenant_cache(owner.id, owner.telegram_id)
 
 
 def calculate_contract_totals(
@@ -445,7 +481,7 @@ def record_payment_service(
     payment = open_payments[0]
     invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
 
-    _queue_after_commit(send_payment_receipt_notification_task, payment.id, str(amount))
+    queue_after_commit(send_payment_receipt_notification_task, payment.id, str(amount))
     return payment
 
 
@@ -507,7 +543,7 @@ def cancel_payment_service(*, owner: User, contract: Contract, payment_id: int) 
         ]
     )
     invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
-    _queue_after_commit(
+    queue_after_commit(
         send_payment_cancelled_notification_task,
         contract.pk,
         str(row.amount),

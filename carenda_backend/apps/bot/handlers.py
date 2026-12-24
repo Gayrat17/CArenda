@@ -1039,13 +1039,16 @@ async def handle_invite_decision(callback: CallbackQuery):
         )
     else:
         await edit_pressed_message(callback, f"❌ <b>Rad etildi</b>\n\n{tenant_lines}")
-    if not decided:
-        return
+    if decided:
+        await notify_tenant_decision(callback.bot, link)
 
+
+async def notify_tenant_decision(bot: Bot, link: ArendatorTenant) -> None:
+    """Tells the renter how their request was answered, in the bot or in the Mini App."""
     name = f"<b>{esc(get_display_name(link.arendator))}</b>"
-    if approved:
+    if link.status == ArendatorTenant.Status.APPROVED:
         await notify_user(
-            callback.bot,
+            bot,
             link.tenant,
             f"✅ {name} bog'lanish so'rovingizni tasdiqladi.\n\n"
             "Shartnoma va to'lov jadvalingiz ilovada ko'rinadi.",
@@ -1053,7 +1056,7 @@ async def handle_invite_decision(callback: CallbackQuery):
         )
     else:
         await notify_user(
-            callback.bot,
+            bot,
             link.tenant,
             f"❌ {name} bog'lanish so'rovingizni rad etdi.\n\n"
             "Bu xato bo'lsa, arendator bilan gaplashing va taklif havolasini qayta oching.",

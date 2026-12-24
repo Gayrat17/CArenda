@@ -198,6 +198,24 @@ export interface Driver {
   notes: string;
   created_at: string;
   is_approved: boolean;
+  telegram_linked: boolean;
+  /** Running ones first, then the newest. */
+  contracts: DriverContract[];
+}
+
+export interface DriverContract {
+  id: number;
+  is_active: boolean;
+  car_id: number;
+  car_name: string;
+  plate_number: string;
+}
+
+/** A renter who asks to be connected again after being refused or unlinked. */
+export interface TenantRequest {
+  id: number;
+  name: string;
+  phone: string;
 }
 
 export interface DriverCreatePayload {
@@ -245,10 +263,15 @@ export interface Contract extends ContractSummary {
 
 /** One sum received from the renter; it can cover several months. */
 export interface PaymentRecord {
+  id: number;
   received_at: string;
   amount: string;
   comment: string;
   months: { month_number: number; amount: string }[];
+  /** "Bekor qilindi: <when>"; empty for a payment that counts. */
+  cancel_note: string;
+  /** Only the last payment entered by hand can be taken back. */
+  can_cancel: boolean;
 }
 
 export type PaymentStatus = "pending" | "partial" | "overdue" | "paid" | "cancelled";

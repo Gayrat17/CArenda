@@ -1,17 +1,15 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { FileSpreadsheet, Wrench } from "lucide-react";
-import { downloadSingleContractExcel, getCarDetail, updateCar } from "@/lib/api";
+import { Wrench } from "lucide-react";
+import { getCarDetail, updateCar } from "@/lib/api";
 import { CarDetail } from "@/types/fleet";
-import { formatDate, formatPercent, formatUSD, getContractStatusInfo, sumMoney } from "@/lib/utils";
-import { notifyError } from "@/lib/notify";
+import { formatDate, formatUSD, getContractStatusInfo } from "@/lib/utils";
 import { useAction } from "@/lib/useAction";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Fact, Facts } from "@/components/ui/Facts";
 import { LoadError } from "@/components/ui/LoadError";
-import { Meter } from "@/components/ui/Meter";
 import { Notice } from "@/components/ui/Notice";
 import { Presence } from "@/components/ui/Presence";
 import { Sheet } from "@/components/ui/Sheet";
@@ -20,9 +18,11 @@ import { StaleNotice } from "@/components/ui/StaleNotice";
 import type { PaymentTarget } from "./PaymentModal";
 import { CloseContractModal } from "./CloseContractModal";
 import { ContractRenter } from "./ContractRenter";
+import { ContractTerms } from "./ContractTerms";
 import { NextPayment } from "./NextPayment";
 import { PaymentHistory } from "./PaymentHistory";
-import { daysUntil, isOpen, PaymentSchedule } from "./PaymentSchedule";
+import { daysUntil, isOpen } from "./PaymentSchedule";
+import { ScheduleSection } from "./ScheduleSection";
 
 interface CarDetailModalProps {
   carId: number;
@@ -49,7 +49,6 @@ export function CarDetailModal({
   const [retrying, setRetrying] = useState(false);
   const lastLoad = useRef(0);
   const [closeModalOpen, setCloseModalOpen] = useState(false);
-  const [downloadingExcel, setDownloadingExcel] = useState(false);
   const status = useAction<"maintenance">();
 
   // Promise chain so state is only set in callbacks (no synchronous setState in the effect).
@@ -98,29 +97,7 @@ export function CarDetailModal({
 
   const activeContract = car?.active_contract;
 
-  const handleDownloadContractExcel = async () => {
-    if (!activeContract) return;
-    try {
-      setDownloadingExcel(true);
-      const cleanPlate = (car?.plate_number || "").replace(/\s+/g, "");
-      const suggestedName = cleanPlate
-        ? `shartnoma_${cleanPlate}_${activeContract.id}.xlsx`
-        : `shartnoma_${activeContract.id}.xlsx`;
-      await downloadSingleContractExcel(activeContract.id, suggestedName);
-    } catch (err: unknown) {
-      notifyError(err, "Excel hisobotini yuklab olishda xatolik yuz berdi.");
-    } finally {
-      setDownloadingExcel(false);
-    }
-  };
-
-  // Compute status info based on contract status and payment overdue
-  const payments = activeContract?.payments ?? [];
-  const isOverdue = payments.some((p) => isOpen(p) && daysUntil(p.due_date) < 0);
-
-  // The sums above the schedule
-  const paidSum = sumMoney(payments.map((p) => p.paid_amount));
-  const expectedSum = sumMoney(payments.map((p) => p.expected_amount));
+  const isOverdue = Boolean(activeContract?.payments.some((p) => isOpen(p) && daysUntil(p.due_date) < 0));
 
   const statusInfo = car
     ? getContractStatusInfo(
@@ -221,61 +198,10 @@ export function CarDetailModal({
               }
             />
             <ContractRenter contract={activeContract} inviteLink={inviteLink} onChanged={reloadAll} />
-            <section className="mt-5">
-              <h3 className="mb-2.5 font-semibold">To&apos;lovlar jadvali</h3>
-              <div className="on-soft rounded-control bg-soft p-3.5">
-                <div className="mb-2.5 flex justify-between gap-3">
-                  <p>
-                    <span className="block text-[13px] text-mute">To&apos;langan</span>
-                    <b className="num text-[19px] text-paid">{formatUSD(paidSum)}</b>
-                  </p>
-                  <p className="text-right">
-                    <span className="block text-[13px] text-mute">Qoldiq</span>
-                    <b className="num text-[19px]">{formatUSD(sumMoney(payments.map((p) => p.remaining_amount)))}</b>
-                  </p>
-                </div>
-                <Meter part={paidSum / (expectedSum || 1)} />
-                <div className="mt-3 border-t border-line">
-                  <PaymentSchedule payments={activeContract.payments} />
-                </div>
-              </div>
-              {activeContract.payments.some(isOpen) && (
-                <p className="mt-2 text-sm text-mute">Oylar navbati bilan to&apos;lanadi.</p>
-              )}
-            </section>
+            <ScheduleSection payments={activeContract.payments} />
             <PaymentHistory history={activeContract.payment_history ?? []} />
 
-            <section className="mt-5">
-              <h3 className="mb-2.5 font-semibold">Shartnoma shartlari</h3>
-              <div className="rounded-control bg-soft p-3.5">
-                <Facts>
-                  {activeContract.invite_code && <Fact label="Shartnoma raqami">{activeContract.invite_code}</Fact>}
-                  <Fact label="Boshlangan sana">{formatDate(activeContract.start_date)}</Fact>
-                  <Fact label="Muddati">{activeContract.months_count} oy</Fact>
-                  <Fact label="To'lov kuni">har oyning {activeContract.payment_day}-kuni</Fact>
-                  <Fact label="Mashina narxi">{formatUSD(activeContract.car_price)}</Fact>
-                  <Fact label="Boshlang'ich to'lov" tone="paid">
-                    {formatUSD(activeContract.initial_payment)}
-                  </Fact>
-                  <Fact label="Qolgan qarz asosi">{formatUSD(activeContract.principal_amount)}</Fact>
-                  <Fact label="Yillik ustama">{formatPercent(activeContract.annual_percent)}%</Fact>
-                  <Fact label="Jami summa">{formatUSD(activeContract.total_amount)}</Fact>
-                  <Fact label="Oylik to'lov" strong>
-                    {formatUSD(activeContract.monthly_amount)}
-                  </Fact>
-                </Facts>
-              </div>
-              <Button
-                size="l"
-                wide
-                icon={FileSpreadsheet}
-                className="mt-2"
-                state={downloadingExcel ? "busy" : undefined}
-                onClick={handleDownloadContractExcel}
-              >
-                Excel yuklab olish
-              </Button>
-            </section>
+            <ContractTerms contract={activeContract} />
           </div>
         )}
 

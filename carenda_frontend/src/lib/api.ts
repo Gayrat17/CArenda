@@ -22,6 +22,7 @@ import {
   OverduePaymentItem,
   Payment,
   RecordPaymentPayload,
+  TenantRequest,
 } from "@/types/fleet";
 
 declare global {
@@ -502,6 +503,11 @@ export async function updateCar(
   });
 }
 
+/** Only a car that never had a contract. */
+export async function deleteCar(carId: number): Promise<void> {
+  await apiFetch(`/cars/${carId}/`, { method: "DELETE" });
+}
+
 // Drivers
 export async function getDrivers(options?: { forceRefresh?: boolean }): Promise<Driver[]> {
   return apiFetch<Driver[]>("/drivers/", options);
@@ -533,6 +539,19 @@ export async function unlinkDriverTelegram(
     `/drivers/${driverId}/unlink-telegram/`,
     { method: "POST", forceRefresh: true }
   );
+}
+
+/** Only a renter without a contract and without a Telegram link. */
+export async function deleteDriver(driverId: number): Promise<void> {
+  await apiFetch(`/drivers/${driverId}/`, { method: "DELETE" });
+}
+
+export async function getTenantRequests(): Promise<TenantRequest[]> {
+  return apiFetch<TenantRequest[]>("/invite/requests/", { forceRefresh: true });
+}
+
+export async function decideTenantRequest(requestId: number, approve: boolean): Promise<void> {
+  await apiFetch(`/invite/requests/${requestId}/`, { method: "POST", body: JSON.stringify({ approve }) });
 }
 
 // Contracts & Calculations
@@ -591,6 +610,14 @@ export async function recordPayment(
   });
   clearApiCache();
   return result;
+}
+
+/** Takes back the last payment; `paymentId` is the id of its row in `payment_history`. */
+export async function cancelPayment(contractId: number, paymentId: number): Promise<void> {
+  await apiFetch(`/contracts/${contractId}/cancel-payment/`, {
+    method: "POST",
+    body: JSON.stringify({ payment_id: paymentId }),
+  });
 }
 
 /** Saves the promised date alone, without money. */

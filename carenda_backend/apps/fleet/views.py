@@ -58,11 +58,13 @@ from apps.fleet.services import (
     close_contract_service,
     create_car_service,
     create_contract_service,
+    delete_driver_service,
     invalidate_tenant_cache,
     postpone_contract_payments_service,
     record_payment_service,
     set_promised_date_service,
     unlink_driver_telegram_service,
+    update_driver_service,
 )
 from apps.users.models import ArendatorTenant, User, UserSetting
 from apps.users.serializers import UserMeSerializer
@@ -518,7 +520,7 @@ class CarListCreateAPIView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        serializer = CarCreateUpdateSerializer(data=request.data)
+        serializer = CarCreateUpdateSerializer(data=request.data, context={"owner": owner})
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -564,26 +566,11 @@ class CarDetailAPIView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
         car = self.get_object(request, pk)
-        serializer = CarCreateUpdateSerializer(car, data=request.data, partial=True)
+        serializer = CarCreateUpdateSerializer(
+            car, data=request.data, partial=True, context={"owner": owner}
+        )
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-        new_status = serializer.validated_data.get("status")
-        if (
-            new_status
-            and new_status != car.status
-            and car.status == Car.Status.RENTED
-            and car.contracts.filter(is_active=True).exists()
-        ):
-            return Response(
-                {"detail": "Faol shartnomasi bor mashina holatini o'zgartirib bo'lmaydi."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if "plate_number" in serializer.validated_data:
-            serializer.validated_data["plate_number"] = (
-                serializer.validated_data["plate_number"].strip().upper()
-            )
 
         updated_car = serializer.save()
         invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
@@ -612,7 +599,7 @@ class DriverListCreateAPIView(APIView):
 
     def get(self, request):
         owner = request.user.tenant_owner
-        drivers = owner.drivers.all().order_by("-created_at")
+        drivers = owner.drivers.prefetch_related("contracts__car").order_by("-created_at")
         approved_tenant_ids = set(
             owner.tenant_links.filter(status=ArendatorTenant.Status.APPROVED).values_list(
                 "tenant_id", flat=True
@@ -654,10 +641,18 @@ class DriverDetailAPIView(APIView):
         serializer = DriverSerializer(driver, data=request.data, partial=True)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        updated_driver = serializer.save()
-        owner = request.user.tenant_owner
-        invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
+        updated_driver = update_driver_service(
+            owner=request.user.tenant_owner, driver=driver, **serializer.validated_data
+        )
         return Response(DriverSerializer(updated_driver).data)
+
+    def delete(self, request, pk):
+        driver = self.get_object(request, pk)
+        try:
+            delete_driver_service(owner=request.user.tenant_owner, driver=driver)
+        except DjangoValidationError as e:
+            return Response({"detail": e.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class DriverUnlinkTelegramAPIView(APIView):

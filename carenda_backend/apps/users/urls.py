@@ -20,6 +20,8 @@ from apps.users.views import (
     SuperadminTriggerNotificationsAPIView,
     SwitchRoleAPIView,
     TelegramAuthAPIView,
+    TenantRequestDecisionAPIView,
+    TenantRequestsAPIView,
 )
 
 urlpatterns = [
@@ -35,6 +37,12 @@ urlpatterns = [
     ),
     path("invite/qr/", InviteQrAPIView.as_view(), name="invite-qr"),
     path("invite/share/", InviteShareAPIView.as_view(), name="invite-share"),
+    path("invite/requests/", TenantRequestsAPIView.as_view(), name="invite-requests"),
+    path(
+        "invite/requests/<int:pk>/",
+        TenantRequestDecisionAPIView.as_view(),
+        name="invite-request-decision",
+    ),
     path(
         "subscriptions/settings/", PaymentSettingsAPIView.as_view(), name="subscription-settings"
     ),

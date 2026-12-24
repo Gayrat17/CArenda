@@ -73,12 +73,31 @@ UZBEK_PLATE_REGEX = UZBEK_CAR_NUMBER_REGEX
 class DriverSerializer(serializers.ModelSerializer):
     # A contract can be made only with an approved driver (see create_contract_service).
     is_approved = serializers.SerializerMethodField()
+    telegram_linked = serializers.SerializerMethodField()
+    contracts = serializers.SerializerMethodField()
 
     def get_is_approved(self, obj: Driver) -> bool:
         approved_ids = self.context.get("approved_tenant_ids")  # set by the list view
         if approved_ids is not None:
             return obj.user_id in approved_ids
         return ArendatorTenant.is_approved(obj.owner_id, obj.user_id)
+
+    def get_telegram_linked(self, obj: Driver) -> bool:
+        return obj.user_id is not None
+
+    def get_contracts(self, obj: Driver) -> list[dict]:
+        """Running ones first, then the newest."""
+        contracts = sorted(obj.contracts.all(), key=lambda c: (c.is_active, c.pk), reverse=True)
+        return [
+            {
+                "id": c.id,
+                "is_active": c.is_active,
+                "car_id": c.car_id,
+                "car_name": c.car.name,
+                "plate_number": c.car.plate_number,
+            }
+            for c in contracts
+        ]
 
     class Meta:
         model = Driver
@@ -90,6 +109,8 @@ class DriverSerializer(serializers.ModelSerializer):
             "passport_info",
             "notes",
             "is_approved",
+            "telegram_linked",
+            "contracts",
             "created_at",
         ]
         read_only_fields = ["id", "created_at"]
@@ -327,11 +348,27 @@ class CarCreateUpdateSerializer(serializers.ModelSerializer):
             "notes": {"required": False, "allow_blank": True},
         }
 
-    def validate_car_number(self, value):
-        return validate_car_number(value)
-
     def validate_plate_number(self, value):
-        return validate_car_number(value)
+        plate = validate_car_number(value)
+        same = Car.objects.filter(owner=self.context["owner"], plate_number=plate)
+        if self.instance:
+            same = same.exclude(pk=self.instance.pk)
+        if same.exists():
+            raise serializers.ValidationError("Bu davlat raqamli mashina ro'yxatda bor.")
+        return plate
+
+    def validate_status(self, value):
+        """Only a contract makes a car rented, and only closing it makes the car free again."""
+        car = self.instance
+        if (
+            car
+            and value != car.status
+            and (value == Car.Status.RENTED or car.contracts.filter(is_active=True).exists())
+        ):
+            raise serializers.ValidationError(
+                "«Ijarada» holatini faqat shartnoma tuzish yoki yopish o'zgartiradi."
+            )
+        return value
 
 
 class CalculateContractSerializer(serializers.Serializer):

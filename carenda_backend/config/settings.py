@@ -222,7 +222,7 @@ else:
         }
     }
     CELERY_BROKER_URL = "memory://"
-    CELERY_RESULT_BACKEND = "cache+locmem://"
+    CELERY_RESULT_BACKEND = "cache+memory://"
     CELERY_TASK_ALWAYS_EAGER = True
     CELERY_TASK_EAGER_PROPAGATES = True
     DJANGO_REDIS_IGNORE_EXCEPTIONS = True
