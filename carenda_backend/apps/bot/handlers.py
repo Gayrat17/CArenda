@@ -73,20 +73,6 @@ HOW_TO_CONNECT_TEXT = (
 PENDING_REQUESTS_SHOWN = 10
 
 
-def get_role_selection_keyboard() -> ReplyKeyboardMarkup:
-    """Reply keyboard for role selection."""
-    return ReplyKeyboardMarkup(
-        keyboard=[
-            [
-                KeyboardButton(text="🚗 Men Arendatorman"),
-                KeyboardButton(text="👤 Men Foydalanuvchiman (Ijarachi)"),
-            ]
-        ],
-        resize_keyboard=True,
-        one_time_keyboard=True,
-    )
-
-
 def is_own_contact(message) -> bool:
     """True only for the sender's own contact, as sent by the "share my phone" button.
 
@@ -138,21 +124,6 @@ def get_webapp_kb(url: str | None = None) -> InlineKeyboardMarkup:
 
 
 get_miniapp_inline_keyboard = get_webapp_kb
-
-
-def get_main_reply_keyboard() -> ReplyKeyboardMarkup:
-    return ReplyKeyboardMarkup(
-        keyboard=[
-            [
-                KeyboardButton(text="🚨 Qarzdorlar ro'yxati"),
-                KeyboardButton(text="📥 Excel hisobot"),
-            ],
-            [
-                KeyboardButton(text="📊 Mening obunam"),
-            ],
-        ],
-        resize_keyboard=True,
-    )
 
 
 def get_client_miniapp_inline_keyboard() -> InlineKeyboardMarkup:

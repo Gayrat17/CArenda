@@ -6,9 +6,7 @@ from apps.bot.handlers import (
     RegistrationStates,
     get_client_miniapp_inline_keyboard,
     get_contact_request_keyboard,
-    get_main_reply_keyboard,
     get_miniapp_inline_keyboard,
-    get_role_selection_keyboard,
     handle_choose_owner,
     handle_choose_user,
     handle_contact,
@@ -348,14 +346,8 @@ class BotDualOnboardingTests(TestCase):
         )
 
     def test_keyboards_structure(self):
-        role_kb = get_role_selection_keyboard()
-        self.assertEqual(len(role_kb.keyboard[0]), 2)
-
         contact_kb = get_contact_request_keyboard()
         self.assertTrue(contact_kb.keyboard[0][0].request_contact)
-
-        main_kb = get_main_reply_keyboard()
-        self.assertEqual(len(main_kb.keyboard), 2)
 
         miniapp_kb = get_miniapp_inline_keyboard()
         self.assertIn("Carenda", miniapp_kb.inline_keyboard[0][0].text)

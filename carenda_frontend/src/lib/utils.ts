@@ -267,13 +267,6 @@ export function getUzbekPlateInfo(plate: string | null | undefined): UzbekPlateI
 }
 
 /**
- * Validates if the plate number matches Uzbekistan vehicle formats and has valid region code.
- */
-export function isValidPlateNumber(plate: string | null | undefined): boolean {
-  return getUzbekPlateInfo(plate).isValid;
-}
-
-/**
  * Formats Uzbekistan mobile phone number as: +998 (XX) XXX-XX-XX
  * Prefix +998 cannot be modified or deleted.
  * When allowEmpty is true, returns empty string if no digits are entered.
@@ -389,14 +382,6 @@ export function cleanPhoneForBackend(phone: string | null | undefined): string {
 }
 
 /**
- * Validates if the phone number contains valid operator code and complete 9 national digits.
- */
-export function isValidUzbekPhone(phone: string | null | undefined): boolean {
-  if (!phone) return false;
-  return validateUzbekPhone(phone).isValid;
-}
-
-/**
  * Returns today's date formatted as YYYY-MM-DD in the user's local timezone
  * (avoids UTC timezone shift issues where toISOString returns yesterday's date).
  */
@@ -497,32 +482,6 @@ export function cleanPhoneNumber(phone: string | null | undefined): string {
     return `+${cleaned}`;
   }
   return cleaned;
-}
-
-/**
- * Initiates a phone call natively across standard mobile browsers and Telegram Mini App WebViews.
- */
-export function initiatePhoneCall(phone: string | null | undefined): void {
-  const clean = cleanPhoneNumber(phone);
-  if (!clean || typeof window === "undefined") return;
-
-  const telUri = `tel:${clean}`;
-  try {
-    const a = document.createElement("a");
-    a.href = telUri;
-    a.style.display = "none";
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => {
-      try {
-        document.body.removeChild(a);
-      } catch {
-        // ignore cleanup error
-      }
-    }, 150);
-  } catch {
-    window.location.href = telUri;
-  }
 }
 
 /**

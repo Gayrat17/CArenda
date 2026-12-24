@@ -166,3 +166,33 @@ class RemainingAmountTests(ClosedContractTestCase):
         self.close()
         self.assertEqual(self.contract.closed_at, timezone.now())
         self.assertEqual(sum(p.paid_amount for p in self.contract.payments.all()), Decimal(140))
+
+
+class FrozenAccountTests(ClosedContractTestCase):
+    def test_frozen_account_reads_but_changes_nothing(self):
+        self.owner.is_frozen = True
+        self.owner.save(update_fields=["is_frozen"])
+        api = self.api(self.owner)
+        contract, car = f"contracts/{self.contract.pk}/", f"cars/{self.contract.car_id}/"
+        month = self.contract.payments.get(month_number=2)
+
+        for method, path in (
+            ("patch", car),
+            ("delete", car),
+            ("patch", f"drivers/{self.contract.driver_id}/"),
+            ("patch", contract),
+            ("delete", contract),
+            ("post", f"{contract}close/"),
+            ("post", f"{contract}cancel-payment/"),
+            ("post", f"payments/{month.pk}/pay/"),
+            ("post", f"payments/{month.pk}/postpone/"),
+        ):
+            with self.subTest(f"{method} {path}"):
+                cache.clear()  # the limit of requests per minute
+                response = getattr(api, method)(f"/api/v1/{path}", {}, format="json")
+                self.assertEqual(response.status_code, 403)
+                self.assertIn("administrator bilan bog'laning", response.json()["detail"])
+        for path in (car, contract):
+            self.assertEqual(api.get(f"/api/v1/{path}").status_code, 200)
+        self.contract.refresh_from_db()
+        self.assertTrue(self.contract.is_active)

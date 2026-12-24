@@ -2,9 +2,7 @@ import { notify } from "@/lib/notify";
 import {
   BootstrapResponse,
   CalculateResponse,
-  CarCreatePayload,
   CarDetail,
-  CarListItem,
   CarUpdatePayload,
   CloseContractPayload,
   Contract,
@@ -12,14 +10,12 @@ import {
   ContractSummary,
   ContractTermsPayload,
   CreateContractPayload,
-  DashboardResponse,
   Driver,
   DriverCreatePayload,
   InviteQr,
   MeResponse,
   MeUpdateRequest,
   MonthReport,
-  OverduePaymentItem,
   Payment,
   RecordPaymentPayload,
   TenantRequest,
@@ -463,10 +459,7 @@ export async function sendContractReminder(
   });
 }
 
-// Dashboard
-export async function getDashboard(options?: { forceRefresh?: boolean }): Promise<DashboardResponse> {
-  return apiFetch<DashboardResponse>("/dashboard/", options);
-}
+// Reports
 
 /** The current month when none is given. */
 export async function getMonthReport(month?: string): Promise<MonthReport> {
@@ -475,22 +468,12 @@ export async function getMonthReport(month?: string): Promise<MonthReport> {
 }
 
 // Fleet / Cars
-export async function getCars(options?: { forceRefresh?: boolean }): Promise<CarListItem[]> {
-  return apiFetch<CarListItem[]>("/cars/", options);
-}
 
 export async function getCarDetail(
   carId: number,
   options?: { forceRefresh?: boolean }
 ): Promise<CarDetail> {
   return apiFetch<CarDetail>(`/cars/${carId}/`, options);
-}
-
-export async function createCar(payload: CarCreatePayload): Promise<CarDetail> {
-  return apiFetch<CarDetail>("/cars/", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
 }
 
 export async function updateCar(
@@ -511,15 +494,6 @@ export async function deleteCar(carId: number): Promise<void> {
 // Drivers
 export async function getDrivers(options?: { forceRefresh?: boolean }): Promise<Driver[]> {
   return apiFetch<Driver[]>("/drivers/", options);
-}
-
-export async function createDriver(
-  payload: DriverCreatePayload
-): Promise<Driver> {
-  return apiFetch<Driver>("/drivers/", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
 }
 
 export async function updateDriver(
@@ -606,9 +580,6 @@ export async function closeContract(
 }
 
 // Payments
-export async function getOverduePayments(): Promise<OverduePaymentItem[]> {
-  return apiFetch<OverduePaymentItem[]>("/payments/overdue/");
-}
 
 export async function recordPayment(
   paymentId: number,
@@ -709,12 +680,7 @@ export function downloadSingleContractExcel(contractId: number, filename?: strin
   );
 }
 
-// User (Driver) Schedule API
-export async function getUserSchedule(options?: { forceRefresh?: boolean }): Promise<import("@/types/fleet").UserScheduleContract[]> {
-  return apiFetch<import("@/types/fleet").UserScheduleContract[]>("/my-schedule/", options);
-}
-
-export const getClientContracts = getUserSchedule;
+// The renter's own contracts
 
 export async function getClientDashboard(options?: { forceRefresh?: boolean }): Promise<import("@/types/fleet").ClientDashboardResponse> {
   return apiFetch<import("@/types/fleet").ClientDashboardResponse>("/client/dashboard/", options);
@@ -730,22 +696,6 @@ export function downloadClientContractExcel(contractId: number, filename?: strin
 // Subscription & Payment Settings APIs
 export async function getSubscriptionSettings(options?: { forceRefresh?: boolean }): Promise<import("@/types/subscription").SubscriptionSettings> {
   return apiFetch<import("@/types/subscription").SubscriptionSettings>("/subscriptions/settings/", options);
-}
-
-export async function getPaymentSettings(options?: { forceRefresh?: boolean }): Promise<import("@/types/subscription").PaymentSettings> {
-  return apiFetch<import("@/types/subscription").PaymentSettings>("/subscriptions/payment-settings/", options);
-}
-
-export async function updatePaymentSettings(
-  data: FormData | Record<string, unknown>
-): Promise<import("@/types/subscription").PaymentSettings> {
-  const isFormData = data instanceof FormData;
-  const result = await apiFetch<import("@/types/subscription").PaymentSettings>("/subscriptions/payment-settings/", {
-    method: "PATCH",
-    body: isFormData ? data : JSON.stringify(data),
-  });
-  clearApiCache();
-  return result;
 }
 
 export async function createSubscriptionRequest(payload: {
@@ -767,8 +717,6 @@ export async function createSubscriptionRequest(payload: {
 export async function getMySubscriptionStatus(options?: { forceRefresh?: boolean }): Promise<import("@/types/subscription").SubscriptionStatusResponse> {
   return apiFetch<import("@/types/subscription").SubscriptionStatusResponse>("/subscriptions/status/", options);
 }
-
-export const getSubscriptionStatus = getMySubscriptionStatus;
 
 // Auth & Onboarding APIs
 export async function completeOnboarding(
@@ -881,5 +829,4 @@ export async function triggerNotifications(): Promise<
     { method: "POST" }
   );
 }
-
 

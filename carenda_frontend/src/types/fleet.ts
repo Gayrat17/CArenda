@@ -119,7 +119,6 @@ export interface ClientDashboardResponse {
 }
 
 export type UserScheduleContract = ClientContract;
-export type UserScheduleItem = ClientPaymentScheduleItem;
 
 export type MeResponse = User;
 
@@ -134,12 +133,6 @@ export interface MeUpdateRequest {
   full_name?: string;
   phone?: string;
   default_annual_percent?: string | number;
-}
-
-export interface UserSetting {
-  id: number;
-  owner: number;
-  default_annual_percent: string;
 }
 
 export type CarStatus = "available" | "rented" | "maintenance";
@@ -170,14 +163,6 @@ export interface CarListItem extends Car {
 export interface CarDetail extends Car {
   active_contract: Contract | null;
   past_contracts: ContractSummary[];
-}
-
-export interface CarCreatePayload {
-  name: string;
-  plate_number: string;
-  year?: number | null;
-  notes?: string;
-  default_price?: string | number;
 }
 
 export interface CarUpdatePayload {

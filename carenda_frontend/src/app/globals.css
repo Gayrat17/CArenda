@@ -275,27 +275,6 @@ html {
   animation: toast-out 0.26s cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
-/*
- * Kirish animatsiyalari (`animate-in fade-in zoom-in-95 slide-in-from-bottom`).
- * Komponentlar tw-animate-css sintaksisidan foydalanadi, lekin plagin o'rnatilmagan —
- * shuning uchun ishlatiladigan klasslarning o'zi shu yerda. Davomiylik Tailwind'ning
- * `duration-*` klassidan (--tw-duration) olinadi.
- */
-@keyframes carenda-enter {
-  from {
-    opacity: var(--tw-enter-opacity, 1);
-    transform: translate3d(0, var(--tw-enter-translate-y, 0), 0)
-      scale3d(var(--tw-enter-scale, 1), var(--tw-enter-scale, 1), 1);
-  }
-}
-.animate-in {
-  animation: carenda-enter var(--tw-duration, 150ms) cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-.fade-in { --tw-enter-opacity: 0; }
-.zoom-in-95 { --tw-enter-scale: 0.95; }
-.slide-in-from-bottom { --tw-enter-translate-y: 100%; }
-.slide-in-from-bottom-6 { --tw-enter-translate-y: 1.5rem; }
-
 /* "Reduce motion" on the phone: everything still happens, only at once */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
