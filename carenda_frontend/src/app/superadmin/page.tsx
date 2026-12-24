@@ -1,421 +1,289 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
-import Link from "next/link";
+import React, { useCallback, useEffect, useState } from "react";
+import { BellRing, CheckCircle2, Phone } from "lucide-react";
 import {
-  Users,
-  CheckCircle2,
-  Clock,
-  Snowflake,
-  Car,
-  FileText,
-  UserCheck,
-  CreditCard,
-  RefreshCw,
-  ArrowRight,
-  Check,
-  X,
-  Loader2,
-  BellRing,
-} from "lucide-react";
-import {
+  ApiError,
+  approveSuperadminRequest,
   getSuperadminArendators,
   getSuperadminRequests,
-  approveSuperadminRequest,
   rejectSuperadminRequest,
   triggerNotifications,
 } from "@/lib/api";
-import { SuperadminKpi, SubscriptionRequest } from "@/types/subscription";
-import { formatDateTime, formatSum, formatUzbekPhone } from "@/lib/utils";
+import { notify } from "@/lib/notify";
+import { useAction } from "@/lib/useAction";
+import { useRefreshOnReturn } from "@/lib/useRefreshOnReturn";
+import { cleanPhoneNumber, formatDateTime, formatSum, showPhone } from "@/lib/utils";
+import { SubscriptionRequest, SuperadminKpi } from "@/types/subscription";
+import { Button, buttonClass } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { ConfirmSheet } from "@/components/ui/ConfirmSheet";
+import { Fact, Facts } from "@/components/ui/Facts";
+import { Field, Textarea } from "@/components/ui/Field";
+import { LoadError } from "@/components/ui/LoadError";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Presence } from "@/components/ui/Presence";
+import { RefreshButton } from "@/components/ui/RefreshButton";
+import { Loading, Skeleton } from "@/components/ui/Skeleton";
+import { StaleNotice } from "@/components/ui/StaleNotice";
 
-export default function SuperadminDashboardPage() {
-  const [kpi, setKpi] = useState<SuperadminKpi>({
-    total: 0,
-    standard: 0,
-    free: 0,
-    expired: 0,
-    frozen: 0,
-    pending_requests: 0,
-    total_cars: 0,
-    total_contracts: 0,
-    active_contracts: 0,
-    total_drivers: 0,
-  });
-  const [pendingRequests, setPendingRequests] = useState<SubscriptionRequest[]>([]);
-  const [loading, setLoading] = useState(true);
+type OpenWindow = { type: "approve" | "reject"; request: SubscriptionRequest } | { type: "remind" };
+
+const requesterName = (request: SubscriptionRequest) =>
+  request.user_name || request.user_username || "Arendator";
+
+const requestText = (request: SubscriptionRequest) =>
+  `${requesterName(request)}: ${formatSum(request.amount)} so'm.`;
+
+function RequestCard({ request, onApprove, onReject }: {
+  request: SubscriptionRequest;
+  onApprove: () => void;
+  onReject: () => void;
+}) {
+  return (
+    <Card className="p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-[17px] leading-tight font-bold break-words capitalize">{requesterName(request)}</h3>
+          <p className="num mt-0.5 text-sm text-mute">
+            {request.user_phone ? showPhone(request.user_phone) : "Telefon raqami yo'q"}
+          </p>
+        </div>
+        {request.user_phone && (
+          <a
+            href={`tel:${cleanPhoneNumber(request.user_phone)}`}
+            aria-label={`${requesterName(request)}: qo'ng'iroq qilish`}
+            className={buttonClass({ look: "second", square: true })}
+          >
+            <Phone className="size-5" aria-hidden="true" />
+          </a>
+        )}
+      </div>
+      <p className="num mt-2 text-[25px] leading-tight font-bold tracking-[-.02em]">{formatSum(request.amount)} so&apos;m</p>
+      <p className="num mt-0.5 text-sm text-mute">Standart, 30 kun · {formatDateTime(request.created_at)}</p>
+      {request.note && (
+        <p className="mt-2.5 rounded-control bg-soft px-3.5 py-2.5 text-sm leading-snug break-words">{request.note}</p>
+      )}
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <Button onClick={onReject}>Rad etish</Button>
+        <Button look="main" onClick={onApprove}>
+          Tasdiqlash
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/** Yes or no to a payment that an arendator has reported. */
+function ReviewWindow({ type, request, onReviewed, onClose }: {
+  type: "approve" | "reject";
+  request: SubscriptionRequest;
+  /** The list on the page is out of date now. */
+  onReviewed: () => void;
+  onClose: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  const { run, busy, error, setError } = useAction<"review">();
+  const isApproval = type === "approve";
+
+  const handleConfirm = () =>
+    void run("review", {
+      request: () =>
+        isApproval ? approveSuperadminRequest(request.id) : rejectSuperadminRequest(request.id, reason.trim()),
+      onDone: () => {
+        notify(isApproval ? "To'lov tasdiqlandi" : "So'rov rad etildi", "success", requesterName(request));
+        onReviewed();
+        onClose();
+      },
+      fallback: "",
+      onError: (err) => {
+        setError(err instanceof Error && err.message ? err.message : "Bajarilmadi. Qayta urinib ko'ring.");
+        // 400: e.g. another admin has already reviewed the request
+        if (err instanceof ApiError && err.status === 400) onReviewed();
+      },
+    });
+
+  return (
+    <ConfirmSheet
+      title={isApproval ? "To'lovni tasdiqlaysizmi?" : "So'rovni rad etasizmi?"}
+      text={
+        isApproval
+          ? `${requestText(request)} Standart tarif 30 kunga yoqiladi va arendatorga xabar boradi.`
+          : `${requestText(request)} Arendatorga bot orqali xabar boradi.`
+      }
+      confirmLabel={isApproval ? "Tasdiqlash" : "Rad etish"}
+      look={isApproval ? "main" : "danger"}
+      busy={busy}
+      error={error}
+      onConfirm={handleConfirm}
+      onClose={onClose}
+    >
+      {!isApproval && (
+        <Field label="Sabab (ixtiyoriy)" hint="Sabab arendatorga yuboriladigan xabarga qo'shiladi.">
+          <Textarea
+            rows={3}
+            maxLength={200}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Masalan: to'lov kelib tushmagan"
+          />
+        </Field>
+      )}
+    </ConfirmSheet>
+  );
+}
+
+/** The daily reminders, sent now. */
+function RemindersWindow({ onClose }: { onClose: () => void }) {
+  const { run, busy, error } = useAction<"remind">();
+  return (
+    <ConfirmSheet
+      title="Eslatmalar yuborilsinmi?"
+      text="To'lov muddati kelgan yoki o'tgan arendator va ijarachilarga bot orqali xabar boradi. Bugun xabar olganlarga qayta yuborilmaydi."
+      confirmLabel="Yuborish"
+      busy={busy}
+      error={error}
+      onConfirm={() =>
+        void run("remind", {
+          request: triggerNotifications,
+          onDone: ({ arendator_alerts_sent: arendators, ijarachi_alerts_sent: renters }) => {
+            if (arendators + renters > 0)
+              notify("Eslatmalar yuborildi", "success", `Arendatorlarga ${arendators} ta, ijarachilarga ${renters} ta`);
+            else notify("Yangi xabar yuborilmadi", "info", "Bugungi eslatmalar ketgan yoki yuboriladigan to'lov yo'q.");
+            onClose();
+          },
+          fallback: "Eslatmalarni yuborib bo'lmadi. Qayta urinib ko'ring.",
+        })
+      }
+      onClose={onClose}
+    />
+  );
+}
+
+export default function SuperadminHomePage() {
+  // null until the first successful load: zeros would look like real figures.
+  const [kpi, setKpi] = useState<SuperadminKpi | null>(null);
+  const [requests, setRequests] = useState<SubscriptionRequest[]>([]);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [actionBusyId, setActionBusyId] = useState<number | null>(null);
-  const [triggeringNotifs, setTriggeringNotifs] = useState(false);
-  const [toast, setToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [openWindow, setOpenWindow] = useState<OpenWindow | null>(null);
 
-  const showToast = (type: "success" | "error", message: string) => {
-    setToast({ type, message });
-    setTimeout(() => setToast(null), 4000);
-  };
-
-  // Promise chain (not async/await) so every setState runs in a callback; the initial
-  // load relies on loading=true from useState, refreshDashboard() sets `refreshing`.
-  const loadDashboardData = useCallback(
-    (isRefresh = false) =>
-      Promise.all([
-        getSuperadminArendators({ forceRefresh: isRefresh }),
-        getSuperadminRequests("pending"),
-      ])
-        .then(([arenRes, reqs]) => {
-          if (arenRes?.kpi) setKpi(arenRes.kpi);
-          setPendingRequests(reqs || []);
+  // Promise chain (not async/await) so every setState runs in a callback.
+  const load = useCallback(
+    () =>
+      void Promise.all([getSuperadminArendators({ forceRefresh: true }), getSuperadminRequests("pending")])
+        .then(([lessors, pending]) => {
+          if (!lessors?.kpi || !pending) throw new Error("Server bo'sh javob qaytardi.");
+          setKpi(lessors.kpi);
+          setRequests(pending);
+          setLoadError(null);
         })
-        .catch(() => {
-          showToast("error", "Ma'lumotlarni yuklashda xatolik yuz berdi.");
-        })
-        .finally(() => {
-          setLoading(false);
-          setRefreshing(false);
-        }),
+        .catch(setLoadError)
+        .finally(() => setRefreshing(false)),
     []
   );
 
-  useEffect(() => {
-    loadDashboardData();
-  }, [loadDashboardData]);
+  useEffect(load, [load]);
+  // A request may have come while the app was in the background
+  useRefreshOnReturn(load);
 
-  const refreshDashboard = () => {
+  const refresh = () => {
     setRefreshing(true);
-    loadDashboardData(true);
+    load();
   };
-
-  // Handle Approve
-  const handleApprove = async (id: number) => {
-    try {
-      setActionBusyId(id);
-      await approveSuperadminRequest(id);
-      showToast("success", "Obuna so'rovi muvaffaqiyatli tasdiqlandi!");
-      refreshDashboard();
-    } catch (err: unknown) {
-      showToast("error", err instanceof Error ? err.message : "Tasdiqlashda xatolik yuz berdi.");
-    } finally {
-      setActionBusyId(null);
-    }
-  };
-
-  // Handle Reject
-  const handleReject = async (id: number) => {
-    const reason = prompt("Rad etish sababini kiriting (ixtiyoriy):") || "";
-    try {
-      setActionBusyId(id);
-      await rejectSuperadminRequest(id, reason);
-      showToast("success", "Obuna so'rovi rad etildi.");
-      refreshDashboard();
-    } catch (err: unknown) {
-      showToast("error", err instanceof Error ? err.message : "Rad etishda xatolik yuz berdi.");
-    } finally {
-      setActionBusyId(null);
-    }
-  };
-
-  // Trigger Notifications
-  const handleTriggerNotifications = async () => {
-    try {
-      setTriggeringNotifs(true);
-      const res = await triggerNotifications();
-      showToast("success", res.detail || "Bildirishnomalar muvaffaqiyatli yuborildi!");
-    } catch {
-      showToast("error", "Bildirishnomalarni yuborishda xatolik yuz berdi.");
-    } finally {
-      setTriggeringNotifs(false);
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="space-y-4 animate-pulse">
-        <div className="h-8 w-48 bg-slate-800 rounded-xl" />
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-24 bg-slate-900 rounded-2xl border border-slate-800" />
-          ))}
-        </div>
-      </div>
-    );
-  }
 
   return (
-    <div className="space-y-6">
-      {/* Toast Alert */}
-      {toast && (
-        <div
-          className={`p-3.5 rounded-2xl text-xs font-bold flex items-center justify-between border shadow-lg animate-in fade-in duration-200 ${
-            toast.type === "success"
-              ? "bg-emerald-950/90 text-emerald-300 border-emerald-800"
-              : "bg-rose-950/90 text-rose-300 border-rose-800"
-          }`}
-        >
-          <span>{toast.message}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            className="text-xs opacity-70 hover:opacity-100 ml-2 cursor-pointer"
-          >
-            ✕
-          </button>
+    <>
+      <PageHeader
+        title="Asosiy"
+        subtitle="Superadmin paneli"
+        action={<RefreshButton busy={refreshing} onClick={refresh} />}
+      />
+
+      {!kpi ? (
+        loadError !== null ? (
+          <LoadError error={loadError} onRetry={refresh} busy={refreshing} />
+        ) : (
+          <Loading>
+            <Skeleton className="h-48" />
+            <Skeleton className="h-64" />
+            <Skeleton className="h-40" />
+          </Loading>
+        )
+      ) : (
+        <div className="space-y-5">
+          {loadError !== null && <StaleNotice error={loadError} onRetry={refresh} busy={refreshing} />}
+
+          <section>
+            <h2 className="mb-2.5 px-0.5 text-[17px] font-bold">
+              To&apos;lov so&apos;rovlari{requests.length > 0 && <span className="num text-mute"> {requests.length}</span>}
+            </h2>
+            {requests.length === 0 ? (
+              <Card className="flex items-center gap-3 p-4">
+                <CheckCircle2 className="size-6 shrink-0 text-paid" aria-hidden="true" />
+                <p className="text-[15px] leading-snug">Barcha so&apos;rovlar ko&apos;rib chiqilgan</p>
+              </Card>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {requests.map((request) => (
+                  <RequestCard
+                    key={request.id}
+                    request={request}
+                    onApprove={() => setOpenWindow({ type: "approve", request })}
+                    onReject={() => setOpenWindow({ type: "reject", request })}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section>
+            <h2 className="mb-2.5 px-0.5 text-[17px] font-bold">Umumiy holat</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Card className="p-4">
+                <p className="text-sm text-mute">Arendatorlar</p>
+                <p className="num mb-3 text-[34px] leading-[1.15] font-bold tracking-[-.02em]">{kpi.total}</p>
+                <Facts className="border-t border-line pt-3">
+                  <Fact label="Standart">{kpi.standard}</Fact>
+                  <Fact label="Free">{kpi.free}</Fact>
+                  <Fact label="Muddati tugagan">{kpi.expired}</Fact>
+                  <Fact label="Muzlatilgan">{kpi.frozen}</Fact>
+                </Facts>
+              </Card>
+              <Card className="p-4">
+                <p className="text-sm text-mute">Faol shartnomalar</p>
+                <p className="num mb-3 text-[34px] leading-[1.15] font-bold tracking-[-.02em]">
+                  {kpi.active_contracts ?? 0}
+                </p>
+                <Facts className="border-t border-line pt-3">
+                  <Fact label="Jami shartnomalar">{kpi.total_contracts ?? 0}</Fact>
+                  <Fact label="Mashinalar">{kpi.total_cars ?? 0}</Fact>
+                  <Fact label="Ijarachilar">{kpi.total_drivers ?? 0}</Fact>
+                </Facts>
+              </Card>
+            </div>
+          </section>
+
+          <Card className="p-4">
+            <h2 className="font-semibold">To&apos;lov eslatmalari</h2>
+            <p className="mt-0.5 text-sm leading-snug text-mute">
+              Har kuni soat 09:00 da o&apos;zi yuboriladi. Kerak bo&apos;lsa, hozir ham yuborishingiz mumkin.
+            </p>
+            <Button icon={BellRing} wide onClick={() => setOpenWindow({ type: "remind" })} className="mt-3">
+              Eslatmalarni yuborish
+            </Button>
+          </Card>
         </div>
       )}
 
-      {/* Header bar */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-black text-white">Platforma Umumiy Statistikasi</h1>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Carenda platformasining barcha faoliyat ko&apos;rsatkichlari
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => refreshDashboard()}
-            disabled={refreshing}
-            className="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 transition active:scale-95 cursor-pointer disabled:opacity-50"
-            title="Yangilash"
-          >
-            <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin text-amber-400" : ""}`} />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleTriggerNotifications}
-            disabled={triggeringNotifs}
-            className="hidden sm:flex items-center gap-1.5 px-3 py-2 bg-indigo-600/30 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/30 font-bold text-xs rounded-xl transition active:scale-95 cursor-pointer disabled:opacity-50"
-            title="Muddati yaqinlashgan to'lov eslatmalarini Telegram bot orqali yuborish"
-          >
-            <BellRing className={`w-3.5 h-3.5 ${triggeringNotifs ? "animate-bounce text-amber-400" : ""}`} />
-            <span>{triggeringNotifs ? "Yuborilmoqda..." : "Eslatmalarni yuborish"}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Primary KPI Grid (8 Cards) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {/* Total Lessors */}
-        <div className="bg-slate-900/90 border border-slate-800/90 p-4 rounded-2xl space-y-1">
-          <div className="flex items-center justify-between text-slate-400">
-            <span className="text-[12px] font-bold uppercase tracking-wider">Jami Arendatorlar</span>
-            <Users className="w-4 h-4 text-blue-400" />
-          </div>
-          <div className="text-2xl font-black text-white font-mono">{kpi.total}</div>
-          <span className="text-[12px] text-slate-500 block">Ro&apos;yxatdan o&apos;tganlar</span>
-        </div>
-
-        {/* Standard Plans */}
-        <div className="bg-slate-900/90 border border-emerald-900/40 p-4 rounded-2xl space-y-1">
-          <div className="flex items-center justify-between text-emerald-400">
-            <span className="text-[12px] font-bold uppercase tracking-wider">Standart Obunalar</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className="text-2xl font-black text-emerald-400 font-mono">{kpi.standard}</div>
-          <span className="text-[12px] text-emerald-600/80 block">Faol pullik tarifda</span>
-        </div>
-
-        {/* Free Trial */}
-        <div className="bg-slate-900/90 border border-blue-900/40 p-4 rounded-2xl space-y-1">
-          <div className="flex items-center justify-between text-blue-400">
-            <span className="text-[12px] font-bold uppercase tracking-wider">Free (Sinov)</span>
-            <Clock className="w-4 h-4 text-blue-400" />
-          </div>
-          <div className="text-2xl font-black text-blue-400 font-mono">{kpi.free}</div>
-          <span className="text-[12px] text-blue-500/80 block">Bepul sinov davrida</span>
-        </div>
-
-        {/* Expired / Frozen */}
-        <div className="bg-slate-900/90 border border-amber-900/40 p-4 rounded-2xl space-y-1">
-          <div className="flex items-center justify-between text-amber-400">
-            <span className="text-[12px] font-bold uppercase tracking-wider">Muddati tugagan / Muzlatilgan</span>
-            <Snowflake className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="text-2xl font-black text-amber-400 font-mono">
-            {kpi.expired + kpi.frozen}
-          </div>
-          <span className="text-[12px] text-slate-500 block">
-            {kpi.expired} tugagan • {kpi.frozen} muzlatilgan
-          </span>
-        </div>
-
-        {/* Total Cars */}
-        <div className="bg-slate-900/90 border border-slate-800/90 p-4 rounded-2xl space-y-1">
-          <div className="flex items-center justify-between text-slate-400">
-            <span className="text-[12px] font-bold uppercase tracking-wider">Jami Avtomobillar</span>
-            <Car className="w-4 h-4 text-indigo-400" />
-          </div>
-          <div className="text-2xl font-black text-white font-mono">{kpi.total_cars || 0}</div>
-          <span className="text-[12px] text-slate-500 block">Kiritilgan mashinalar</span>
-        </div>
-
-        {/* Total Contracts */}
-        <div className="bg-slate-900/90 border border-slate-800/90 p-4 rounded-2xl space-y-1">
-          <div className="flex items-center justify-between text-slate-400">
-            <span className="text-[12px] font-bold uppercase tracking-wider">Shartnomalar</span>
-            <FileText className="w-4 h-4 text-teal-400" />
-          </div>
-          <div className="text-2xl font-black text-white font-mono">
-            {kpi.active_contracts || 0}
-            <span className="text-xs font-normal text-slate-500 ml-1">/ {kpi.total_contracts || 0}</span>
-          </div>
-          <span className="text-[12px] text-slate-500 block">Faol / Jami</span>
-        </div>
-
-        {/* Total Drivers / Renters */}
-        <div className="bg-slate-900/90 border border-slate-800/90 p-4 rounded-2xl space-y-1">
-          <div className="flex items-center justify-between text-slate-400">
-            <span className="text-[12px] font-bold uppercase tracking-wider">Mijozlar (Haydovchilar)</span>
-            <UserCheck className="w-4 h-4 text-purple-400" />
-          </div>
-          <div className="text-2xl font-black text-white font-mono">{kpi.total_drivers || 0}</div>
-          <span className="text-[12px] text-slate-500 block">Biriktirilgan mijozlar</span>
-        </div>
-
-        {/* Pending Requests */}
-        <div className="bg-slate-900/90 border border-amber-500/40 p-4 rounded-2xl space-y-1">
-          <div className="flex items-center justify-between text-amber-400">
-            <span className="text-[12px] font-bold uppercase tracking-wider">Obuna So&apos;rovlari</span>
-            <CreditCard className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="text-2xl font-black text-amber-400 font-mono">
-            {kpi.pending_requests}
-          </div>
-          <span className="text-[12px] text-amber-500/80 block">Tasdiqlash kutilmoqda</span>
-        </div>
-      </div>
-
-      {/* Quick Action Navigation Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Link
-          href="/superadmin/lessors"
-          className="p-4 bg-gradient-to-r from-blue-950/70 to-slate-900 border border-blue-800/40 hover:border-blue-700/80 rounded-2xl transition flex items-center justify-between group cursor-pointer"
-        >
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-600/20 text-blue-400 flex items-center justify-center">
-              <Users className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-bold text-sm text-white group-hover:text-blue-300 transition">
-                Arendatorlarni Boshqarish
-              </h3>
-              <p className="text-xs text-slate-400">
-                Tarif biriktirish, muddatini uzaytirish, bloklash va monitoring
-              </p>
-            </div>
-          </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-400 group-hover:translate-x-1 transition-transform" />
-        </Link>
-
-        <Link
-          href="/superadmin/settings"
-          className="p-4 bg-gradient-to-r from-indigo-950/70 to-slate-900 border border-indigo-800/40 hover:border-indigo-700/80 rounded-2xl transition flex items-center justify-between group cursor-pointer"
-        >
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-600/20 text-indigo-400 flex items-center justify-center">
-              <CreditCard className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-bold text-sm text-white group-hover:text-indigo-300 transition">
-                Tarif va To&apos;lov Sozlamalari
-              </h3>
-              <p className="text-xs text-slate-400">
-                Standart narxi, Free limitlar (3 mashina, 60 kun) va Paynet havolalari
-              </p>
-            </div>
-          </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-400 group-hover:translate-x-1 transition-transform" />
-        </Link>
-      </div>
-
-      {/* Pending Subscription Requests Section */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div className="flex items-center gap-2">
-            <CreditCard className="w-4 h-4 text-amber-400" />
-            <h2 className="font-bold text-sm text-white">
-              Kutilayotgan Obuna To&apos;lov So&apos;rovlari ({pendingRequests.length})
-            </h2>
-          </div>
-          {pendingRequests.length > 0 && (
-            <span className="px-2 py-0.5 rounded-full text-[12px] font-bold bg-amber-500/20 text-amber-400">
-              Kutilmoqda
-            </span>
-          )}
-        </div>
-
-        {pendingRequests.length === 0 ? (
-          <div className="text-center py-8 text-slate-500 space-y-1">
-            <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-500/50 mb-1" />
-            <p className="text-xs font-medium">Barcha to&apos;lov so&apos;rovlari ko&apos;rib chiqilgan</p>
-            <p className="text-[12px] text-slate-600">
-              Yangi to&apos;lov cheki kelganda ushbu bo&apos;limda ko&apos;rinadi
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {pendingRequests.map((req) => (
-              <div
-                key={req.id}
-                className="p-4 bg-slate-950/60 border border-slate-800/80 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-extrabold text-sm text-white">
-                      {req.user_name}
-                    </span>
-                    <span className="text-[12px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">
-                      Standart Obuna (+30 kun)
-                    </span>
-                    {req.amount && (
-                      <span className="text-xs font-mono font-bold text-emerald-400">
-                        {formatSum(req.amount)} UZS
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3 text-xs text-slate-400">
-                    <span>📞 {req.user_phone ? formatUzbekPhone(req.user_phone, false) : "Raqam yo'q"}</span>
-                    <span>•</span>
-                    <span className="text-[12px] text-slate-500">{formatDateTime(req.created_at)}</span>
-                  </div>
-                  {req.note && (
-                    <p className="text-xs text-slate-400 italic bg-slate-900/60 p-2 rounded-lg mt-1">
-                      &quot;{req.note}&quot;
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0 pt-2 sm:pt-0">
-                  <button
-                    type="button"
-                    disabled={actionBusyId === req.id}
-                    onClick={() => handleReject(req.id)}
-                    className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-400 text-xs font-bold transition active:scale-95 cursor-pointer flex items-center gap-1 disabled:opacity-50"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Rad etish</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={actionBusyId === req.id}
-                    onClick={() => handleApprove(req.id)}
-                    className="py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition active:scale-95 cursor-pointer flex items-center gap-1 disabled:opacity-50 shadow-xs"
-                  >
-                    {actionBusyId === req.id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Check className="w-3.5 h-3.5" />
-                    )}
-                    <span>Tasdiqlash</span>
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
+      <Presence>
+        {openWindow &&
+          (openWindow.type === "remind" ? (
+            <RemindersWindow onClose={() => setOpenWindow(null)} />
+          ) : (
+            <ReviewWindow {...openWindow} onReviewed={load} onClose={() => setOpenWindow(null)} />
+          ))}
+      </Presence>
+    </>
   );
 }

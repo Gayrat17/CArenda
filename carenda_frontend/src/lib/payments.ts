@@ -20,6 +20,18 @@ export interface CheckoutResponse {
   checkout_url: string;
 }
 
+/** What the installment's remaining sum costs in so'm right now. */
+export interface PaymentQuote {
+  usd_amount: string;
+  exchange_rate: string;
+  amount: number;
+}
+
+export interface PaymentOptions {
+  providers: PaymentProvider[];
+  quote: PaymentQuote | null;
+}
+
 export interface MerchantAccount {
   provider: PaymentProvider;
   merchant_id: string;
@@ -45,19 +57,19 @@ export const PROVIDER_LABELS: Record<PaymentProvider, string> = {
   payme: "Payme",
 };
 
-export async function getPaymentProviders(
+export async function getPaymentOptions(
   purpose: "subscription" | "rent",
   installmentId?: number
-): Promise<PaymentProvider[]> {
+): Promise<PaymentOptions> {
   const query =
     purpose === "rent"
       ? `?purpose=rent&installment_id=${installmentId ?? 0}`
       : "?purpose=subscription";
-  const res = await apiFetch<{ providers: PaymentProvider[] }>(
+  const res = await apiFetch<{ providers: PaymentProvider[]; quote?: PaymentQuote | null }>(
     `/payments/providers/${query}`,
     { forceRefresh: true }
   );
-  return res.providers;
+  return { providers: res.providers, quote: res.quote ?? null };
 }
 
 export function startSubscriptionCheckout(provider: PaymentProvider): Promise<CheckoutResponse> {

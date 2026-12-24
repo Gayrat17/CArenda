@@ -39,7 +39,7 @@ class PaymentProvidersAPIView(APIView):
     """
     GET /api/v1/payments/providers/?purpose=subscription
     GET /api/v1/payments/providers/?purpose=rent&installment_id=<id>
-    Which online providers can take this payment right now.
+    Which online providers can take this payment right now, and for rent what it costs in so'm.
     """
 
     permission_classes = [IsAuthenticated, IsOnboarded]
@@ -51,10 +51,10 @@ class PaymentProvidersAPIView(APIView):
                     request.user, int(request.query_params.get("installment_id", 0))
                 )
             except (ValueError, services.CheckoutError):
-                return Response({"providers": []})
-            return Response(
-                {"providers": services.available_providers(installment.contract.owner)}
-            )
+                return Response({"providers": [], "quote": None})
+            providers = services.available_providers(installment.contract.owner)
+            quote = services.rent_quote(installment) if providers else None
+            return Response({"providers": providers, "quote": quote})
         return Response({"providers": services.available_providers(None)})
 
 

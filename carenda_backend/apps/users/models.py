@@ -313,10 +313,7 @@ class User(AbstractUser):
         if owner.is_frozen:
             return (
                 False,
-                (
-                    "Hisobingiz muzlatilgan. Iltimos, administrator bilan bog'laning yoki "
-                    "to'lovni amalga oshiring."
-                ),
+                "Hisobingiz muzlatilgan. Qayta ochish uchun administrator bilan bog'laning.",
             )
 
         if not owner.is_subscription_active:

@@ -56,7 +56,7 @@ def unlink_driver_telegram_service(*, owner: User, driver: Driver) -> None:
     Raises ValidationError when the driver is not linked.
     """
     if driver.user_id is None:
-        raise ValidationError("Bu haydovchi Telegram akkauntga bog'lanmagan.")
+        raise ValidationError("Bu ijarachi Telegram akkauntga bog'lanmagan.")
 
     user = driver.user
     driver.user = None
@@ -196,7 +196,7 @@ def create_contract_service(
         raise ContractLimitReached(err)
 
     if driver.owner_id != owner.id:
-        raise ValidationError("Avtomobil yoki haydovchi sizga tegishli emas.")
+        raise ValidationError("Mashina yoki ijarachi sizga tegishli emas.")
     if not ArendatorTenant.is_approved(owner.id, driver.user_id):
         raise ValidationError(
             "Shartnoma faqat sizga bog'langan ijarachi bilan tuziladi. Avval unga taklif "
@@ -242,13 +242,13 @@ def create_contract_service(
             )
     else:
         if car.owner_id != owner.id:
-            raise ValidationError("Avtomobil yoki haydovchi sizga tegishli emas.")
+            raise ValidationError("Mashina yoki ijarachi sizga tegishli emas.")
 
         if car.status != Car.Status.AVAILABLE:
-            raise ValidationError("Avtomobil band yoki ta'mirda.")
+            raise ValidationError("Mashina band yoki ta'mirda.")
 
         if Contract.objects.filter(car=car, is_active=True).exists():
-            raise ValidationError("Ushbu avtomobil bo'yicha faol shartnoma mavjud.")
+            raise ValidationError("Bu mashina bo'yicha faol shartnoma bor.")
 
         # Update car year and notes if provided
         car_update_fields = []

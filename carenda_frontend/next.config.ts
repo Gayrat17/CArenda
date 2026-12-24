@@ -10,6 +10,10 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   devIndicators: false,
+  experimental: {
+    // Every page is a client component: this check only filled the development log with false errors
+    instantInsights: { validationLevel: "manual-warning" },
+  },
   allowedDevOrigins: [
     "*.trycloudflare.com",
     "localhost:3000",

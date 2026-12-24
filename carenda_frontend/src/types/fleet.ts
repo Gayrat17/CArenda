@@ -70,7 +70,10 @@ export interface ClientContract {
   months_count: number;
   payment_day: number;
   start_date: string;
+  /** Null while the contract is running. */
+  closed_at: string | null;
   paid_total_usd: string;
+  /** What is still owed: "0.00" for a closed contract. */
   remaining_total_usd: string;
   next_due_date: string | null;
   next_due_amount: string | null;

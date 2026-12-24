@@ -1,5 +1,6 @@
 import logging
 from datetime import timedelta
+from html import escape as esc
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -86,6 +87,23 @@ def grant_arendator_subscription(
     return user
 
 
+def grant_subscription_by_hand(*, user: User, days: int, reviewer_label: str) -> bool:
+    """
+    The superadmin gives the subscription without waiting for a payment request. A request that
+    is still open is closed by the same action, otherwise approving it later would add another
+    30 days. Returns whether there was one.
+    """
+    closed = SubscriptionRequest.objects.filter(
+        user=user, status=SubscriptionRequest.Status.PENDING
+    ).update(
+        status=SubscriptionRequest.Status.APPROVED,
+        reviewed_at=timezone.now(),
+        admin_note=f"Qo'lda {days} kun berdi: {reviewer_label}"[:255],
+    )
+    grant_arendator_subscription(user=user, days=days, notify=True)
+    return bool(closed)
+
+
 def _claim_pending_request(
     sub_request: SubscriptionRequest, new_status: str, admin_note: str
 ) -> bool:
@@ -133,12 +151,13 @@ def process_subscription_rejection(
     reason: str = "",
 ) -> bool:
     """
-    Rejects a pending subscription request and notifies user.
+    Rejects a pending subscription request and tells the arendator, with the reason if given.
     """
+    reason = reason.strip()[:200]
     if not _claim_pending_request(
         sub_request,
         SubscriptionRequest.Status.REJECTED,
-        f"Rad etdi: {reviewer_label}" + (f" ({reason})" if reason else ""),
+        (f"Rad etdi: {reviewer_label}" + (f" ({reason})" if reason else ""))[:255],
     ):
         return False
 
@@ -154,7 +173,9 @@ def process_subscription_rejection(
             msg = (
                 f"❌ <b>Obuna to'lovi tasdiqlanmadi</b>\n\n"
                 f"Sizning <b>{plan_name}</b> tarifi uchun yuborgan to'lov so'rovingiz "
-                "tasdiqlanmadi.\nIltimos, to'lov muvaffaqiyatli amalga oshganini tekshiring yoki "
+                "tasdiqlanmadi.\n"
+                + (f"Sabab: <b>{esc(reason)}</b>\n" if reason else "")
+                + "\nIltimos, to'lov muvaffaqiyatli amalga oshganini tekshiring yoki "
                 "administrator bilan bog'laning."
             )
 

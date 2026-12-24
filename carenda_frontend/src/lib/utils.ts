@@ -1,3 +1,6 @@
+import type { BadgeTone } from "@/components/ui/Badge";
+import type { Payment } from "@/types/fleet";
+
 export function formatUSD(value: string | number | null | undefined): string {
   if (value === null || value === undefined || value === "") return "$0.00";
   const num = typeof value === "string" ? parseFloat(value) : value;
@@ -22,6 +25,15 @@ export function formatPercent(value: string | number | null | undefined): string
 }
 
 /**
+ * A phone set to a language that writes 100,50 has a comma on the money keypad instead of a dot.
+ * Dropping it would turn 100,5 into 1005, so a lone comma with up to two digits after it is the
+ * decimal point; other commas separate thousands (1,000 or 1,000.50).
+ */
+function normalizeDecimal(value: string): string {
+  return /^[^,.]*,\s*\d{0,2}\s*$/.test(value) ? value.replace(",", ".") : value.replace(/,/g, "");
+}
+
+/**
  * Formats a currency/amount input with thousands spaces (e.g. "10000" -> "10 000").
  * Preserves cents/decimals up to 2 decimal places if user enters them.
  */
@@ -31,7 +43,7 @@ export function formatMoneyInput(value: string | number | null | undefined): str
   if (!str) return "";
 
   // Strip all non-numeric characters except single decimal point
-  const cleaned = str.replace(/[^\d.]/g, "");
+  const cleaned = normalizeDecimal(str).replace(/[^\d.]/g, "");
   if (!cleaned) return "";
 
   const parts = cleaned.split(".");
@@ -53,9 +65,45 @@ export function formatMoneyInput(value: string | number | null | undefined): str
 export function parseMoneyValue(value: string | number | null | undefined): number {
   if (value === null || value === undefined || value === "") return 0;
   if (typeof value === "number") return isNaN(value) ? 0 : value;
-  const clean = String(value).replace(/[^\d.]/g, "");
+  const clean = normalizeDecimal(String(value)).replace(/[^\d.]/g, "");
   const num = parseFloat(clean);
   return isNaN(num) ? 0 : num;
+}
+
+const toCents = (value: string | number) => Math.round(Number(value) * 100);
+
+/** Adds up sums of money without the errors of binary fractions. */
+export function sumMoney(values: (string | number)[]): number {
+  return values.reduce<number>((sum, value) => sum + toCents(value), 0) / 100;
+}
+
+/**
+ * The unpaid months of a contract, oldest first. Null when `paymentId` is not the oldest of them:
+ * only that one can take money.
+ */
+export function openMonths(schedule: Payment[], paymentId: number): Payment[] | null {
+  const open = schedule
+    .filter((p) => p.status !== "paid" && p.status !== "cancelled")
+    .sort((a, b) => a.month_number - b.month_number);
+  return open[0]?.id === paymentId ? open : null;
+}
+
+/**
+ * Spreads a payment over the unpaid months the way the server does (record_payment_service): the
+ * oldest first, the rest over the following ones. Returns what each month gets.
+ */
+export function spreadPayment(amount: number, months: { remaining_amount: string }[]): number[] {
+  let rest = toCents(amount);
+  return months.map((month) => {
+    const part = Math.min(rest, toCents(month.remaining_amount));
+    rest -= part;
+    return part / 100;
+  });
+}
+
+/** Ref for a message that can appear out of sight, e.g. at the top of a long form. */
+export function bringIntoView(element: HTMLElement | null): void {
+  element?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
 export const UZBEK_OPERATOR_CODES = [
@@ -258,6 +306,11 @@ export function formatUzbekPhone(value: string, allowEmpty = false): string {
   return `+998 (${digits.slice(0, 2)}) ${digits.slice(2, 5)}-${digits.slice(5, 7)}-${digits.slice(7, 9)}`;
 }
 
+/** A saved phone as people read it: +998 (90) 123-45-67. A foreign number stays as it was saved. */
+export function showPhone(phone: string): string {
+  return /^\+?998\d{9}$/.test(phone.replace(/[\s()-]/g, "")) ? formatUzbekPhone(phone) : phone;
+}
+
 export interface UzbekPhoneInfo {
   digits: string;
   operator: string;
@@ -373,116 +426,33 @@ export function formatDateTime(dateTimeString: string | null | undefined): strin
   }
 }
 
-export function getCarStatusInfo(status: string): { label: string; bg: string; text: string; dot: string } {
-  switch (status) {
-    case "available":
-      return {
-        label: "Bo'sh",
-        bg: "bg-emerald-50 border-emerald-200",
-        text: "text-emerald-700",
-        dot: "bg-emerald-500",
-      };
-    case "rented":
-      return {
-        label: "Ijarada",
-        bg: "bg-blue-50 border-blue-200",
-        text: "text-blue-700",
-        dot: "bg-blue-500",
-      };
-    case "maintenance":
-      return {
-        label: "Ta'mirda",
-        bg: "bg-amber-50 border-amber-200",
-        text: "text-amber-700",
-        dot: "bg-amber-500",
-      };
-    default:
-      return {
-        label: status,
-        bg: "bg-slate-50 border-slate-200",
-        text: "text-slate-700",
-        dot: "bg-slate-400",
-      };
-  }
-}
-
+/** The state of a car for the arendator: under contract (in time or not), free or in repair. */
 export function getContractStatusInfo(
   hasActiveContract: boolean,
-  isOverdue: boolean
-): {
-  key: "active" | "overdue" | "free";
-  label: string;
-  bg: string;
-  text: string;
-  border: string;
-} {
-  // A car without an active contract is simply free; closed *contracts* are listed separately.
+  isOverdue: boolean,
+  inMaintenance = false
+): { key: "active" | "overdue" | "free" | "maintenance"; label: string; tone: BadgeTone } {
+  // A car without an active contract is free or in repair; closed *contracts* are listed separately.
   if (!hasActiveContract) {
-    return {
-      key: "free",
-      label: "Bo'sh",
-      bg: "bg-slate-100",
-      text: "text-slate-600",
-      border: "border-slate-200",
-    };
+    return inMaintenance
+      ? { key: "maintenance", label: "Ta'mirda", tone: "warn" }
+      : { key: "free", label: "Bo'sh", tone: "plain" };
   }
-  if (isOverdue) {
-    return {
-      key: "overdue",
-      label: "Qarzdor",
-      bg: "bg-rose-50",
-      text: "text-rose-700",
-      border: "border-rose-200",
-    };
-  }
-  return {
-    key: "active",
-    label: "Faol",
-    bg: "bg-blue-50",
-    text: "text-blue-600",
-    border: "border-blue-200",
-  };
+  return isOverdue
+    ? { key: "overdue", label: "Muddati o'tgan", tone: "debt" }
+    : { key: "active", label: "Faol", tone: "brand" };
 }
 
-export function getPaymentStatusInfo(status: string): { label: string; bg: string; text: string } {
-  switch (status) {
-    case "paid":
-      return {
-        label: "To'langan",
-        bg: "bg-emerald-100",
-        text: "text-emerald-800",
-      };
-    case "partial":
-      return {
-        label: "Qisman",
-        bg: "bg-amber-100",
-        text: "text-amber-800",
-      };
-    case "overdue":
-      return {
-        label: "Muddati o'tgan",
-        bg: "bg-rose-100",
-        text: "text-rose-700",
-      };
-    case "pending":
-      return {
-        label: "Kutilmoqda",
-        bg: "bg-slate-100",
-        text: "text-slate-700",
-      };
-    case "cancelled":
-      return {
-        label: "Bekor qilingan",
-        bg: "bg-rose-100",
-        text: "text-rose-700",
-      };
-    default:
-      return {
-        label: status,
-        bg: "bg-slate-100",
-        text: "text-slate-700",
-      };
-  }
+const PAYMENT_STATUSES: Record<string, { label: string; tone: BadgeTone }> = {
+  paid: { label: "To'langan", tone: "paid" },
+  partial: { label: "Qisman", tone: "warn" },
+  overdue: { label: "Muddati o'tgan", tone: "debt" },
+  pending: { label: "Kutilmoqda", tone: "plain" },
+  cancelled: { label: "Bekor qilingan", tone: "plain" },
+};
+
+export function getPaymentStatusInfo(status: string): { label: string; tone: BadgeTone } {
+  return PAYMENT_STATUSES[status] ?? { label: status, tone: "plain" };
 }
 
 /**

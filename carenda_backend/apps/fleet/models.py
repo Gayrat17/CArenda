@@ -400,6 +400,9 @@ class Payment(models.Model):
 
     @property
     def remaining_amount(self) -> Decimal:
+        """What is still owed; nothing on an installment cancelled together with its contract."""
+        if self.status == self.Status.CANCELLED:
+            return Decimal("0.00")
         return max(Decimal("0.00"), self.expected_amount - self.paid_amount)
 
     @property

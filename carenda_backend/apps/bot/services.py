@@ -123,13 +123,13 @@ def build_overdue_summary_text(owner: User) -> str | None:
 
         lines.append(
             f"{idx}. 🚗 <b>{esc(p.contract.car.name)}</b> ({esc(p.contract.car.plate_number)})\n"
-            f"   👤 Haydovchi: {esc(p.contract.driver.full_name)}"
+            f"   👤 Ijarachi: {esc(p.contract.driver.full_name)}"
             f" ({esc(p.contract.driver.phone)})\n"
-            f"   📅 Sana: {p.due_date} ({status_label})\n"
-            f"   💵 Qarz: <b>${p.remaining_amount:.2f}</b>\n"
+            f"   📅 Sana: {p.due_date:%d.%m.%Y} ({status_label})\n"
+            f"   💵 Qarz: <b>${p.remaining_amount:,.2f}</b>\n"
         )
 
-    lines.append(f"💰 <b>Jami undirilishi kerak: ${total_overdue:.2f}</b>")
+    lines.append(f"💰 <b>Jami undirilishi kerak: ${total_overdue:,.2f}</b>")
     lines.append("\nTo'lovlarni qabul qilish uchun quyidagi tugma orqali ilovani oching:")
 
     return "\n".join(lines)
@@ -166,7 +166,7 @@ def format_ijarachi_payment_notification(
     client_name = (
         getattr(contract.driver, "full_name", "")
         or getattr(driver_user, "full_name", "")
-        or "Mijoz"
+        or "ijarachi"
     )
     car_model = contract.car.name
     car_plate = contract.car.plate_number
@@ -176,7 +176,8 @@ def format_ijarachi_payment_notification(
         or getattr(contract.owner, "phone_number", None)
         or "—"
     )
-    remaining_str = f"{remaining:.2f}"
+    remaining_str = f"{remaining:,.2f}"
+    due = f"{payment.due_date:%d.%m.%Y}"
 
     if payment.due_date == target_today + timedelta(days=7):
         if payment.notified_7days_before:
@@ -185,9 +186,9 @@ def format_ijarachi_payment_notification(
             "7days",
             (
                 f"🔔 Eslatma!\n\n"
-                f"Hurmatli {client_name}, {car_model} ({car_plate}) avtomobili uchun navbatdagi "
+                f"Hurmatli {client_name}, {car_model} ({car_plate}) mashinasi uchun navbatdagi "
                 "to'lov sanasiga 7 kun qoldi.\n\n"
-                f"📅 To'lov sanasi: {payment.due_date}\n💵 To'lov summasi: ${remaining_str}\n"
+                f"📅 To'lov sanasi: {due}\n💵 To'lov summasi: ${remaining_str}\n"
                 f"👤 Arendator: {arendator_name} ({arendator_phone})"
             ),
         )
@@ -197,7 +198,7 @@ def format_ijarachi_payment_notification(
             "today",
             (
                 f"📅 Bugun to'lov kuni!\n\n"
-                f"Hurmatli {client_name}, bugun {car_model} ({car_plate}) avtomobili uchun oylik "
+                f"Hurmatli {client_name}, bugun {car_model} ({car_plate}) mashinasi uchun oylik "
                 "to'lovni amalga oshirish kuni.\n\n"
                 f"💵 To'lanishi kerak: ${remaining_str}\n"
                 f"👤 Arendator: {arendator_name} ({arendator_phone})"
@@ -210,8 +211,8 @@ def format_ijarachi_payment_notification(
             "overdue",
             (
                 f"⚠️ To'lov muddati o'tib ketdi!\n\n"
-                f"Hurmatli {client_name}, {car_model} ({car_plate}) avtomobili uchun "
-                f"{payment.due_date} sanadagi to'lovingiz {overdue_days} kunga kechikmoqda.\n\n"
+                f"Hurmatli {client_name}, {car_model} ({car_plate}) mashinasi uchun "
+                f"{due} sanadagi to'lovingiz {overdue_days} kunga kechikmoqda.\n\n"
                 f"❗ Qarzdorlik summasi: ${remaining_str}\n"
                 f"Iltimos, to'lovni tezroq amalga oshiring!\n"
                 f"👤 Arendator: {arendator_name} ({arendator_phone})"
@@ -425,7 +426,7 @@ def _build_reminder_text(contract: Contract, payments: list[Payment], today: dat
     return (
         "⚠️ To'lov muddati o'tib ketdi!\n\n"
         f"Hurmatli {contract.driver.full_name}, {contract.car.name} "
-        f"({contract.car.plate_number}) avtomobili uchun to'lov kechikmoqda:\n"
+        f"({contract.car.plate_number}) mashinasi uchun to'lov kechikmoqda:\n"
         f"{lines}\n\n"
         f"❗ Jami qarz: ${total:,.2f}\n"
         "Iltimos, to'lovni tezroq amalga oshiring!\n"

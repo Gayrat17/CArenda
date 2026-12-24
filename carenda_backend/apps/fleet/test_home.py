@@ -511,7 +511,7 @@ class ReminderTests(ReminderMixin, TestCase):
                 "status": "ready",
                 "text": (
                     "⚠️ To'lov muddati o'tib ketdi!\n\n"
-                    f"Hurmatli {driver.full_name}, Cobalt ({car.plate_number}) avtomobili uchun "
+                    f"Hurmatli {driver.full_name}, Cobalt ({car.plate_number}) mashinasi uchun "
                     "to'lov kechikmoqda:\n"
                     "• 05.11.2026: $600.00, 49 kun o'tdi\n"
                     "• 05.12.2026: $900.00, 19 kun o'tdi\n\n"
@@ -710,3 +710,13 @@ class ReminderRaceTests(ReminderMixin, TransactionTestCase):
         refused = next(r for r in responses if r.status_code == 409)
         self.assertEqual(refused.json()["code"], "sent_today")
         self.assertEqual(self.send.await_count, 1)
+
+
+class RenamedDriverTests(HomeTestCase):
+    def test_home_page_shows_the_new_name_at_once(self):
+        contract = self.make_contract(self.owner, "Cobalt", [(TODAY - timedelta(days=3), "100")])
+        api = self.api(self.owner)
+        name = "Yangi Ism"
+        self.assertNotIn(name, str(api.get("/api/v1/dashboard/").json()))  # now it is cached
+        api.patch(f"/api/v1/drivers/{contract.driver_id}/", {"full_name": name}, format="json")
+        self.assertIn(name, str(api.get("/api/v1/dashboard/").json()))

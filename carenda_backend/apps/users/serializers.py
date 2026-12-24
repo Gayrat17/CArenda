@@ -300,6 +300,7 @@ class SuperadminArendatorSerializer(serializers.ModelSerializer):
     status_category = serializers.SerializerMethodField()
     days_delta = serializers.SerializerMethodField()
     expires_date = serializers.SerializerMethodField()
+    pending_request = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -315,7 +316,6 @@ class SuperadminArendatorSerializer(serializers.ModelSerializer):
             "cars_count",
             "active_contracts_count",
             "is_frozen",
-            "can_monitor_renters",
             "is_superuser",
             "is_onboarded",
             "is_subscription_active",
@@ -326,6 +326,7 @@ class SuperadminArendatorSerializer(serializers.ModelSerializer):
             "subscription_expires_at",
             "expires_at",
             "expires_date",
+            "pending_request",
         ]
 
     def get_username(self, obj: User) -> str | None:
@@ -337,7 +338,7 @@ class SuperadminArendatorSerializer(serializers.ModelSerializer):
         return User.Plan.STANDARD if obj.is_standard_plan else User.Plan.FREE
 
     def get_plan_label(self, obj: User) -> str:
-        return "Standart" if self.get_plan(obj) == "standard" else "Free (Sinov)"
+        return "Standart" if self.get_plan(obj) == "standard" else "Free"
 
     def get_cars_count(self, obj: User) -> int:
         val = getattr(obj, "annotated_cars_count", None)
@@ -363,6 +364,16 @@ class SuperadminArendatorSerializer(serializers.ModelSerializer):
 
         target = self._expires_at(obj)
         return timezone.localtime(target).date().isoformat() if target else None
+
+    def get_pending_request(self, obj: User) -> dict | None:
+        """The payment request waiting for a decision (the list view prefetches it)."""
+        waiting = getattr(obj, "waiting_requests", None)
+        if waiting is None:
+            waiting = obj.subscription_requests.filter(status=SubscriptionRequest.Status.PENDING)
+        latest = next(iter(waiting), None)
+        if latest is None:
+            return None
+        return {"id": latest.id, "amount": latest.amount, "created_at": latest.created_at}
 
     def get_status_category(self, obj: User) -> str:
         if obj.is_frozen:

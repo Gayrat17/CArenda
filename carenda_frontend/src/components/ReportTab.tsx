@@ -1,49 +1,32 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
-import { ChevronLeft, TrendingUp } from "lucide-react";
+import React from "react";
 import { DashboardResponse } from "@/types/fleet";
 import { formatUSD } from "@/lib/utils";
+import { useBackButton } from "@/lib/useBackButton";
+import { Card } from "@/components/ui/Card";
+import { Fact, Facts } from "@/components/ui/Facts";
+import { Meter } from "@/components/ui/Meter";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Loading, Skeleton } from "@/components/ui/Skeleton";
 
 interface ReportTabProps {
   dashboard: DashboardResponse | null;
   onBack: () => void;
 }
 
-export function ReportTab({ dashboard, onBack }: ReportTabProps) {
-  // Kept in a ref so that a new onBack on each render does not re-subscribe the button.
-  const onBackRef = useRef(onBack);
-  useEffect(() => {
-    onBackRef.current = onBack;
-  }, [onBack]);
+/** One of the sums that make up the line above it. */
+function Part({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 pb-2 pl-3 text-sm text-mute last:pb-2.5">
+      <dt className="min-w-0">{label}</dt>
+      <dd className="num text-right">{value}</dd>
+    </div>
+  );
+}
 
-  // Telegram's own "back" returns to the home tab instead of closing the app.
-  useEffect(() => {
-    const backBtn = (
-      window.Telegram?.WebApp as unknown as
-        | {
-            BackButton?: {
-              show: () => void;
-              hide: () => void;
-              onClick: (cb: () => void) => void;
-              offClick: (cb: () => void) => void;
-            };
-          }
-        | undefined
-    )?.BackButton;
-    if (!backBtn) return;
-    backBtn.show();
-    // While a dialog is open, DialogA11y owns "back" (it closes the dialog instead).
-    const handleBack = () => {
-      if (document.documentElement.dataset.dialogOpen) return;
-      onBackRef.current();
-    };
-    backBtn.onClick(handleBack);
-    return () => {
-      backBtn.offClick(handleBack);
-      backBtn.hide();
-    };
-  }, []);
+export function ReportTab({ dashboard, onBack }: ReportTabProps) {
+  useBackButton(onBack);
 
   const totalExpectedNum = parseFloat(dashboard?.total_expected_usd || "0");
   const totalCollectedNum = parseFloat(dashboard?.total_collected_usd || "0");
@@ -53,152 +36,76 @@ export function ReportTab({ dashboard, onBack }: ReportTabProps) {
       : 0;
 
   return (
-    <div className="space-y-3 pb-28">
-      {/* Page Header */}
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={onBack}
-          aria-label="Asosiy sahifaga qaytish"
-          className="w-10 h-10 shrink-0 flex items-center justify-center bg-white border border-slate-100 rounded-full text-slate-600 hover:text-slate-900 shadow-xs transition active:scale-95 cursor-pointer"
-        >
-          <ChevronLeft className="w-5 h-5" />
-        </button>
-        <div className="min-w-0">
-          <h1 className="text-xl font-bold text-slate-900 leading-tight">Hisobot</h1>
-          <p className="text-xs text-slate-500">Tushum, qarz va shu oy natijasi</p>
-        </div>
-      </div>
+    <>
+      <PageHeader title="Hisobot" subtitle="Tushum, qarz va shu oy natijasi" onBack={onBack} />
 
       {!dashboard ? (
-        <div className="space-y-3 animate-pulse">
-          <div className="h-40 bg-white/70 border border-slate-100 rounded-3xl p-5 shadow-xs flex flex-col justify-between">
-            <div className="h-4 bg-slate-200 rounded w-1/3" />
-            <div className="h-8 bg-slate-200 rounded w-1/2" />
-            <div className="h-3 bg-slate-200 rounded w-full" />
-            <div className="h-2 bg-slate-200 rounded w-full" />
-          </div>
-          <div className="h-52 bg-white/70 border border-slate-100 rounded-3xl shadow-xs" />
-          <div className="h-24 bg-white/70 border border-slate-100 rounded-3xl shadow-xs" />
-        </div>
+        <Loading>
+          <Skeleton className="h-56" />
+          <Skeleton className="h-72" />
+          <Skeleton className="h-28" />
+        </Loading>
       ) : (
-        <>
-          {/* All-time collected and portfolio overview */}
-          <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-blue-950 text-white px-4 py-4 rounded-3xl shadow-md border border-indigo-900/40 space-y-2.5">
-            <div className="flex items-center justify-between gap-2 text-xs text-indigo-200 font-medium">
-              <span className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[12px] text-blue-300">
-                <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
-                Jami yig&apos;ilgan tushum
-              </span>
-              <span className="shrink-0 whitespace-nowrap px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold text-[12px]">
-                {overallProgress}% yig&apos;ildi
-              </span>
-            </div>
-
-            {/* Collected amount across all contracts */}
-            <div>
-              <p className="text-3xl font-black tracking-tight text-white leading-tight whitespace-nowrap">
-                {formatUSD(dashboard.total_collected_usd)}
-              </p>
-              <div className="flex items-center justify-between text-[12px] text-indigo-200/80 pt-0.5 flex-wrap gap-x-3 gap-y-0.5">
-                <span className="whitespace-nowrap">
-                  Jami shartnoma qiymati: <strong className="text-white font-bold">{formatUSD(dashboard.total_expected_usd)}</strong>
-                </span>
-                <span className="whitespace-nowrap text-rose-300 font-semibold">
-                  Qoldiq qarz: {formatUSD(dashboard.total_remaining_usd)}
-                </span>
-              </div>
-            </div>
-
-            {/* Overall Progress Bar */}
+        <div className="space-y-3">
+          <Card className="p-4">
+            <h2 className="font-semibold">Jami yig&apos;ilgan</h2>
+            <p className="num mt-0.5 text-[40px] leading-[1.1] font-bold tracking-[-.03em] text-paid">
+              {formatUSD(dashboard.total_collected_usd)}
+            </p>
+            <p className="mt-1 mb-3 text-sm text-mute">{overallProgress}% yig&apos;ildi</p>
             <div
-              className="w-full bg-white/10 rounded-full h-2 overflow-hidden"
               role="progressbar"
               aria-valuenow={overallProgress}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-label="Yig'ilgan ulush"
             >
-              <div
-                className="bg-gradient-to-r from-emerald-400 to-cyan-400 h-2 rounded-full transition-all duration-500"
-                style={{ width: `${overallProgress}%` }}
+              <Meter part={overallProgress / 100} />
+            </div>
+            <Facts className="mt-4 border-t border-line pt-3">
+              <Fact label="Jami shartnoma qiymati">{formatUSD(dashboard.total_expected_usd)}</Fact>
+              <Fact label="Qoldiq qarz" tone="debt">
+                {formatUSD(dashboard.total_remaining_usd)}
+              </Fact>
+            </Facts>
+          </Card>
+
+          <Card className="p-4">
+            <h2 className="mb-3 font-semibold">Bu oy</h2>
+            <Facts>
+              <Fact label="Yig'ilgan" tone="paid">
+                {formatUSD(dashboard.this_month_received_usd ?? "0.00")}
+              </Fact>
+              <Part
+                label="Oylik to'lovlardan"
+                value={formatUSD(dashboard.this_month_received_installments_usd ?? "0.00")}
               />
-            </div>
-          </div>
-
-          {/* Current month */}
-          <div className="bg-white px-4 py-3.5 rounded-3xl border border-slate-100 shadow-xs space-y-2.5">
-            <h2 className="font-bold text-sm text-slate-900">Bu oy</h2>
-
-            <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2 text-sm">
-                <span className="text-slate-700">Yig&apos;ilgan</span>
-                <span className="whitespace-nowrap font-bold text-emerald-600">
-                  {formatUSD(dashboard.this_month_received_usd ?? "0.00")}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-xs text-slate-500 pl-3">
-                <span className="min-w-0">Oylik to&apos;lovlardan</span>
-                <span className="whitespace-nowrap">
-                  {formatUSD(dashboard.this_month_received_installments_usd ?? "0.00")}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-xs text-slate-500 pl-3">
-                <span className="min-w-0">Boshlang&apos;ich to&apos;lovlardan</span>
-                <span className="whitespace-nowrap">
-                  {formatUSD(dashboard.this_month_received_initial_usd ?? "0.00")}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 text-sm border-t border-slate-100 pt-2.5">
-              <span className="min-w-0 text-slate-700">
-                Kutilayotgan{" "}
-                <span className="text-xs text-slate-500">
-                  ({dashboard.this_month_pending_count ?? 0} ta to&apos;lov)
-                </span>
-              </span>
-              <span className="whitespace-nowrap font-bold text-slate-900">
+              <Part
+                label="Boshlang'ich to'lovlardan"
+                value={formatUSD(dashboard.this_month_received_initial_usd ?? "0.00")}
+              />
+              <Fact label={`Kutilayotgan (${dashboard.this_month_pending_count ?? 0} ta to'lov)`}>
                 {formatUSD(dashboard.this_month_pending_usd ?? "0.00")}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 text-sm border-t border-slate-100 pt-2.5">
-              <span className="min-w-0 text-slate-700">
-                Muddati o&apos;tgan{" "}
-                <span className="text-xs text-slate-500">
-                  ({dashboard.overdue_count ?? 0} ta shartnoma)
-                </span>
-              </span>
-              <span className="whitespace-nowrap font-bold text-rose-600">
+              </Fact>
+              <Fact label={`Muddati o'tgan (${dashboard.overdue_count ?? 0} ta shartnoma)`} tone="debt">
                 {formatUSD(dashboard.total_overdue_usd ?? "0.00")}
-              </span>
-            </div>
-
-            <p className="text-[12px] text-slate-400 leading-snug">
-              Yig&apos;ilgan: shu oyda qabul qilingan pullar. Kutilayotgan: muddati bugundan oy
-              oxirigacha bo&apos;lgan to&apos;lovlar.
+              </Fact>
+            </Facts>
+            <p className="mt-3 text-[13px] leading-snug text-mute">
+              Yig&apos;ilgan: shu oyda qabul qilingan pullar. Kutilayotgan: muddati bugundan oy oxirigacha bo&apos;lgan
+              to&apos;lovlar.
             </p>
-          </div>
+          </Card>
 
-          {/* Contracts */}
-          <div className="bg-white px-4 py-3.5 rounded-3xl border border-slate-100 shadow-xs space-y-2">
-            <h2 className="font-bold text-sm text-slate-900">Shartnomalar</h2>
-            <div className="flex items-center justify-between gap-2 text-sm">
-              <span className="text-slate-700">Faol</span>
-              <span className="whitespace-nowrap font-bold text-slate-900">
-                {dashboard.active_contracts_count ?? 0} ta
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2 text-sm">
-              <span className="text-slate-700">Yopilgan</span>
-              <span className="whitespace-nowrap font-bold text-slate-900">
-                {dashboard.completed_contracts_count ?? 0} ta
-              </span>
-            </div>
-          </div>
-        </>
+          <Card className="p-4">
+            <h2 className="mb-3 font-semibold">Shartnomalar</h2>
+            <Facts>
+              <Fact label="Faol">{dashboard.active_contracts_count ?? 0} ta</Fact>
+              <Fact label="Yopilgan">{dashboard.completed_contracts_count ?? 0} ta</Fact>
+            </Facts>
+          </Card>
+        </div>
       )}
-    </div>
+    </>
   );
 }

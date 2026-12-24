@@ -9,6 +9,8 @@ from openpyxl.utils import get_column_letter
 from apps.fleet.models import Car, Contract, Payment
 from apps.users.models import User
 
+DATE_FORMAT = "DD.MM.YYYY"
+
 
 def _neutralize_formulas(wb: Workbook) -> None:
     """Keep user-entered text (car name, notes, comments...) as plain text.
@@ -54,7 +56,7 @@ def generate_tenant_excel_report(owner: User) -> bytes:
         "Mashina",
         "Davlat raqami",
         "Holati",
-        "Haydovchi",
+        "Ijarachi",
         "Telefon",
         "Mashina narxi ($)",
         "Boshlang'ich to'lov ($)",
@@ -93,10 +95,10 @@ def generate_tenant_excel_report(owner: User) -> bytes:
             float(active_contract.car_price) if active_contract else float(car.default_price),
             float(active_contract.initial_payment) if active_contract else 0.00,
             float(active_contract.principal_amount) if active_contract else 0.00,
-            float(active_contract.annual_percent) if active_contract else 0.00,
+            float(active_contract.annual_percent / 100) if active_contract else 0.00,
             float(active_contract.total_amount) if active_contract else 0.00,
             float(active_contract.monthly_amount) if active_contract else 0.00,
-            str(active_contract.start_date) if active_contract else "—",
+            active_contract.start_date if active_contract else "—",
         ]
         ws1.append(row)
 
@@ -119,6 +121,8 @@ def generate_tenant_excel_report(owner: User) -> bytes:
                 cell.number_format = "0.00%"
             elif idx in (1, 2, 11):
                 cell.alignment = align_center
+                if idx == 11:
+                    cell.number_format = DATE_FORMAT
             else:
                 cell.alignment = align_left
 
@@ -136,7 +140,7 @@ def generate_tenant_excel_report(owner: User) -> bytes:
     headers2 = [
         "Mashina",
         "Davlat raqami",
-        "Haydovchi",
+        "Ijarachi",
         "Oy tartibi",
         "To'lov sanasi",
         "Kutilgan summa ($)",
@@ -167,7 +171,7 @@ def generate_tenant_excel_report(owner: User) -> bytes:
             p.contract.car.plate_number,
             p.contract.driver.full_name,
             f"{p.month_number}-oy",
-            str(p.due_date),
+            p.due_date,
             float(p.expected_amount),
             float(p.paid_amount),
             float(p.remaining_amount),
@@ -191,6 +195,8 @@ def generate_tenant_excel_report(owner: User) -> bytes:
                 cell.number_format = "$#,##0.00"
             elif idx in (1, 3, 4, 8):
                 cell.alignment = align_center
+                if idx == 4:
+                    cell.number_format = DATE_FORMAT
             else:
                 cell.alignment = align_left
 
@@ -273,13 +279,13 @@ def generate_single_contract_excel_report(contract: Contract) -> bytes:
     driver_text = f"{driver.full_name} | Telefon: {driver.phone}"
     if getattr(driver, "secondary_phone", None):
         driver_text += f" / {driver.secondary_phone}"
-    ws["A4"] = "Mijoz / Haydovchi:"
+    ws["A4"] = "Ijarachi:"
     ws["B4"] = driver_text
 
     # Row 5: Contract dates & duration
     ws["A5"] = "Boshlangan sana:"
     ws["B5"] = (
-        f"{contract.start_date} | Muddati: {contract.months_count} oy "
+        f"{contract.start_date:%d.%m.%Y} | Muddati: {contract.months_count} oy "
         f"(har oyning {contract.payment_day}-sanasida)"
     )
 
@@ -351,11 +357,11 @@ def generate_single_contract_excel_report(contract: Contract) -> bytes:
     current_row = 15
     for p in payments:
         paid_at_str = (
-            timezone.localtime(p.paid_at).strftime("%Y-%m-%d %H:%M") if p.paid_at else "—"
+            timezone.localtime(p.paid_at).strftime("%d.%m.%Y %H:%M") if p.paid_at else "—"
         )
         row_data = [
             f"{p.month_number}-oy",
-            str(p.due_date),
+            p.due_date,
             float(p.expected_amount),
             float(p.paid_amount),
             float(p.remaining_amount),
@@ -372,6 +378,8 @@ def generate_single_contract_excel_report(contract: Contract) -> bytes:
                 cell.number_format = "$#,##0.00"
             elif col_idx in (1, 2, 6, 7):
                 cell.alignment = align_center
+                if col_idx == 2:
+                    cell.number_format = DATE_FORMAT
             else:
                 cell.alignment = align_left
 

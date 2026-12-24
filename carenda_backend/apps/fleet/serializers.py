@@ -418,7 +418,7 @@ class ContractCreateSerializer(serializers.Serializer):
         if not driver_id:
             if not full_name or not phone:
                 raise serializers.ValidationError(
-                    "Mavjud haydovchini tanlang yoki yangi haydovchi ism-familiyasi va telefon "
+                    "Mavjud ijarachini tanlang yoki yangi ijarachining ism-familiyasi va telefon "
                     "raqamini kiriting."
                 )
             data["driver_phone"] = validate_phone(phone)

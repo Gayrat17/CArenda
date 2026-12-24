@@ -1,4 +1,11 @@
+import { showPhone } from "@/lib/utils";
 import { User } from "@/types/fleet";
+
+/** The first page of a registered user. */
+export function homePath(user: User): "/superadmin" | "/client" | "/" {
+  if (user.role === "superadmin" || user.is_superuser || user.is_superadmin) return "/superadmin";
+  return user.role === "ijarachi" || user.role === "user" ? "/client" : "/";
+}
 
 export interface ResolvedIdentity {
   fullName: string;
@@ -35,7 +42,7 @@ export function resolveUserIdentity(user: User | null): ResolvedIdentity {
 
   const username = rawUsername ? rawUsername.replace(/^@/, "") : null;
   const telegramId = user?.telegram_id ?? tgFallbackUser?.id ?? null;
-  const phone = user?.phone?.trim() || null;
+  const phone = user?.phone?.trim() ? showPhone(user.phone.trim()) : null;
 
   return {
     fullName,

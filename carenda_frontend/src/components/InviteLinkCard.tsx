@@ -1,13 +1,14 @@
 "use client";
 
 import React, { useState } from "react";
-import { Check, Copy, Share2 } from "lucide-react";
+import { Copy, Share2 } from "lucide-react";
 import { prepareInvitation } from "@/lib/api";
-import { notify } from "@/lib/notify";
+import { useCopy } from "@/lib/useCopy";
+import { Button } from "@/components/ui/Button";
 
 interface InviteLinkCardProps {
   inviteLink: string;
-  title: string;
+  title?: string;
   description: string;
 }
 
@@ -47,19 +48,10 @@ function shareFromBot(tg: WebApp, messageId: string, onUnsupported: () => void) 
   }
 }
 
+/** The arendator's invite link with its two actions. Its container is up to the page. */
 export function InviteLinkCard({ inviteLink, title, description }: InviteLinkCardProps) {
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopy();
   const [preparing, setPreparing] = useState(false);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(inviteLink);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      notify("Nusxalab bo'lmadi. Havolani bosib turib nusxalang.", "error");
-    }
-  };
 
   const handleShare = async () => {
     const tg = window.Telegram?.WebApp;
@@ -79,35 +71,20 @@ export function InviteLinkCard({ inviteLink, title, description }: InviteLinkCar
   };
 
   return (
-    <div className="bg-blue-50 border border-blue-200 px-4 py-3 rounded-2xl shadow-xs space-y-2">
-      <span className="block text-xs font-bold text-blue-900 uppercase tracking-wide">
-        {title}
-      </span>
-      <div className="bg-white px-3.5 py-2.5 rounded-xl border border-blue-200">
-        <span className="block break-all select-all font-mono font-bold text-xs text-blue-700">
-          {inviteLink}
-        </span>
-      </div>
+    <div>
+      {title && <h3 className="font-semibold">{title}</h3>}
+      <p className={title ? "mt-0.5 text-sm text-mute" : "text-sm text-mute"}>{description}</p>
+      <p className="my-3 rounded-control bg-soft px-3.5 py-3 text-sm font-semibold break-all text-brand-ink select-all">
+        {inviteLink}
+      </p>
       <div className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="flex items-center justify-center gap-1.5 text-xs font-semibold px-2.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition active:scale-95 cursor-pointer"
-        >
-          {copied ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
-          <span>{copied ? "Nusxalandi" : "Nusxalash"}</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleShare}
-          disabled={preparing}
-          className="flex items-center justify-center gap-1.5 text-xs font-semibold px-2.5 py-2 bg-white hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg transition active:scale-95 disabled:opacity-50 cursor-pointer"
-        >
-          <Share2 className="w-3.5 h-3.5" />
-          <span>Ulashish</span>
-        </button>
+        <Button icon={Copy} state={copied ? "done" : undefined} doneLabel="Nusxalandi" onClick={() => copy(inviteLink)}>
+          Nusxalash
+        </Button>
+        <Button look="main" icon={Share2} state={preparing ? "busy" : undefined} onClick={handleShare}>
+          Ulashish
+        </Button>
       </div>
-      <p className="text-[12px] text-blue-700 leading-relaxed">{description}</p>
     </div>
   );
 }

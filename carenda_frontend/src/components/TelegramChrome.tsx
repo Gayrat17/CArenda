@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { usePathname } from "next/navigation";
+import { applyLook } from "@/lib/theme";
 import { useTelegramFullscreen } from "@/lib/useTelegramFullscreen";
 
 /**
@@ -12,10 +12,9 @@ import { useTelegramFullscreen } from "@/lib/useTelegramFullscreen";
  * balandligi va kontentning tepa bo'shlig'i bitta o'lchamdan olinadi: --safe-top (globals.css).
  * Fullscreen bo'lmasa (kompyuter, eski versiya, rad javobi) ilova oddiy oynada qoladi.
  *
- * Sarlavha, fon va pastki panel ranglari ilova sahifasiga moslanadi.
- * Ilova hozircha faqat yorug' mavzuda chizilgan. Ranglar berilmasa, Telegram
- * tungi rejimida sarlavha qora, ilova esa oq bo'lib, keskin "tikuv" ko'rinadi.
- * Superadmin paneli qorong'i, shuning uchun unga qorong'i ranglar beriladi.
+ * Ilova yorug' yoki qorong'i ko'rinishni Telegram mavzusidan oladi (lib/theme.ts) va mavzu
+ * almashsa, darhol ergashadi. Telegram sarlavhasi, foni va pastki paneliga sahifaning o'z
+ * rangi beriladi, aks holda ular bilan ilova orasida keskin "tikuv" ko'rinadi.
  */
 
 interface TelegramChromeApi {
@@ -25,8 +24,7 @@ interface TelegramChromeApi {
   isVersionAtLeast?: (version: string) => boolean;
 }
 
-const LIGHT = { header: "#f8fafc", background: "#f8fafc", bottomBar: "#ffffff" };
-const DARK = { header: "#020617", background: "#020617", bottomBar: "#0f172a" };
+const pageColour = () => getComputedStyle(document.documentElement).getPropertyValue("--page").trim();
 
 function call(tg: TelegramChromeApi, minVersion: string, fn: (() => void) | undefined) {
   if (!fn) return;
@@ -39,10 +37,7 @@ function call(tg: TelegramChromeApi, minVersion: string, fn: (() => void) | unde
 }
 
 export function TelegramChrome() {
-  const pathname = usePathname();
   const isFullscreen = useTelegramFullscreen();
-  const isDark = Boolean(pathname?.startsWith("/superadmin"));
-  const colors = isDark ? DARK : LIGHT;
 
   useEffect(() => {
     const tg = window.Telegram?.WebApp;
@@ -60,26 +55,27 @@ export function TelegramChrome() {
   }, []);
 
   useEffect(() => {
-    const tg = (window as unknown as { Telegram?: { WebApp?: TelegramChromeApi } }).Telegram?.WebApp;
-    if (!tg) return;
-    call(tg, "6.1", tg.setHeaderColor && (() => tg.setHeaderColor!(colors.header)));
-    call(tg, "6.1", tg.setBackgroundColor && (() => tg.setBackgroundColor!(colors.background)));
-    call(tg, "7.10", tg.setBottomBarColor && (() => tg.setBottomBarColor!(colors.bottomBar)));
-  }, [colors]);
+    const paint = () => {
+      applyLook();
+      const tg = (window as unknown as { Telegram?: { WebApp?: TelegramChromeApi } }).Telegram?.WebApp;
+      if (!tg) return;
+      const page = pageColour();
+      call(tg, "6.1", tg.setHeaderColor && (() => tg.setHeaderColor!(page)));
+      call(tg, "6.1", tg.setBackgroundColor && (() => tg.setBackgroundColor!(page)));
+      call(tg, "7.10", tg.setBottomBarColor && (() => tg.setBottomBarColor!(page)));
+    };
+    paint();
+    const tg = window.Telegram?.WebApp;
+    tg?.onEvent?.("themeChanged", paint);
+    return () => tg?.offEvent?.("themeChanged", paint);
+  }, []);
 
   if (!isFullscreen) return null;
 
-  // Oynalardan (z-[60]) ham ustda turadi: ✕ va ••• ostida hech qachon kontent ko'rinmaydi.
+  // Oyna va xabarlardan ham ustda turadi: ✕ va ••• ostida hech qachon kontent ko'rinmaydi.
   return (
-    <div
-      className="fixed inset-x-0 top-0 z-[70] h-[var(--safe-top)] pt-[var(--tg-safe-area-inset-top,0px)] flex items-center justify-center overflow-hidden select-none"
-      style={{ backgroundColor: colors.background }}
-    >
-      <span
-        className={`text-sm font-bold uppercase tracking-wider ${isDark ? "text-white" : "text-blue-600"}`}
-      >
-        Carenda
-      </span>
+    <div className="fixed inset-x-0 top-0 z-[90] h-[var(--safe-top)] pt-[var(--tg-safe-area-inset-top,0px)] flex items-center justify-center overflow-hidden select-none bg-page">
+      <span className="text-sm font-bold uppercase tracking-wider text-brand-ink">Carenda</span>
     </div>
   );
 }

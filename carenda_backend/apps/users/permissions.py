@@ -62,9 +62,7 @@ class IsIjarachiOnly(BasePermission):
     Mutating methods (POST, PUT, PATCH, DELETE) are rejected.
     """
 
-    message = (
-        "Ushbu bo'lim faqat mijozlar (ijarachilar) uchun faqat ko'rish rejimida mo'ljallangan."
-    )
+    message = "Bu bo'lim faqat ijarachilar uchun."
 
     def has_permission(self, request, view):
         user = getattr(request, "user", None)
@@ -115,10 +113,7 @@ class IsActiveSubscriptionOrTrial(BasePermission):
     Superusers bypass this check.
     """
 
-    message = (
-        "Hisobingiz muzlatilgan yoki obuna muddati tugagan. Ushbu amalni bajarish uchun obunani "
-        "yangilang."
-    )
+    message = "Obuna muddatingiz tugagan. Ushbu amal uchun Standart tarifga o'ting."
 
     def has_permission(self, request, view):
         user = getattr(request, "user", None)
@@ -132,5 +127,8 @@ class IsActiveSubscriptionOrTrial(BasePermission):
             return True
         owner = getattr(user, "tenant_owner", user)
         if getattr(owner, "is_frozen", False):
+            self.message = (
+                "Hisobingiz muzlatilgan. Qayta ochish uchun administrator bilan bog'laning."
+            )
             return False
         return bool(getattr(owner, "is_subscription_active", False))

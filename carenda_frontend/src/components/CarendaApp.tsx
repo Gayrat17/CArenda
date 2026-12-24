@@ -2,7 +2,8 @@
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { ApiError, getBootstrap, getCachedBootstrapSync, getDrivers } from "@/lib/api";
+import { getBootstrap, getCachedBootstrapSync, getDrivers } from "@/lib/api";
+import { homePath } from "@/lib/identity";
 import { useRefreshOnReturn } from "@/lib/useRefreshOnReturn";
 import {
   BootstrapResponse,
@@ -10,23 +11,25 @@ import {
   DashboardResponse,
   Driver,
   OverduePaymentItem,
-  UpcomingPaymentItem,
-  Payment,
   User,
 } from "@/types/fleet";
 import { BottomNav, NavTab } from "@/components/BottomNav";
-import { DashboardTab } from "@/components/DashboardTab";
+import { DashboardTab, type Settled } from "@/components/DashboardTab";
 import { CarsTab, type ContractFilter } from "@/components/CarsTab";
 import { ContractTab } from "@/components/ContractTab";
 import { SettingsTab } from "@/components/SettingsTab";
-import { PaymentModal } from "@/components/PaymentModal";
+import { PaymentModal, type PaymentTarget } from "@/components/PaymentModal";
 import { ReportTab } from "@/components/ReportTab";
 import { LimitModal } from "@/components/LimitModal";
 import { ReminderModal } from "@/components/ReminderModal";
 import { InviteModal } from "@/components/InviteModal";
 import { CarDetailModal } from "@/components/CarDetailModal";
 import { CarendaSkeleton } from "@/components/CarendaSkeleton";
-import { Clock, RefreshCw, WifiOff } from "lucide-react";
+import { LoadError } from "@/components/ui/LoadError";
+import { Presence } from "@/components/ui/Presence";
+
+/** The order of the pages, for the direction they come in from. */
+const PAGE_ORDER: NavTab[] = ["dashboard", "report", "cars", "contract", "settings"];
 
 /** Why a new contract cannot be added now; null when it can. Mirrors the checks in ContractTab. */
 function getContractLimit(
@@ -45,7 +48,7 @@ function getContractLimit(
     return limit(
       "Hisob muzlatilgan",
       "Hisobingiz muzlatilgan. Iltimos, administrator bilan bog'laning yoki to'lovni amalga oshiring.",
-      "Obunani faollashtirish"
+      "Batafsil"
     );
   }
   if (user?.is_subscription_active === false) {
@@ -77,7 +80,17 @@ function getContractLimit(
 
 export function CarendaApp() {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
+  // `back` is null until the first change of page: the app opens with another animation.
+  const [{ page: activeTab, back }, setPage] = useState<{ page: NavTab; back: boolean | null }>({
+    page: "dashboard",
+    back: null,
+  });
+  const setActiveTab = (page: NavTab) =>
+    setPage((prev) =>
+      prev.page === page
+        ? prev
+        : { page, back: PAGE_ORDER.indexOf(page) < PAGE_ORDER.indexOf(prev.page) }
+    );
   // Filter the contracts tab opens with; the dashboard KPI cards deep-link into it.
   const [contractsFilter, setContractsFilter] = useState<ContractFilter>("all");
 
@@ -106,33 +119,16 @@ export function CarendaApp() {
   const [drivers, setDrivers] = useState<Driver[] | null>(null);
   const [driversFailed, setDriversFailed] = useState(false);
   const [loading, setLoading] = useState<boolean>(() => !cachedBoot?.me?.is_onboarded);
-  // Bootstrap yuklanmadi va ko'rsatish uchun keshdagi ma'lumot ham yo'q
-  const [loadFailed, setLoadFailed] = useState<"network" | "login" | null>(null);
-  // The last reload failed while older data stays on the screen.
-  const [refreshFailed, setRefreshFailed] = useState<"network" | "login" | null>(null);
-  const userRef = useRef(user);
-  useEffect(() => {
-    userRef.current = user;
-  }, [user]);
+  // What the last load failed with; older data, when there is any, stays on the screen.
+  const [loadError, setLoadError] = useState<unknown>(null);
+  // Only the newest load counts: a slower, older answer must not put back stale numbers.
+  const lastLoad = useRef(0);
 
   // Modals & Navigation Selection State
   const [selectedCarForDetailId, setSelectedCarForDetailId] = useState<number | null>(null);
   const [selectedCarForRent, setSelectedCarForRent] = useState<CarListItem | null>(null);
-
-  interface PaymentTargetModal {
-    id: number;
-    month_number?: number;
-    due_date: string;
-    expected_amount: string;
-    paid_amount: string;
-    remaining_amount: string;
-    car_name?: string;
-    driver_name?: string;
-    comment?: string;
-    is_postponed?: boolean;
-    promised_date?: string | null;
-  }
-  const [activePaymentTarget, setActivePaymentTarget] = useState<PaymentTargetModal | null>(null);
+  const [activePaymentTarget, setActivePaymentTarget] = useState<PaymentTarget | null>(null);
+  const [settled, setSettled] = useState<Settled | null>(null);
 
   const [limitNotice, setLimitNotice] = useState<ReturnType<typeof getContractLimit>>(null);
   const [reminderTarget, setReminderTarget] = useState<OverduePaymentItem | null>(null);
@@ -160,27 +156,18 @@ export function CarendaApp() {
       return Promise.resolve();
     }
 
+    const load = ++lastLoad.current;
     return getBootstrap({ forceRefresh })
       .then((boot) => {
-        setLoadFailed(null);
-        setRefreshFailed(null);
+        if (load !== lastLoad.current) return;
+        setLoadError(null);
         if (!boot?.me) {
           router.replace("/login");
           return;
         }
+        // Anyone but an arendator is sent away by the effect below.
         setUser(boot.me);
-        if (!boot.me.is_onboarded) {
-          router.replace("/login");
-          return;
-        }
-        if (boot.me.role === "superadmin" || boot.me.is_superuser || boot.me.is_superadmin) {
-          router.replace("/superadmin");
-          return;
-        }
-        if (boot.me.role === "ijarachi" || boot.me.role === "user") {
-          router.replace("/client");
-          return;
-        }
+        if (!boot.me.is_onboarded || homePath(boot.me) !== "/") return;
 
         if (boot.dashboard) setDashboard(boot.dashboard);
         if (boot.cars) setCars(boot.cars);
@@ -188,18 +175,9 @@ export function CarendaApp() {
         // Lazily fetch drivers for ContractTab in background without blocking
         loadDrivers(forceRefresh);
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
         console.error("Failed to load platform data via bootstrap:", err);
-        // Keshdagi foydalanuvchi bo'lsa, eski ma'lumot ko'rsatilaveradi; aks holda
-        // skeleton abadiy aylanib qolmasligi uchun xato ekrani chiqadi.
-        // Telegram's login data is valid for a limited time and only reopening the app
-        // renews it: trying again would never help.
-        const refused = err instanceof ApiError && (err.status === 401 || err.status === 403);
-        if (userRef.current) {
-          setRefreshFailed(refused ? "login" : "network");
-          return;
-        }
-        setLoadFailed(refused ? "login" : "network");
+        if (load === lastLoad.current) setLoadError(err);
       })
       .finally(() => {
         setLoading(false);
@@ -232,47 +210,14 @@ export function CarendaApp() {
 
   const [detailRefreshTrigger, setDetailRefreshTrigger] = useState(0);
 
-  const handlePaymentSuccess = useCallback(async () => {
-    await loadData(true);
+  // Everything on the screen, the open contract window included.
+  const refreshAll = useCallback(() => {
+    void loadData(true);
     setDetailRefreshTrigger((prev) => prev + 1);
   }, [loadData]);
 
-  // Handlers for payments
-  const handleOpenOverduePayment = (item: OverduePaymentItem | UpcomingPaymentItem) => {
-    setActivePaymentTarget({
-      id: item.id,
-      month_number: item.month_number,
-      due_date: item.due_date,
-      expected_amount: item.expected_amount,
-      paid_amount: item.paid_amount,
-      remaining_amount: item.remaining_amount,
-      car_name: item.car_name,
-      driver_name: item.driver_name,
-      comment: item.comment,
-      is_postponed: item.is_postponed,
-      promised_date: "promised_date" in item ? item.promised_date : null,
-    });
-  };
-
-  const handleOpenSchedulePayment = (
-    payment: Payment,
-    carName: string,
-    driverName: string
-  ) => {
-    setActivePaymentTarget({
-      id: payment.id,
-      month_number: payment.month_number,
-      due_date: payment.due_date,
-      expected_amount: payment.expected_amount,
-      paid_amount: payment.paid_amount,
-      remaining_amount: payment.remaining_amount,
-      car_name: carName,
-      driver_name: driverName,
-      comment: payment.comment,
-      is_postponed: payment.is_postponed,
-      promised_date: payment.promised_date,
-    });
-  };
+  // A renter may have paid online, or a day may have passed, while the app was in the background.
+  useRefreshOnReturn(refreshAll);
 
   // Every way into the contract form goes through here, so a limit is told before the form.
   const openContractForm = (car?: CarListItem) => {
@@ -306,142 +251,101 @@ export function CarendaApp() {
     [dashboard?.overdue_payments]
   );
 
-  // Redirect in useEffect (never during render phase) to satisfy React Router rules
+  // This page is the arendator's; everyone else has their own.
+  const home = !user ? null : user.is_onboarded ? homePath(user) : "/login";
   useEffect(() => {
-    if (!user) return;
-    if (!user.is_onboarded) {
-      router.replace("/login");
-    } else if (user.role === "ijarachi" || user.role === "user") {
-      router.replace("/client");
-    }
-  }, [user, router]);
+    if (home && home !== "/") router.replace(home);
+  }, [home, router]);
 
-  if (loadFailed && !user) {
-    const mustReopen = loadFailed === "login";
+  if (loadError !== null && !user) {
     return (
-      <main className="min-h-app flex flex-col items-center justify-center gap-4 px-6 text-center bg-slate-50 text-slate-900">
-        <div className="w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
-          {mustReopen ? (
-            <Clock className="w-7 h-7" aria-hidden="true" />
-          ) : (
-            <WifiOff className="w-7 h-7" aria-hidden="true" />
-          )}
-        </div>
-        <div className="space-y-1">
-          <h1 className="text-base font-bold">
-            {mustReopen ? "Ilovani qaytadan oching" : "Ma'lumotlarni yuklab bo'lmadi"}
-          </h1>
-          <p className="text-sm text-slate-500">
-            {mustReopen
-              ? "Kirish muddati tugagan. Ilovani yopib, botdagi tugma orqali qaytadan oching."
-              : "Internet aloqasini tekshirib, qaytadan urinib ko'ring."}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (mustReopen) {
-              window.Telegram?.WebApp?.close?.();
-              return;
-            }
-            setLoadFailed(null);
-            setLoading(true);
-            loadData(true);
-          }}
-          className="inline-flex items-center gap-2 py-3 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm transition active:scale-95"
-        >
-          {mustReopen ? (
-            "Ilovani yopish"
-          ) : (
-            <>
-              <RefreshCw className="w-4 h-4" aria-hidden="true" />
-              Qayta urinish
-            </>
-          )}
-        </button>
-      </main>
+      <LoadError
+        error={loadError}
+        fullScreen
+        onRetry={() => {
+          setLoadError(null);
+          setLoading(true);
+          void loadData(true);
+        }}
+      />
     );
   }
 
-  // Block rendering Arendator UI unless strictly verified as onboarded Arendator
-  if (
-    loading ||
-    !user ||
-    !user.is_onboarded ||
-    user.role === "ijarachi" ||
-    user.role === "user"
-  ) {
-    return <CarendaSkeleton />;
-  }
+  if (loading || !user || home !== "/") return <CarendaSkeleton />;
 
   return (
-    <main className="w-full max-w-md mx-auto min-h-app bg-slate-50 text-slate-900 pb-[calc(6rem+var(--safe-bottom))] px-4 pt-4 relative overflow-x-hidden">
-      {/* Active Tab View */}
-      {activeTab === "dashboard" && (
-        <DashboardTab
-          user={user}
-          dashboard={dashboard}
-          refreshFailed={refreshFailed}
-          onRefresh={() => loadData(true)}
-          onPaymentClick={handleOpenOverduePayment}
-          onRemind={setReminderTarget}
-          onInvite={() => setInviteOpen(true)}
-          onAddContract={() => openContractForm()}
-          onOpenReport={() => setActiveTab("report")}
-          onOpenContracts={(filter) => {
-            setContractsFilter(filter);
-            setActiveTab("cars");
-          }}
-        />
-      )}
+    <main className="relative mx-auto min-h-app w-full max-w-md overflow-x-hidden bg-page px-3.5 pt-4 pb-[calc(7rem+var(--safe-bottom))] text-ink">
+      <div
+        key={activeTab}
+        style={{ "--from": back ? "-18px" : "18px" } as React.CSSProperties}
+        className={back === null ? "enter" : "animate-page"}
+      >
+        {activeTab === "dashboard" && (
+          <DashboardTab
+            user={user}
+            dashboard={dashboard}
+            loadError={loadError}
+            settled={settled}
+            onRefresh={() => loadData(true)}
+            onPaymentClick={setActivePaymentTarget}
+            onRemind={setReminderTarget}
+            onInvite={() => setInviteOpen(true)}
+            onAddContract={() => openContractForm()}
+            onOpenReport={() => setActiveTab("report")}
+            onOpenContracts={(filter) => {
+              setContractsFilter(filter);
+              setActiveTab("cars");
+            }}
+          />
+        )}
 
-      {activeTab === "report" && (
-        <ReportTab dashboard={dashboard} onBack={() => setActiveTab("dashboard")} />
-      )}
+        {activeTab === "report" && (
+          <ReportTab dashboard={dashboard} onBack={() => setActiveTab("dashboard")} />
+        )}
 
-      {activeTab === "cars" && (
-        <CarsTab
-          key={contractsFilter}
-          initialFilter={contractsFilter}
-          closedContractsCount={dashboard?.completed_contracts_count || 0}
-          cars={cars}
-          loading={loading}
-          overdueContractIds={overdueContractIds}
-          onNavigateTab={(tab) => (tab === "contract" ? openContractForm() : setActiveTab(tab))}
-          onSelectCar={(id) => setSelectedCarForDetailId(id)}
-        />
-      )}
+        {activeTab === "cars" && (
+          <CarsTab
+            key={contractsFilter}
+            initialFilter={contractsFilter}
+            closedContractsCount={dashboard?.completed_contracts_count || 0}
+            cars={cars}
+            loading={loading}
+            overdueContractIds={overdueContractIds}
+            onNavigateTab={(tab) => (tab === "contract" ? openContractForm() : setActiveTab(tab))}
+            onSelectCar={(id) => setSelectedCarForDetailId(id)}
+          />
+        )}
 
-      {activeTab === "contract" && (
-        <ContractTab
-          user={user}
-          cars={cars}
-          drivers={drivers}
-          driversFailed={driversFailed}
-          onReloadDrivers={() => {
-            setDriversFailed(false);
-            loadDrivers(true);
-          }}
-          selectedCarForRent={selectedCarForRent}
-          onSuccess={handleContractCreated}
-          onNavigateCars={() => setActiveTab("cars")}
-        />
-      )}
+        {activeTab === "contract" && (
+          <ContractTab
+            user={user}
+            cars={cars}
+            drivers={drivers}
+            driversFailed={driversFailed}
+            onReloadDrivers={() => {
+              setDriversFailed(false);
+              loadDrivers(true);
+            }}
+            selectedCarForRent={selectedCarForRent}
+            onSuccess={handleContractCreated}
+            onNavigateCars={() => setActiveTab("cars")}
+          />
+        )}
 
-      {activeTab === "settings" && (
-        <SettingsTab
-          user={user}
-          activeContractsCount={dashboard?.active_contracts_count || 0}
-          onRefreshUser={(updatedUser) => {
-            if (updatedUser) {
-              setUser(updatedUser);
-            }
-            loadData(true);
-          }}
-        />
-      )}
+        {activeTab === "settings" && (
+          <SettingsTab
+            user={user}
+            activeContractsCount={dashboard?.active_contracts_count || 0}
+            onRefreshUser={(updatedUser) => {
+              if (updatedUser) {
+                setUser(updatedUser);
+              }
+              loadData(true);
+            }}
+          />
+        )}
+      </div>
 
-      {/* Sticky Bottom Navigation Bar */}
       <BottomNav
         activeTab={activeTab}
         onTabChange={(tab) => {
@@ -456,56 +360,73 @@ export function CarendaApp() {
         overdueCount={overdueCount}
       />
 
-      {/* Modals */}
-      {activePaymentTarget && (
-        <PaymentModal
-          key={activePaymentTarget.id}
-          payment={activePaymentTarget}
-          onClose={() => setActivePaymentTarget(null)}
-          onSuccess={handlePaymentSuccess}
-        />
-      )}
+      {/* Windows. Several can be open at once, each in its own <Presence>. */}
+      <Presence>
+        {activePaymentTarget && (
+          <PaymentModal
+            key={activePaymentTarget.id}
+            payment={activePaymentTarget}
+            onClose={() => setActivePaymentTarget(null)}
+            onSuccess={(change) => {
+              const contractId = activePaymentTarget.contract_id;
+              setSettled(change && contractId ? { contractId, change } : null);
+              refreshAll();
+            }}
+          />
+        )}
+      </Presence>
 
-      {limitNotice && (
-        <LimitModal
-          title={limitNotice.title}
-          reason={limitNotice.reason}
-          actionLabel={limitNotice.actionLabel}
-          closeLabel="Yopish"
-          onClose={() => setLimitNotice(null)}
-        />
-      )}
+      <Presence>
+        {limitNotice && (
+          <LimitModal
+            title={limitNotice.title}
+            reason={limitNotice.reason}
+            actionLabel={limitNotice.actionLabel}
+            closeLabel="Yopish"
+            onClose={() => setLimitNotice(null)}
+          />
+        )}
+      </Presence>
 
-      {reminderTarget && (
-        <ReminderModal
-          key={reminderTarget.contract_id}
-          contractId={reminderTarget.contract_id}
-          renterName={reminderTarget.driver_name}
-          phone={reminderTarget.driver_phone}
-          onClose={() => setReminderTarget(null)}
-          onDone={() => void loadData(true)}
-          onInvite={() => {
-            setReminderTarget(null);
-            setInviteOpen(true);
-          }}
-        />
-      )}
+      <Presence>
+        {reminderTarget && (
+          <ReminderModal
+            key={reminderTarget.contract_id}
+            contractId={reminderTarget.contract_id}
+            renterName={reminderTarget.driver_name}
+            carName={reminderTarget.car_name}
+            plate={reminderTarget.plate_number}
+            phone={reminderTarget.driver_phone}
+            onClose={() => setReminderTarget(null)}
+            onDone={() => void loadData(true)}
+            onInvite={() => {
+              setReminderTarget(null);
+              setInviteOpen(true);
+            }}
+          />
+        )}
+      </Presence>
 
-      {inviteOpen && user.invite_link && (
-        <InviteModal inviteLink={user.invite_link} onClose={() => setInviteOpen(false)} />
-      )}
+      <Presence>
+        {inviteOpen && user.invite_link && (
+          <InviteModal inviteLink={user.invite_link} onClose={() => setInviteOpen(false)} />
+        )}
+      </Presence>
 
-      {selectedCarForDetailId && (
-        <CarDetailModal
-          carId={selectedCarForDetailId}
-          inviteLink={user.invite_link}
-          refreshTrigger={detailRefreshTrigger}
-          onClose={() => setSelectedCarForDetailId(null)}
-          onRentClick={handleRentCar}
-          onPaymentClick={handleOpenSchedulePayment}
-          onRefreshParent={handlePaymentSuccess}
-        />
-      )}
+      <Presence>
+        {selectedCarForDetailId && (
+          <CarDetailModal
+            key={selectedCarForDetailId}
+            carId={selectedCarForDetailId}
+            inviteLink={user.invite_link}
+            refreshTrigger={detailRefreshTrigger}
+            onClose={() => setSelectedCarForDetailId(null)}
+            onRentClick={handleRentCar}
+            onPaymentClick={setActivePaymentTarget}
+            onRefreshParent={() => void loadData(true)}
+          />
+        )}
+      </Presence>
     </main>
   );
 }

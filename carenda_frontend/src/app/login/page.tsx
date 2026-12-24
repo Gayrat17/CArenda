@@ -2,23 +2,44 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  Car,
-  User,
-  Shield,
-  Phone,
-  ArrowRight,
-  ArrowLeft,
-  AlertCircle,
-  Loader2,
-  Sparkles,
-  Check,
-} from "lucide-react";
-import { completeOnboarding, getBootstrap, getMe, switchRole } from "@/lib/api";
+import { Car, Check, KeyRound, Phone, User } from "lucide-react";
+import { ApiError, completeOnboarding, getBootstrap, getMe, switchRole } from "@/lib/api";
+import { cx } from "@/lib/cx";
+import { homePath, resolveUserIdentity } from "@/lib/identity";
+import { useAction } from "@/lib/useAction";
+import { useBackButton } from "@/lib/useBackButton";
+import { useIsClient } from "@/lib/useIsClient";
 import { useRefreshOnReturn } from "@/lib/useRefreshOnReturn";
 import { formatUzbekPhone } from "@/lib/utils";
+import { User as Account } from "@/types/fleet";
+import { Button } from "@/components/ui/Button";
+import { Card, TapCard } from "@/components/ui/Card";
+import { ConfirmSheet } from "@/components/ui/ConfirmSheet";
+import { Field, Input } from "@/components/ui/Field";
+import { LoadError } from "@/components/ui/LoadError";
+import { Notice } from "@/components/ui/Notice";
+import { Page } from "@/components/ui/Page";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Presence } from "@/components/ui/Presence";
+import { Loading, Skeleton } from "@/components/ui/Skeleton";
 import { WelcomeOnboarding } from "@/components/WelcomeOnboarding";
-import { useIsClient } from "@/lib/useIsClient";
+
+type Role = "arendator" | "ijarachi";
+
+const ROLES = [
+  {
+    id: "arendator" as Role,
+    icon: KeyRound,
+    name: "Arendator",
+    text: "Mashinalarim bor, ularni ijaraga beraman: shartnoma tuzaman va to'lovlarni qabul qilaman.",
+  },
+  {
+    id: "ijarachi" as Role,
+    icon: User,
+    name: "Ijarachi",
+    text: "Mashinani ijaraga olaman va to'lovlarimni kuzataman. Bog'lanish uchun arendator Telegramda taklif havolasini yuboradi.",
+  },
+];
 
 interface LoginClientEnv {
   onboardingSeen: boolean;
@@ -27,508 +48,407 @@ interface LoginClientEnv {
   telegramFullName: string;
 }
 
+interface ContactApi {
+  requestContact?: (callback: (sent: boolean) => void) => void;
+}
+
+const contactApi = () => window.Telegram?.WebApp as ContactApi | undefined;
+
 /** Reads browser/Telegram state once on the client. Not called during SSR. */
 function readLoginClientEnv(): LoginClientEnv {
   const explicitLoggedOut =
     window.location.search.includes("logged_out=1") ||
-    window.location.search.includes("switch_role=1") ||
-    window.sessionStorage.getItem("carenda_logged_out") === "true" ||
-    window.sessionStorage.getItem("carenda_switch_role") === "true";
-  const tg = (window as unknown as { Telegram?: { WebApp?: Record<string, unknown> } }).Telegram?.WebApp;
-  const tgUser = (tg?.initDataUnsafe as { user?: { first_name?: string; last_name?: string; username?: string } } | undefined)?.user;
+    window.sessionStorage.getItem("carenda_logged_out") === "true";
+  const tgUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
   const telegramFullName = tgUser
     ? [tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ") || tgUser.username || ""
     : "";
   return {
     onboardingSeen: window.localStorage.getItem("carenda_onboarding_seen") === "true",
     explicitLoggedOut,
-    hasTelegramContact: typeof tg?.requestContact === "function",
+    hasTelegramContact: typeof contactApi()?.requestContact === "function",
     telegramFullName,
   };
+}
+
+/** After the contact was sent to the bot: waits until the server has the number. */
+async function waitForPhone(): Promise<string> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 500 : 1000));
+    const me = await getMe({ forceRefresh: true }).catch(() => null);
+    const phone = (me?.phone || me?.phone_number || "").trim();
+    if (phone) return phone;
+  }
+  return "";
+}
+
+/** Registers the user; an answer lost on the way does not count as a failure. */
+async function register(role: Role, phone: string, fullName: string): Promise<Account> {
+  try {
+    return await completeOnboarding({ role, phone_number: phone, full_name: fullName.trim() || undefined });
+  } catch (err) {
+    // Registered meanwhile: in the bot, or by a first try whose answer was lost.
+    if (err instanceof ApiError && err.status === 400) {
+      const boot = await getBootstrap({ forceRefresh: true }).catch(() => null);
+      if (boot?.me?.is_onboarded) return boot.me;
+    }
+    throw err;
+  }
+}
+
+interface PhoneStepProps {
+  role: Role;
+  telegramFullName: string;
+  hasTelegramContact: boolean;
+  onBack: () => void;
+  onRegistered: (me: Account) => void;
+}
+
+function PhoneStep({ role, telegramFullName, hasTelegramContact, onBack, onRegistered }: PhoneStepProps) {
+  const [phone, setPhone] = useState("+998 ");
+  // null = untouched: prefill with the Telegram profile name.
+  const [nameInput, setNameInput] = useState<string | null>(null);
+  const fullName = nameInput ?? telegramFullName;
+  const [requestingContact, setRequestingContact] = useState(false);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const { run, stateOf, busy, error, setError } = useAction<"register">();
+  useBackButton(onBack);
+
+  const submit = (phoneToSubmit: string) =>
+    void run("register", {
+      request: () => register(role, phoneToSubmit, fullName),
+      onDone: onRegistered,
+      fallback: "Ro'yxatdan o'tib bo'lmadi. Qaytadan urinib ko'ring.",
+    });
+
+  const handleTelegramContact = () => {
+    setRequestingContact(true);
+    setError(null);
+    setPhoneError(null);
+    contactApi()?.requestContact?.(async (sent) => {
+      const received = sent ? await waitForPhone() : "";
+      setRequestingContact(false);
+      if (received) {
+        setPhone(formatUzbekPhone(received, false));
+        submit(received);
+      } else {
+        setError(
+          sent
+            ? "Raqamingiz hali yetib kelmadi. Uni quyidagi maydonga o'zingiz yozing."
+            : "Raqam yuborilmadi. Uni quyidagi maydonga o'zingiz yozing."
+        );
+      }
+    });
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (phone.replace(/\D/g, "").length < 12) {
+      setPhoneError("Raqamni to'liq yozing, masalan +998 90 123 45 67.");
+      return;
+    }
+    submit(phone);
+  };
+
+  return (
+    <div className="flex flex-1 animate-page flex-col">
+      <PageHeader
+        title="Telefon raqamingiz"
+        subtitle={`${ROLES.find(({ id }) => id === role)?.name} sifatida ro'yxatdan o'tyapsiz`}
+        onBack={onBack}
+      />
+      <p className="mb-4 px-0.5 text-[15px] leading-relaxed text-mute">
+        Hisobingiz va to&apos;lov eslatmalari shu raqamga bog&apos;lanadi.
+      </p>
+
+      <form noValidate onSubmit={handleSubmit}>
+        {error && (
+          <Notice tone="debt" className="mb-3">
+            {error}
+          </Notice>
+        )}
+        {hasTelegramContact && (
+          <>
+            <Button
+              look="main"
+              size="l"
+              wide
+              icon={Phone}
+              state={requestingContact ? "busy" : undefined}
+              disabled={busy}
+              onClick={handleTelegramContact}
+            >
+              Telegramdagi raqamni yuborish
+            </Button>
+            <p className="my-4 flex items-center gap-3 text-sm text-mute before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
+              yoki o&apos;zingiz yozing
+            </p>
+          </>
+        )}
+        <Card className="space-y-4 p-4">
+          <Field label="Telefon raqami" error={phoneError}>
+            <Input
+              type="tel"
+              autoComplete="tel"
+              value={phone}
+              onChange={(e) => {
+                setPhone(formatUzbekPhone(e.target.value, false));
+                setPhoneError(null);
+              }}
+              placeholder="+998 90 123 45 67"
+              className="num"
+            />
+          </Field>
+          <Field label="Ism va familiya (ixtiyoriy)">
+            <Input
+              autoComplete="name"
+              value={fullName}
+              onChange={(e) => setNameInput(e.target.value)}
+              placeholder="Alisher Karimov"
+            />
+          </Field>
+          <Button
+            type="submit"
+            look={hasTelegramContact ? "second" : "main"}
+            size="l"
+            wide
+            state={stateOf("register")}
+            doneLabel="Tayyor"
+            disabled={requestingContact}
+          >
+            Ro&apos;yxatdan o&apos;tish
+          </Button>
+        </Card>
+      </form>
+    </div>
+  );
 }
 
 export default function LoginPage() {
   const router = useRouter();
 
-  // Onboarding Carousel state
   // Browser/Telegram values are derived on the client instead of copied into state from
   // a mount effect; isClient keeps the first render identical to the server HTML.
   const isClient = useIsClient();
   const clientEnv = useMemo(() => (isClient ? readLoginClientEnv() : null), [isClient]);
-  // null = not chosen yet: show the carousel unless it was seen or the user just logged out.
-  const [onboardingChoice, setShowOnboarding] = useState<boolean | null>(null);
-  const showOnboarding =
-    onboardingChoice ?? (clientEnv ? !clientEnv.onboardingSeen && !clientEnv.explicitLoggedOut : false);
+  // null = not chosen yet: show the slides unless they were seen or the user just logged out.
+  const [slidesChoice, setSlidesChoice] = useState<boolean | null>(null);
+  const showSlides =
+    slidesChoice ?? (clientEnv ? !clientEnv.onboardingSeen && !clientEnv.explicitLoggedOut : false);
 
-  // Onboarding Wizard Steps: 1: Role, 2: Phone & Identity
-  const [step, setStep] = useState<1 | 2>(1);
-  const [selectedRole, setSelectedRole] = useState<"arendator" | "ijarachi" | null>(null);
+  // The registered account behind this Telegram user; null when there is none yet,
+  // undefined until the server has answered.
+  const [account, setAccount] = useState<Account | null | undefined>(undefined);
+  const [accountError, setAccountError] = useState<unknown>(null);
+  const [retrying, setRetrying] = useState(false);
 
-  // Phone and Profile state
-  const [phoneNumber, setPhoneNumber] = useState("+998 ");
-  // null = untouched: prefill with the Telegram profile name.
-  const [fullNameInput, setFullName] = useState<string | null>(null);
-  const fullName = fullNameInput ?? clientEnv?.telegramFullName ?? "";
-  const [requestingContact, setRequestingContact] = useState(false);
-  const hasTelegramContact = clientEnv?.hasTelegramContact ?? false;
+  const [roleSwitchOpen, setRoleSwitchOpen] = useState(false);
+  const roleSwitch = useAction<"switch">();
 
-  // Submitting state
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [step, setStep] = useState<"role" | "phone">("role");
+  const [selectedRole, setSelectedRole] = useState<Role | null>(null);
 
-  const openHomeIfOnboarded = useCallback(() => {
-    // User explicitly logged out or requested role switch: do not auto-redirect
-    if (readLoginClientEnv().explicitLoggedOut) return;
+  const enter = useCallback(
+    (me: Account) => {
+      window.sessionStorage.removeItem("carenda_logged_out");
+      router.replace(homePath(me));
+    },
+    [router]
+  );
 
+  // A registered user goes straight to their home page. After a logout the account is only
+  // offered: registering again is refused by the server, so there must be a way back in.
+  const checkAccount = useCallback(() => {
     getBootstrap({ forceRefresh: true })
-      .then((boot) => {
-        if (boot?.me?.is_onboarded) {
-          if (boot.me.role === "superadmin" || boot.me.is_superuser || boot.me.is_superadmin) {
-            router.replace("/superadmin");
-          } else if (boot.me.role === "ijarachi" || boot.me.role === "user") {
-            router.replace("/client");
-          } else {
-            router.replace("/");
-          }
-        }
+      .then(({ me }) => {
+        setAccountError(null);
+        if (!me?.is_onboarded) setAccount(null);
+        else if (readLoginClientEnv().explicitLoggedOut) setAccount(me);
+        else enter(me);
       })
-      .catch(() => {});
-  }, [router]);
+      .catch((err: unknown) => setAccountError(err))
+      .finally(() => setRetrying(false));
+  }, [enter]);
 
-  // Send already-onboarded users to their home page
   useEffect(() => {
-    openHomeIfOnboarded();
-  }, [openHomeIfOnboarded]);
+    checkAccount();
+  }, [checkAccount]);
 
   // Opening an invite link registers a renter in the bot while this page may stay open
-  useRefreshOnReturn(openHomeIfOnboarded, { enabled: selectedRole === null });
+  useRefreshOnReturn(checkAccount, { enabled: selectedRole === null });
 
-  // Handle Switch Role action (resets wizard and frees user from wrong role choice)
-  const handleSwitchRole = async () => {
-    setSelectedRole(null);
-    setStep(1);
-    setSubmitError(null);
+  const handleSwitchRole = () =>
+    void roleSwitch.run("switch", {
+      request: () => switchRole(),
+      onDone: () => {
+        setRoleSwitchOpen(false);
+        setAccount(null);
+      },
+      fallback: "Rolni almashtirib bo'lmadi.",
+    });
 
-    try {
-      if (typeof window !== "undefined") {
-        window.sessionStorage.setItem("carenda_switch_role", "true");
-        window.sessionStorage.setItem("carenda_logged_out", "true");
-      }
-      await switchRole();
-    } catch {
-      // Local fallback reset already applied
-    }
+  const handleSlidesDone = () => {
+    window.localStorage.setItem("carenda_onboarding_seen", "true");
+    setSlidesChoice(false);
   };
 
-  // Submit helper that completes onboarding and redirects cleanly
-  const submitOnboardingWithPhone = async (phoneToSubmit: string) => {
-    if (!selectedRole) {
-      setSubmitError("Iltimos, avval rolingizni tanlang.");
-      return;
-    }
+  // The form is for new people only: after a logout wait until the server says who this is.
+  const showForm = clientEnv !== null && (!clientEnv.explicitLoggedOut || account === null);
+  const identity = account ? resolveUserIdentity(account) : null;
+  const accountHome = account ? homePath(account) : null;
+  const roleName =
+    accountHome === "/superadmin" ? "Superadmin" : accountHome === "/client" ? "Ijarachi" : "Arendator";
 
-    const cleanPhone = phoneToSubmit.replace(/[^\d+]/g, "").trim();
-    if (cleanPhone.replace(/\D/g, "").length < 9) {
-      setSubmitError("Iltimos, to'liq telefon raqamingizni kiriting (+998 XX XXX XX XX).");
-      return;
-    }
+  if (isClient && showSlides) return <WelcomeOnboarding onComplete={handleSlidesDone} />;
 
-    setSubmitting(true);
-    setSubmitError(null);
-
-    try {
-      const res = await completeOnboarding({
-        role: selectedRole,
-        phone_number: phoneToSubmit,
-        full_name: fullName.trim() || undefined,
-      });
-
-      if (typeof window !== "undefined" && window.Telegram?.WebApp) {
-        try {
-          window.Telegram.WebApp.HapticFeedback?.notificationOccurred?.("success");
-        } catch {
-          // ignore
-        }
-      }
-
-      if (typeof window !== "undefined") {
-        window.sessionStorage.removeItem("carenda_logged_out");
-        window.sessionStorage.removeItem("carenda_switch_role");
-      }
-
-      if (res.role === "superadmin" || (res as unknown as { is_superuser?: boolean }).is_superuser) {
-        router.replace("/superadmin");
-      } else if (res.role === "ijarachi" || res.role === "user") {
-        router.replace("/client");
-      } else {
-        router.replace("/");
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Ro'yxatdan o'tishda xatolik yuz berdi.";
-      setSubmitError(msg);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // Request Contact via Telegram WebApp
-  const handleRequestTelegramContact = () => {
-    if (typeof window !== "undefined") {
-      const tg = (window as unknown as { Telegram?: { WebApp?: { requestContact?: (cb: (sent: boolean) => void) => void } } }).Telegram?.WebApp;
-      if (typeof tg?.requestContact === "function") {
-        setRequestingContact(true);
-        setSubmitError(null);
-        tg.requestContact(async (sent: boolean) => {
-          if (!sent) {
-            setRequestingContact(false);
-            setSubmitError("Telefon raqamini yuborish rad etildi. Iltimos, raqamingizni quyidagi maydonga kiriting.");
-            return;
-          }
-
-          // Contact shared to Telegram bot! Poll for updated phone in backend
-          let retrievedPhone = "";
-          for (let attempt = 0; attempt < 5; attempt++) {
-            await new Promise((r) => setTimeout(r, attempt === 0 ? 500 : 1000));
-            try {
-              const me = await getMe({ forceRefresh: true });
-              if (me?.phone || me?.phone_number) {
-                retrievedPhone = (me.phone || me.phone_number || "").trim();
-                break;
-              }
-            } catch {
-              // ignore
-            }
-          }
-
-          setRequestingContact(false);
-
-          if (retrievedPhone) {
-            setPhoneNumber(formatUzbekPhone(retrievedPhone, false));
-            await submitOnboardingWithPhone(retrievedPhone);
-          } else {
-            setSubmitError("Telefon raqamingiz bot orqali qabul qilindi. Iltimos, pastdagi 'Ro'yxatdan o'tishni yakunlash' tugmasini bosing.");
-          }
-        });
-      }
-    }
-  };
-
-  // Final Submit from Form
-  const handleCompleteOnboarding = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await submitOnboardingWithPhone(phoneNumber);
-  };
-
-  // Handle Finishing Onboarding Carousel
-  const handleFinishOnboarding = () => {
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem("carenda_onboarding_seen", "true");
-    }
-    setShowOnboarding(false);
-  };
-
-  // If user has not completed onboarding, display the modern 3-step carousel
-  if (isClient && showOnboarding) {
-    return <WelcomeOnboarding onComplete={handleFinishOnboarding} />;
+  if (showForm && step === "phone" && selectedRole && clientEnv) {
+    return (
+      <Page className="flex flex-col">
+        <PhoneStep
+          role={selectedRole}
+          telegramFullName={clientEnv.telegramFullName}
+          hasTelegramContact={clientEnv.hasTelegramContact}
+          onBack={() => setStep("role")}
+          onRegistered={enter}
+        />
+      </Page>
+    );
   }
 
   return (
-    <div className="min-h-app bg-gradient-to-b from-blue-50/70 via-slate-50 to-slate-100 flex flex-col justify-between p-3 pb-[calc(0.75rem+var(--safe-bottom))] sm:p-5 max-w-md mx-auto overflow-y-auto no-scrollbar">
-      {/* Brand Header */}
-      <div className="pt-2 sm:pt-4 pb-1 sm:pb-2 text-center space-y-1 shrink-0">
-        <div className="inline-flex items-center justify-center w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-blue-600 text-white shadow-md shadow-blue-500/20 mb-0.5">
-          <Car className="w-5 h-5 sm:w-6 sm:h-6" />
+    <Page className="flex flex-col">
+      <header className="mb-7 flex items-center gap-3 px-0.5 pt-2">
+        <span className="grid size-12 shrink-0 place-items-center rounded-control bg-brand text-white">
+          <Car className="size-6" aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-xl leading-tight font-bold tracking-[-.01em]">Carenda</p>
+          <p className="text-sm leading-snug text-mute">Mashina ijarasi va to&apos;lovlar hisobi</p>
         </div>
-        <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Carenda</h1>
-        <p className="text-[12px] sm:text-xs text-slate-500 font-medium">
-          Avtomobillarni arendaga berish va boshqarish platformasi
-        </p>
+      </header>
 
-        {/* Step Indicator */}
-        <div className="flex items-center justify-center gap-1.5 pt-1.5 sm:pt-2">
-          <div
-            className={`h-1 sm:h-1.5 rounded-full transition-all duration-300 ${
-              step >= 1 ? "w-7 sm:w-8 bg-blue-600" : "w-2 bg-slate-200"
-            }`}
-          />
-          <div
-            className={`h-1 sm:h-1.5 rounded-full transition-all duration-300 ${
-              step >= 2 ? "w-7 sm:w-8 bg-blue-600" : "w-2 bg-slate-200"
-            }`}
-          />
-        </div>
-      </div>
-
-      {/* Main Wizard Card */}
-      <div className="bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border border-slate-200/80 shadow-xs flex-1 flex flex-col justify-between my-1 sm:my-2">
-        {/* STEP 1: Select Role */}
-        {step === 1 && (
-          <div className="space-y-3 sm:space-y-4 animate-in fade-in duration-200">
-            <div>
-              <span className="text-[12px] sm:text-[12px] font-bold text-blue-600 uppercase tracking-wider">
-                1-QADAM / 2
-              </span>
-              <h2 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">
-                Rolingizni tanlang
-              </h2>
-              <p className="text-[12px] sm:text-xs text-slate-500 mt-0.5">
-                Platformadan qaysi maqsadda foydalanmoqchisiz?
-              </p>
-            </div>
-
-            <div className="space-y-2.5 sm:space-y-3 pt-1">
-              {/* Option A: Arendator */}
-              <button
-                type="button"
-                onClick={() => setSelectedRole("arendator")}
-                className={`w-full p-3 sm:p-3.5 rounded-xl sm:rounded-2xl border-2 text-left transition-all cursor-pointer flex items-start gap-3 ${
-                  selectedRole === "arendator"
-                    ? "border-blue-600 bg-blue-50/60 shadow-xs"
-                    : "border-slate-100 bg-slate-50/70 hover:border-slate-200"
-                }`}
-              >
-                <div
-                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                    selectedRole === "arendator"
-                      ? "bg-blue-600 text-white"
-                      : "bg-white text-slate-700 shadow-2xs"
-                  }`}
-                >
-                  <Shield className="w-4 h-4 sm:w-5 sm:h-5" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-bold text-xs sm:text-sm text-slate-900">
-                      Men Arendatorman
-                    </h3>
-                    {selectedRole === "arendator" && (
-                      <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-blue-600 text-white flex items-center justify-center">
-                        <Check className="w-2.5 h-2.5 sm:w-3 sm:h-3 stroke-[3]" />
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[12px] sm:text-[12px] text-slate-500 mt-0.5 leading-snug">
-                    Avtomobil egasi. Avtoparkingizni boshqaring, shartnomalar tuzing va to&apos;lovlarni qabul qiling.
-                  </p>
-                </div>
-              </button>
-
-              {/* Option B: Ijarachi */}
-              <button
-                type="button"
-                onClick={() => setSelectedRole("ijarachi")}
-                className={`w-full p-3 sm:p-3.5 rounded-xl sm:rounded-2xl border-2 text-left transition-all cursor-pointer flex items-start gap-3 ${
-                  selectedRole === "ijarachi"
-                    ? "border-blue-600 bg-blue-50/60 shadow-xs"
-                    : "border-slate-100 bg-slate-50/70 hover:border-slate-200"
-                }`}
-              >
-                <div
-                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                    selectedRole === "ijarachi"
-                      ? "bg-blue-600 text-white"
-                      : "bg-white text-slate-700 shadow-2xs"
-                  }`}
-                >
-                  <User className="w-4 h-4 sm:w-5 sm:h-5" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-bold text-xs sm:text-sm text-slate-900">
-                      Men Ijarachiman (Mijoz)
-                    </h3>
-                    {selectedRole === "ijarachi" && (
-                      <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-blue-600 text-white flex items-center justify-center">
-                        <Check className="w-2.5 h-2.5 sm:w-3 sm:h-3 stroke-[3]" />
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[12px] sm:text-[12px] text-slate-500 mt-0.5 leading-snug">
-                    Haydovchi / Mijoz. To&apos;lov jadvalingizni kuzatib boring. Bog&apos;lanish uchun arendatoringiz Telegram orqali taklif havolasini yuboradi.
-                  </p>
-                </div>
-              </button>
-            </div>
-
-            <div className="pt-3 sm:pt-4">
-              <button
-                type="button"
-                disabled={!selectedRole}
-                onClick={() => setStep(2)}
-                className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl sm:rounded-2xl shadow-xs transition active:scale-98 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-              >
-                <span>Davom etish</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Replay Onboarding button */}
-            <div className="pt-1 text-center">
-              <button
-                type="button"
-                onClick={() => setShowOnboarding(true)}
-                className="inline-flex items-center gap-1.5 text-[12px] sm:text-xs font-semibold text-slate-500 hover:text-blue-600 transition cursor-pointer py-1 px-2.5 rounded-full hover:bg-slate-100 mx-auto active:scale-95"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-blue-500" />
-                <span>Carenda haqida</span>
-              </button>
-            </div>
+      {showForm ? (
+        <div className="enter flex flex-1 flex-col">
+          <div className="px-0.5">
+            <h1 className="text-[25px] leading-[1.2] font-bold tracking-[-.02em]">Rolingizni tanlang</h1>
+            <p className="mt-1 text-[15px] text-mute">Carenda sizga nima uchun kerak?</p>
           </div>
-        )}
 
-        {/* STEP 2: Phone Verification & Identity */}
-        {step === 2 && (
-          <form onSubmit={handleCompleteOnboarding} className="space-y-3 sm:space-y-4 animate-in fade-in duration-200">
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-1.5">
-                <button
-                  type="button"
-                  onClick={() => setStep(1)}
-                  className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-600 font-medium cursor-pointer"
+          <div role="group" aria-label="Rol" className="mt-4 space-y-3">
+            {ROLES.map(({ id, icon: Icon, name, text }) => {
+              const isChosen = selectedRole === id;
+              return (
+                <TapCard
+                  key={id}
+                  aria-pressed={isChosen}
+                  onClick={() => setSelectedRole(id)}
+                  className={cx("flex! items-start gap-3 p-4 ring-2 ring-inset", isChosen ? "ring-brand" : "ring-transparent")}
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Orqaga</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSwitchRole}
-                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-blue-600 hover:text-blue-800 bg-blue-50/80 hover:bg-blue-100/80 px-2 py-0.5 rounded-lg border border-blue-200/60 transition cursor-pointer"
-                  title="Boshlang'ich rol tanlashga qaytish"
-                >
-                  <span>← Rolni o&apos;zgartirish</span>
-                </button>
-              </div>
-
-              <div className="p-2 bg-blue-50/70 border border-blue-100 rounded-xl flex items-center justify-between text-xs mb-2">
-                <span className="text-slate-500">Tanlangan rol:</span>
-                <span className="font-bold text-blue-700">
-                  {selectedRole === "arendator" ? "🏢 Arendator (Mashina egasi)" : "👤 Ijarachi (Mijoz)"}
-                </span>
-              </div>
-
-              <span className="text-[12px] sm:text-[12px] font-bold text-blue-600 uppercase tracking-wider block">
-                2-QADAM / 2
-              </span>
-              <h2 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">
-                Telefon raqamingizni tasdiqlang
-              </h2>
-              <p className="text-[12px] sm:text-xs text-slate-500 mt-0.5">
-                Hisobingiz xavfsizligi va to&apos;lov eslatmalarini qabul qilish uchun telefon raqam talab etiladi.
-              </p>
-            </div>
-
-            <div className="space-y-2.5 sm:space-y-3 pt-1">
-              {/* Optional Telegram Contact Button */}
-              {hasTelegramContact && (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleRequestTelegramContact}
-                    disabled={requestingContact || submitting}
-                    className="w-full py-2.5 sm:py-3 px-4 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 font-bold text-xs rounded-xl transition flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-50"
-                  >
-                    {requestingContact ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-                        <span>Raqam qabul qilinmoqda...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Phone className="w-3.5 h-3.5 text-blue-600" />
-                        <span>📱 Telegram orqali raqamni ulashish</span>
-                      </>
+                  <span
+                    className={cx(
+                      "grid size-11 shrink-0 place-items-center rounded-control transition-colors duration-200",
+                      isChosen ? "bg-brand text-white" : "bg-soft text-mute"
                     )}
-                  </button>
-
-                  <div className="flex items-center gap-2 py-0.5">
-                    <div className="flex-1 h-px bg-slate-200" />
-                    <span className="text-[12px] uppercase font-bold text-slate-400">
-                      yoki qo&apos;lda kiriting
+                  >
+                    <Icon className="size-[22px]" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex min-h-6 items-center justify-between gap-2 text-base font-semibold">
+                      {name}
+                      {isChosen && (
+                        <span className="grid size-6 animate-rise place-items-center rounded-full bg-brand text-white">
+                          <Check className="size-4" strokeWidth={3} aria-hidden="true" />
+                        </span>
+                      )}
                     </span>
-                    <div className="flex-1 h-px bg-slate-200" />
-                  </div>
-                </>
-              )}
+                    <span className="mt-0.5 block text-sm leading-snug text-mute">{text}</span>
+                  </span>
+                </TapCard>
+              );
+            })}
+          </div>
 
-              {/* Phone Input */}
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
-                  Telefon raqam <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="tel"
-                    required
-                    value={phoneNumber}
-                    onChange={(e) => setPhoneNumber(formatUzbekPhone(e.target.value, false))}
-                    placeholder="+998 90 123 45 67"
-                    className="w-full pl-10 pr-3 py-2.5 sm:py-3 font-mono font-bold text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                  />
-                </div>
-              </div>
-
-              {/* Full Name Input */}
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-700">
-                  Ism va Familiya <span className="text-slate-400 font-normal">(ixtiyoriy)</span>
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Alisher Navoiy"
-                    className="w-full pl-10 pr-3 py-2.5 sm:py-3 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                  />
-                </div>
-              </div>
-
-              {submitError && (
-                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-start gap-2 animate-in fade-in duration-150">
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                  <p className="font-medium leading-relaxed">{submitError}</p>
-                </div>
-              )}
-            </div>
-
-            <div className="pt-3 sm:pt-4 space-y-2">
-              <button
-                type="submit"
-                disabled={submitting || phoneNumber.replace(/\D/g, "").length < 9}
-                className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl sm:rounded-2xl shadow-xs transition active:scale-98 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Saqlanmoqda...</span>
-                  </>
+          <div className="mt-auto space-y-2 pt-6">
+            <Button look="main" size="l" wide disabled={!selectedRole} onClick={() => setStep("phone")}>
+              Davom etish
+            </Button>
+            <Button look="ghost" wide onClick={() => setSlidesChoice(true)}>
+              Carenda haqida
+            </Button>
+          </div>
+        </div>
+      ) : account && identity ? (
+        // After a logout: the account that can be opened again
+        <div className="enter">
+          <div className="px-0.5">
+            <h1 className="text-[25px] leading-[1.2] font-bold tracking-[-.02em]">Hisobdan chiqdingiz</h1>
+            <p className="mt-1 text-[15px] leading-relaxed text-mute">
+              Hisobingiz Telegramga bog&apos;langan, qayta kirish uchun parol kerak emas.
+            </p>
+          </div>
+          <Card className="mt-4 p-4">
+            <div className="flex items-center gap-3">
+              <span className="grid size-11 shrink-0 place-items-center rounded-control bg-brand-soft text-brand-ink">
+                {accountHome === "/client" ? (
+                  <User className="size-[22px]" aria-hidden="true" />
                 ) : (
-                  <>
-                    <Sparkles className="w-4 h-4 text-blue-200" />
-                    <span>Ro&apos;yxatdan o&apos;tishni yakunlash</span>
-                  </>
+                  <KeyRound className="size-[22px]" aria-hidden="true" />
                 )}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleSwitchRole}
-                className="w-full py-2 px-3 rounded-xl border border-slate-200/90 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-98 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 text-slate-500" />
-                <span>← Rolni o&apos;zgartirish</span>
-              </button>
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-[17px] leading-tight font-bold">{identity.fullName}</p>
+                <p className="mt-0.5 truncate text-sm text-mute">
+                  {[roleName, identity.phone].filter(Boolean).join(" · ")}
+                </p>
+              </div>
             </div>
-          </form>
-        )}
-      </div>
+            <Button look="main" size="l" wide className="mt-4" onClick={() => enter(account)}>
+              Qayta kirish
+            </Button>
+            {accountHome !== "/superadmin" && (
+              <Button
+                wide
+                className="mt-2"
+                onClick={() => {
+                  roleSwitch.setError(null);
+                  setRoleSwitchOpen(true);
+                }}
+              >
+                Rolni almashtirish
+              </Button>
+            )}
+          </Card>
+        </div>
+      ) : accountError !== null ? (
+        <LoadError
+          error={accountError}
+          busy={retrying}
+          onRetry={() => {
+            setRetrying(true);
+            checkAccount();
+          }}
+        />
+      ) : (
+        <Loading label="Hisobingiz tekshirilmoqda">
+          <Skeleton className="h-8 w-2/3" small />
+          <Skeleton className="h-44" />
+        </Loading>
+      )}
 
-      {/* Footer Info */}
-      <div className="text-center py-1 text-[12px] sm:text-[12px] text-slate-400 font-medium shrink-0">
-        Carenda v2.0 • Barcha huquqlar himoyalangan
-      </div>
-    </div>
+      <Presence>
+        {roleSwitchOpen && (
+          <ConfirmSheet
+            title="Rolni almashtirasizmi?"
+            text="Hozirgi rolingiz bekor qilinadi va ro'yxatdan qaytadan o'tasiz. Shartnoma va to'lovlar o'chmaydi."
+            confirmLabel="Almashtirish"
+            busy={roleSwitch.busy}
+            error={roleSwitch.error}
+            onConfirm={handleSwitchRole}
+            onClose={() => setRoleSwitchOpen(false)}
+          />
+        )}
+      </Presence>
+    </Page>
   );
 }

@@ -1,26 +1,14 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
-import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { TelegramChrome } from "@/components/TelegramChrome";
 import { DialogA11y } from "@/components/DialogA11y";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-// Mono is only used for numbers/codes on a few screens: don't preload it on every
-// page (saves ~23 KB from the critical path); it swaps in when first needed.
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-  preload: false,
-});
+import { ToastHost } from "@/components/ui/Toast";
+import { LOOK_SCRIPT } from "@/lib/theme";
 
 export const metadata: Metadata = {
-  title: "Carenda — Avtomobil arendasi boshqaruv tizimi",
-  description: "Avtomobil arendasi va to'lovlar monitoringi tizimi",
+  title: "Carenda: mashina ijarasi hisobi",
+  description: "Mashina ijarasi shartnomalari va to'lovlari",
   icons: {
     icon: "/icon.png",
     apple: "/icon.png",
@@ -28,8 +16,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#f8fafc",
-  colorScheme: "light",
+  colorScheme: "light dark",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -41,12 +28,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html
-      lang="uz"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-      suppressHydrationWarning
-    >
+    <html lang="uz" className="h-full antialiased" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: LOOK_SCRIPT }} />
         <Script
           src="https://telegram.org/js/telegram-web-app.js"
           strategy="beforeInteractive"
@@ -57,6 +41,7 @@ export default function RootLayout({
         <TelegramChrome />
         <DialogA11y />
         {children}
+        <ToastHost />
       </body>
     </html>
   );

@@ -132,7 +132,7 @@ class SubscriptionSettingsAdmin(admin.ModelAdmin):
     )
     fieldsets = (
         (
-            "Free (Sinov) tarif sozlamalari",
+            "Free tarif sozlamalari",
             {
                 "fields": (
                     "free_max_contracts",
@@ -177,6 +177,8 @@ class SubscriptionSettingsAdmin(admin.ModelAdmin):
 
 @admin.register(SubscriptionRequest)
 class SubscriptionRequestAdmin(admin.ModelAdmin):
+    """Decided only by the actions: a status changed by hand would give no subscription."""
+
     list_display = (
         "id",
         "user",
@@ -188,9 +190,11 @@ class SubscriptionRequestAdmin(admin.ModelAdmin):
     )
     list_filter = ("status", "plan_type", "created_at")
     search_fields = ("user__username", "user__full_name", "user__phone", "note", "admin_note")
-    raw_id_fields = ("user",)
-    readonly_fields = ("created_at", "reviewed_at")
+    readonly_fields = [f.name for f in SubscriptionRequest._meta.fields]
     actions = ["approve_requests", "reject_requests"]
+
+    def has_add_permission(self, request):
+        return False
 
     @admin.action(description="Tanlangan so'rovlarni tasdiqlash (30 kun faollashtirish)")
     def approve_requests(self, request, queryset):

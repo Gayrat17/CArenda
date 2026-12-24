@@ -1371,11 +1371,11 @@ async def handle_subscription_info(message: Message):
         sub_settings = SubscriptionSettings.get_settings()
 
         if owner.is_standard_plan:
-            plan_label = "Standart (To'liq)"
+            plan_label = "Standart"
             limit_str = "Cheksiz"
             exp_date = owner.subscription_expires_at or owner.expires_at
         else:
-            plan_label = f"Free ({sub_settings.free_duration_days} kunlik sinov)"
+            plan_label = f"Free ({sub_settings.free_duration_days} kun)"
             limit_str = f"{sub_settings.free_max_contracts} ta"
             exp_date = owner.trial_ends_at or owner.expires_at
 
@@ -1468,14 +1468,10 @@ async def handle_sub_approve_callback(callback: CallbackQuery):
         except SubscriptionRequest.DoesNotExist:
             return "NOT_FOUND", None
 
-        if sub_req.status != SubscriptionRequest.Status.PENDING:
-            return "ALREADY_PROCESSED", sub_req
-
-        success = process_subscription_approval(
-            sub_request=sub_req,
-            reviewer_label=f"@{admin_username}",
-        )
-        return ("SUCCESS" if success else "FAILED"), sub_req
+        if process_subscription_approval(sub_request=sub_req, reviewer_label=f"@{admin_username}"):
+            return "SUCCESS", sub_req
+        sub_req.refresh_from_db(fields=["status"])  # somebody else may have just decided
+        return "ALREADY_PROCESSED", sub_req
 
     status_res, sub_req = await do_approve()
 
@@ -1493,7 +1489,7 @@ async def handle_sub_approve_callback(callback: CallbackQuery):
         return
 
     await callback.answer("✅ Obuna 30 kunga faollashtirildi!", show_alert=False)
-    orig_text = callback.message.text or "" if callback.message else ""
+    orig_text = esc(callback.message.text or "") if callback.message else ""
     updated_text = (
         f"{orig_text}\n\n✅ <b>Tasdiqlandi (30 kun qo'shildi)</b>\n👮‍♂️ Admin: @{admin_username}"
     )
@@ -1531,14 +1527,12 @@ async def handle_sub_reject_callback(callback: CallbackQuery):
         except SubscriptionRequest.DoesNotExist:
             return "NOT_FOUND", None
 
-        if sub_req.status != SubscriptionRequest.Status.PENDING:
-            return "ALREADY_PROCESSED", sub_req
-
-        success = process_subscription_rejection(
-            sub_request=sub_req,
-            reviewer_label=f"@{admin_username}",
-        )
-        return ("SUCCESS" if success else "FAILED"), sub_req
+        if process_subscription_rejection(
+            sub_request=sub_req, reviewer_label=f"@{admin_username}"
+        ):
+            return "SUCCESS", sub_req
+        sub_req.refresh_from_db(fields=["status"])  # somebody else may have just decided
+        return "ALREADY_PROCESSED", sub_req
 
     status_res, sub_req = await do_reject()
 
@@ -1556,7 +1550,7 @@ async def handle_sub_reject_callback(callback: CallbackQuery):
         return
 
     await callback.answer("❌ Obuna so'rovi rad etildi.", show_alert=False)
-    orig_text = callback.message.text or "" if callback.message else ""
+    orig_text = esc(callback.message.text or "") if callback.message else ""
     updated_text = f"{orig_text}\n\n❌ <b>Rad etildi</b>\n👮‍♂️ Admin: @{admin_username}"
     try:
         if callback.message:

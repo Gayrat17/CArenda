@@ -1,51 +1,43 @@
+import { haptic } from "./haptic";
+
 /**
- * Mini App ichida xabar ko'rsatish.
- *
- * Telegram ichida native popup (Telegram.WebApp.showAlert) ishlatiladi — u
- * brauzerning `alert()` oynasidan farqli ravishda Telegram uslubida chiqadi va
- * barcha mijozlarda ishlaydi. Telegramdan tashqarida (dev, oddiy brauzer)
- * `window.alert` ga qaytadi.
+ * Short messages about what has just happened. They slide in at the top of the screen
+ * (components/ui/Toast.tsx) and leave by themselves, so they never stop the work.
  */
 
 type NotifyKind = "info" | "success" | "error";
 
-interface TelegramPopupApi {
-  showAlert?: (message: string, callback?: () => void) => void;
-  isVersionAtLeast?: (version: string) => boolean;
-  HapticFeedback?: { notificationOccurred?: (type: string) => void };
+export interface ToastMessage {
+  id: number;
+  kind: NotifyKind;
+  text: string;
+  detail?: string;
 }
 
-function telegram(): TelegramPopupApi | undefined {
-  if (typeof window === "undefined") return undefined;
-  return (window as unknown as { Telegram?: { WebApp?: TelegramPopupApi } }).Telegram?.WebApp;
+let current: ToastMessage | null = null;
+let lastId = 0;
+const listeners = new Set<() => void>();
+
+function show(next: ToastMessage | null) {
+  current = next;
+  listeners.forEach((listener) => listener());
 }
 
-export function notify(message: string, kind: NotifyKind = "info"): void {
-  if (typeof window === "undefined") return;
-  const tg = telegram();
+export function subscribeToToast(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
 
-  if (kind !== "info") {
-    try {
-      tg?.HapticFeedback?.notificationOccurred?.(kind);
-    } catch {
-      // eski mijozlarda qo'llab-quvvatlanmaydi
-    }
-  }
+export const getToast = () => current;
 
-  // showAlert Bot API 6.2 dan beri mavjud; eskiroq versiyada yoki boshqa popup
-  // ochiq bo'lsa xato tashlaydi — o'shanda brauzer oynasiga qaytamiz.
-  const supported =
-    typeof tg?.showAlert === "function" &&
-    (typeof tg.isVersionAtLeast !== "function" || tg.isVersionAtLeast("6.2"));
-  if (supported) {
-    try {
-      tg!.showAlert!(message);
-      return;
-    } catch {
-      // pastga tushadi
-    }
-  }
-  window.alert(message);
+export function dismissToast(id: number): void {
+  if (current?.id === id) show(null);
+}
+
+/** `detail` goes on a second, quieter line: whose payment, how much. */
+export function notify(message: string, kind: NotifyKind = "info", detail?: string): void {
+  if (kind !== "info") haptic(kind);
+  show({ id: ++lastId, kind, text: message, detail });
 }
 
 /** Xatolik obyektidan foydalanuvchiga ko'rsatiladigan matn. */

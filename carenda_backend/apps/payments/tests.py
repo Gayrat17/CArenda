@@ -7,6 +7,7 @@ from decimal import Decimal
 from unittest import mock
 
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -15,6 +16,7 @@ from apps.users.models import SubscriptionRequest, User
 
 from . import payme
 from .models import MerchantAccount, Provider, Transaction
+from .rates import RateUnavailable
 
 RATE = "12500"
 
@@ -221,6 +223,31 @@ class CheckoutTests(PaymentsTestBase):
         )
         self.assertEqual(res.data["providers"], ["click", "payme"])
 
+    def test_renter_sees_the_sum_in_uzs_before_paying(self):
+        self.month1.paid_amount = Decimal("33.33")
+        self.month1.save(update_fields=["paid_amount"])
+        url = f"/api/v1/payments/providers/?purpose=rent&installment_id={self.month1.pk}"
+
+        quote = self.renter_api.get(url).data["quote"]
+        self.assertEqual(
+            quote, {"usd_amount": "66.67", "exchange_rate": "12500.00", "amount": 833_375}
+        )
+        self.assertEqual(self.rent_checkout().data["transaction"]["amount"], quote["amount"])
+
+        with mock.patch("apps.payments.services.get_usd_uzs_rate", side_effect=RateUnavailable):
+            res = self.renter_api.get(url)
+        self.assertEqual(res.data, {"providers": ["click", "payme"], "quote": None})
+
+        MerchantAccount.objects.filter(owner=self.arendator).update(is_active=False)
+        self.assertEqual(self.renter_api.get(url).data, {"providers": [], "quote": None})
+
+    def test_another_renter_gets_no_quote(self):
+        self.renter_api.force_authenticate(self.other_arendator)
+        res = self.renter_api.get(
+            f"/api/v1/payments/providers/?purpose=rent&installment_id={self.month1.pk}"
+        )
+        self.assertEqual(res.data, {"providers": [], "quote": None})
+
     def test_status_is_private(self):
         tx_id = self.rent_checkout().data["transaction"]["id"]
         self.assertEqual(
@@ -252,6 +279,62 @@ class MerchantSettingsTests(PaymentsTestBase):
         self.assertEqual(
             self.renter_api.get("/api/v1/payments/merchant-accounts/").status_code, 403
         )
+
+
+class PaymentsAdminTests(PaymentsTestBase):
+    def setUp(self):
+        super().setUp()
+        boss = User.objects.create_superuser(username="boss", password="pass", telegram_id=5009)
+        self.client.force_login(boss)
+
+    def save_merchant(self, **changes):
+        url = reverse("admin:payments_merchantaccount_change", args=[self.click_rent.pk])
+        data = {
+            "owner": self.arendator.pk,
+            "provider": "click",
+            "merchant_id": "111",
+            "service_id": "222",
+            "secret_key": "",
+            "is_active": "on",
+            **changes,
+        }
+        self.assertRedirects(
+            self.client.post(url, data), reverse("admin:payments_merchantaccount_changelist")
+        )
+        self.click_rent.refresh_from_db()
+
+    def test_secret_key_is_never_shown(self):
+        page = self.client.get(
+            reverse("admin:payments_merchantaccount_change", args=[self.click_rent.pk])
+        )
+        self.assertContains(page, "Maxfiy kalit")
+        self.assertNotContains(page, "click-secret")
+
+    def test_empty_key_keeps_the_stored_one(self):
+        self.save_merchant(merchant_id="112")
+        self.assertEqual(
+            (self.click_rent.merchant_id, self.click_rent.secret_key), ("112", "click-secret")
+        )
+        self.save_merchant(secret_key="new-secret")
+        self.assertEqual(self.click_rent.secret_key, "new-secret")
+
+    def test_a_new_account_needs_a_key(self):
+        page = self.client.post(
+            reverse("admin:payments_merchantaccount_add"),
+            {"owner": self.other_arendator.pk, "provider": "click", "merchant_id": "5"},
+        )
+        self.assertContains(page, "Maxfiy kalitni kiriting.")
+
+    def test_online_payment_cannot_be_deleted(self):
+        self.rent_checkout()
+        tx = Transaction.objects.get()
+        delete = reverse("admin:payments_transaction_delete", args=[tx.pk])
+        self.assertEqual(self.client.post(delete, {"post": "yes"}).status_code, 403)
+        self.client.post(
+            reverse("admin:payments_transaction_changelist"),
+            {"action": "delete_selected", "_selected_action": [tx.pk], "post": "yes"},
+        )
+        self.assertTrue(Transaction.objects.filter(pk=tx.pk).exists())
 
 
 class ClickWebhookTests(PaymentsTestBase):

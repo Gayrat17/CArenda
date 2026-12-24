@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from decimal import Decimal
 from html import escape as esc
 
 from aiogram import Bot
@@ -98,12 +99,15 @@ def send_payment_receipt_notification_task(payment_id: int, amount_paid: str) ->
     car_name = esc(payment.contract.car.name)
     plate_number = esc(payment.contract.car.plate_number)
     owner_name = esc(payment.contract.owner.full_name or payment.contract.owner.username or "")
+    # The payment may have covered several months, so the whole contract's debt is named
+    owed = sum((p.remaining_amount for p in payment.contract.payments.all()), Decimal(0))
 
     text = (
-        f"💳 <b>To'lov qabul qilindi!</b>\n\n🚗 Avtomobil: <b>{car_name} ({plate_number})</b>\n"
-        f"🏢 Arendator: <b>{owner_name}</b>\n💵 Qabul qilingan summa: <b>${amount_paid}</b>\n"
-        f"📅 Sana: <b>{payment.month_number}-oy to'lovi ({payment.due_date})</b>\n"
-        f"📊 Qolgan qarzdorlik: <b>${payment.remaining_amount:.2f}</b>\n\n"
+        f"💳 <b>To'lov qabul qilindi!</b>\n\n🚗 Mashina: <b>{car_name} ({plate_number})</b>\n"
+        f"🏢 Arendator: <b>{owner_name}</b>\n"
+        f"💵 Qabul qilingan summa: <b>${Decimal(amount_paid):,.2f}</b>\n"
+        f"📅 Sana: <b>{payment.month_number}-oy to'lovi ({payment.due_date:%d.%m.%Y})</b>\n"
+        f"📊 Shartnoma bo'yicha qolgan qarz: <b>${owed:,.2f}</b>\n\n"
         f"<i>To'lovlar jadvali bilan shaxsiy kabinetingizda tanishishingiz mumkin.</i>"
     )
 

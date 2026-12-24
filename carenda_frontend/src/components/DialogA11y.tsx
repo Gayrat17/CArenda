@@ -23,19 +23,7 @@ import { useEffect } from "react";
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-type TelegramBackButton = {
-  isVisible?: boolean;
-  show: () => void;
-  hide: () => void;
-  onClick: (cb: () => void) => void;
-  offClick: (cb: () => void) => void;
-};
-
-function backButton(): TelegramBackButton | null {
-  const tg = (window as unknown as { Telegram?: { WebApp?: { BackButton?: TelegramBackButton } } })
-    .Telegram?.WebApp;
-  return tg?.BackButton ?? null;
-}
+const backButton = () => window.Telegram?.WebApp?.BackButton ?? null;
 
 interface Entry {
   el: HTMLElement;
@@ -151,7 +139,13 @@ export function DialogA11y() {
     };
 
     const observer = new MutationObserver(sync);
-    observer.observe(document.body, { childList: true, subtree: true });
+    // A window on its way out drops aria-modal first: the page is free before it is gone.
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["aria-modal"],
+    });
     document.addEventListener("keydown", onKeyDown);
     sync();
 

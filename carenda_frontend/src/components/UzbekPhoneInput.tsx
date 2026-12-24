@@ -1,6 +1,9 @@
 "use client";
 
 import React, { useId } from "react";
+import { Check } from "lucide-react";
+import { Input, useField } from "@/components/ui/Field";
+import { cx } from "@/lib/cx";
 import { formatUzbekPhone, validateUzbekPhone } from "@/lib/utils";
 
 export interface UzbekPhoneInputProps {
@@ -12,7 +15,6 @@ export interface UzbekPhoneInputProps {
   disabled?: boolean;
   placeholder?: string;
   className?: string;
-  onOperatorErrorChange?: (hasError: boolean) => void;
   showStatusBadge?: boolean;
 }
 
@@ -24,11 +26,12 @@ export function UzbekPhoneInput({
   required = false,
   disabled = false,
   placeholder = "+998 (90) 123-45-67",
-  className = "",
+  className,
   showStatusBadge = true,
 }: UzbekPhoneInputProps) {
   const autoId = useId();
-  const inputId = id || autoId;
+  const field = useField();
+  const inputId = id ?? field.id ?? autoId;
 
   // Validate current value
   const phoneInfo = validateUzbekPhone(value);
@@ -70,7 +73,7 @@ export function UzbekPhoneInput({
   return (
     <div className="w-full">
       <div className="relative">
-        <input
+        <Input
           id={inputId}
           name={name}
           type="tel"
@@ -81,29 +84,22 @@ export function UzbekPhoneInput({
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
           autoComplete="tel"
-          className={`w-full px-3.5 py-2.5 text-sm font-mono font-semibold bg-white border rounded-xl transition focus:outline-hidden ${
-            hasOperatorError
-              ? "border-rose-400 text-rose-900 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
-              : "border-slate-200 text-slate-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-          } ${className}`}
+          aria-invalid={hasOperatorError || field["aria-invalid"] || undefined}
+          className={cx("num font-semibold", showStatusBadge && "pr-10", className)}
         />
 
-        {showStatusBadge && (
-          <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none select-none">
-            {hasOperatorError ? (
-              <span className="text-xs text-rose-600 font-bold">❌</span>
-            ) : phoneInfo.isValid ? (
-              <span className="text-xs text-emerald-600 font-bold">✓</span>
-            ) : null}
-          </div>
+        {showStatusBadge && phoneInfo.isValid && !hasOperatorError && (
+          <Check
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 right-3.5 size-4 -translate-y-1/2 text-paid"
+          />
         )}
       </div>
 
-      {/* Operator error message */}
-      {hasOperatorError && (
-        <p className="mt-1 text-xs text-rose-600 font-semibold flex items-center gap-1 animate-in fade-in duration-150">
-          <span>⚠️</span>
-          <span>Noto&apos;g&apos;ri operator kodi kiritildi</span>
+      {/* A message of the field itself stands in the same place */}
+      {hasOperatorError && !field["aria-invalid"] && (
+        <p className="mt-1.5 animate-rise text-[13px] leading-snug font-semibold text-debt-ink">
+          Noto&apos;g&apos;ri operator kodi kiritildi
         </p>
       )}
     </div>

@@ -56,7 +56,6 @@ export interface SuperadminArendatorItem {
   cars_count: number;
   active_contracts_count: number;
   is_frozen: boolean;
-  can_monitor_renters?: boolean;
   is_superuser: boolean;
   is_onboarded: boolean;
   is_subscription_active: boolean;
@@ -67,6 +66,15 @@ export interface SuperadminArendatorItem {
   subscription_expires_at: string | null;
   expires_at: string | null;
   expires_date: string | null;
+  /** The payment request that waits for review; granting a subscription closes it too. */
+  pending_request: { id: number; amount: number; created_at: string } | null;
+}
+
+export interface TriggerNotificationsResponse {
+  detail: string;
+  /** Messages really sent: 0 when everybody already got today's. */
+  arendator_alerts_sent: number;
+  ijarachi_alerts_sent: number;
 }
 
 export interface SuperadminArendatorsResponse {

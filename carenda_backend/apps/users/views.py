@@ -6,7 +6,7 @@ from html import escape as esc
 
 import segno
 from django.conf import settings
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -44,7 +44,7 @@ from apps.users.serializers import (
     UserMeUpdateSerializer,
 )
 from apps.users.services import (
-    grant_arendator_subscription,
+    grant_subscription_by_hand,
     process_subscription_approval,
     process_subscription_rejection,
 )
@@ -149,7 +149,7 @@ def notify_admins_of_subscription_request(sub_request: SubscriptionRequest) -> b
 
     text = (
         "🔔 <b>Yangi obuna so'rovi (Paynet / Karta)!</b>\n\n"
-        f"👤 <b>Mijoz:</b> {esc(user.full_name or user.username or '')}"
+        f"👤 <b>Arendator:</b> {esc(user.full_name or user.username or '')}"
         f" (@{esc(user.username or 'mavjud emas')})\n"
         f"📱 <b>Telefon:</b> {esc(user.phone or 'kiritilmagan')}\n"
         f"📦 <b>Tarif:</b> <b>{plan_name}</b>\n💰 <b>Summa:</b> <b>{amount_str} UZS</b>\n"
@@ -348,7 +348,7 @@ class SubscriptionStatusAPIView(APIView):
             plan_label = "Standart"
         else:
             plan_code = "free"
-            plan_label = "Free (Sinov)"
+            plan_label = "Free"
 
         now = timezone.now()
         target_expiry = (
@@ -604,6 +604,15 @@ class SwitchRoleAPIView(APIView):
 # =============================================================================
 
 
+def _matches_search(user: User, query: str) -> bool:
+    """By name, username or phone; a phone is found however it is stored or typed."""
+    phones = [user.phone or "", user.phone_number or ""]
+    if query in " ".join([user.full_name or "", user.username or "", *phones]).lower():
+        return True
+    digits = re.sub(r"[\s()+-]", "", query)
+    return digits.isdecimal() and any(digits in re.sub(r"\D", "", phone) for phone in phones)
+
+
 class SuperadminArendatorsAPIView(APIView):
     """
     Lists all Arendators (lessors) with top KPI metrics, search, and status filter.
@@ -623,6 +632,15 @@ class SuperadminArendatorsAPIView(APIView):
                     "contracts", filter=Q(contracts__is_active=True), distinct=True
                 ),
                 annotated_total_contracts=Count("contracts", distinct=True),
+            )
+            .prefetch_related(
+                Prefetch(
+                    "subscription_requests",
+                    queryset=SubscriptionRequest.objects.filter(
+                        status=SubscriptionRequest.Status.PENDING
+                    ),
+                    to_attr="waiting_requests",
+                )
             )
             .order_by("-date_joined")
         )
@@ -674,20 +692,8 @@ class SuperadminArendatorsAPIView(APIView):
 
         filtered = []
         for u in all_arendators:
-            if search_q:
-                haystack = " ".join(
-                    filter(
-                        None,
-                        [
-                            u.full_name,
-                            u.phone,
-                            u.phone_number,
-                            u.username,
-                        ],
-                    )
-                ).lower()
-                if search_q not in haystack:
-                    continue
+            if search_q and not _matches_search(u, search_q):
+                continue
 
             if (
                 filter_tab == "frozen"
@@ -717,19 +723,23 @@ class SuperadminArendatorsAPIView(APIView):
 class SuperadminToggleFreezeAPIView(APIView):
     """
     Freezes or unfreezes an Arendator account.
-    POST /api/superadmin/arendators/<int:pk>/toggle-freeze/
+    POST /api/superadmin/arendators/<int:pk>/toggle-freeze/ {"frozen": true|false}
+    Without "frozen" the current state is reversed; with it a repeated request changes nothing.
     """
 
     permission_classes = [IsAuthenticated, IsSuperAdmin]
 
     def post(self, request, pk):
         target = get_object_or_404(User, pk=pk)
-        if target.pk == request.user.pk and not target.is_frozen:
+        frozen = request.data.get("frozen")
+        if not isinstance(frozen, bool):
+            frozen = not target.is_frozen
+        if target.pk == request.user.pk and frozen:
             return Response(
                 {"detail": "O'zingizning superadmin hisobingizni muzlatib qo'ya olmaysiz."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        target.is_frozen = not target.is_frozen
+        target.is_frozen = frozen
         target.save(update_fields=["is_frozen"])
         invalidate_tenant_cache(target.id, getattr(target, "telegram_id", None))
 
@@ -737,33 +747,6 @@ class SuperadminToggleFreezeAPIView(APIView):
             f"❄️ {target.full_name or target.username} hisobi muzlatildi."
             if target.is_frozen
             else f"▶️ {target.full_name or target.username} hisobi muzlatishdan chiqarildi."
-        )
-        return Response(
-            {
-                "detail": msg,
-                "arendator": SuperadminArendatorSerializer(target).data,
-            }
-        )
-
-
-class SuperadminToggleMonitoringAPIView(APIView):
-    """
-    Toggles renter monitoring permission for an Arendator.
-    POST /api/superadmin/arendators/<int:pk>/toggle-monitoring/
-    """
-
-    permission_classes = [IsAuthenticated, IsSuperAdmin]
-
-    def post(self, request, pk):
-        target = get_object_or_404(User, pk=pk)
-        target.can_monitor_renters = not getattr(target, "can_monitor_renters", True)
-        target.save(update_fields=["can_monitor_renters"])
-        invalidate_tenant_cache(target.id, getattr(target, "telegram_id", None))
-
-        msg = (
-            f"✅ {target.full_name or target.username} uchun mijozlar monitoringi yoqildi."
-            if target.can_monitor_renters
-            else f"🚫 {target.full_name or target.username} uchun mijozlar monitoringi o'chirildi."
         )
         return Response(
             {
@@ -790,10 +773,16 @@ class SuperadminGrantSubscriptionAPIView(APIView):
         except (ValueError, TypeError):
             days = 30
 
-        grant_arendator_subscription(user=target, days=days, notify=True)
+        reviewer = request.user.username or request.user.full_name or "Superadmin"
+        request_closed = grant_subscription_by_hand(
+            user=target, days=days, reviewer_label=reviewer
+        )
+        detail = f"✅ Standart obuna {days} kunga faollashtirildi!"
+        if request_closed:
+            detail += " Kutilayotgan to'lov so'rovi ham yopildi."
         return Response(
             {
-                "detail": f"✅ Standart obuna {days} kunga muvaffaqiyatli faollashtirildi!",
+                "detail": detail,
                 "arendator": SuperadminArendatorSerializer(target).data,
             }
         )
@@ -845,6 +834,15 @@ class SuperadminSubscriptionRequestsAPIView(APIView):
         return Response(serializer.data)
 
 
+def _already_reviewed(sub_req: SubscriptionRequest) -> Response:
+    """For a request that another admin (or the bot) has decided, maybe a moment ago."""
+    sub_req.refresh_from_db(fields=["status"])
+    return Response(
+        {"detail": f"Bu so'rov allaqachon ko'rib chiqilgan ({sub_req.get_status_display()})."},
+        status=status.HTTP_400_BAD_REQUEST,
+    )
+
+
 class SuperadminApproveRequestAPIView(APIView):
     """
     Approves a pending SubscriptionRequest from Superadmin Web UI.
@@ -855,17 +853,9 @@ class SuperadminApproveRequestAPIView(APIView):
 
     def post(self, request, pk):
         sub_req = get_object_or_404(SubscriptionRequest.objects.select_related("user"), pk=pk)
-        if sub_req.status != SubscriptionRequest.Status.PENDING:
-            return Response(
-                {
-                    "detail": (
-                        f"Bu so'rov allaqachon ko'rib chiqilgan ({sub_req.get_status_display()})."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
         reviewer = request.user.username or request.user.full_name or "Superadmin"
-        process_subscription_approval(sub_request=sub_req, reviewer_label=reviewer)
+        if not process_subscription_approval(sub_request=sub_req, reviewer_label=reviewer):
+            return _already_reviewed(sub_req)
         return Response(
             {
                 "detail": "✅ To'lov tasdiqlandi va Standart obuna (+30 kun) faollashtirildi!",
@@ -884,18 +874,12 @@ class SuperadminRejectRequestAPIView(APIView):
 
     def post(self, request, pk):
         sub_req = get_object_or_404(SubscriptionRequest.objects.select_related("user"), pk=pk)
-        if sub_req.status != SubscriptionRequest.Status.PENDING:
-            return Response(
-                {
-                    "detail": (
-                        f"Bu so'rov allaqachon ko'rib chiqilgan ({sub_req.get_status_display()})."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
         reason = str(request.data.get("reason") or "").strip()
         reviewer = request.user.username or request.user.full_name or "Superadmin"
-        process_subscription_rejection(sub_request=sub_req, reviewer_label=reviewer, reason=reason)
+        if not process_subscription_rejection(
+            sub_request=sub_req, reviewer_label=reviewer, reason=reason
+        ):
+            return _already_reviewed(sub_req)
         return Response(
             {
                 "detail": "❌ To'lov so'rovi rad etildi.",

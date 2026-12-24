@@ -42,6 +42,7 @@ declare global {
         ready?: () => void;
         expand?: () => void;
         platform?: string;
+        colorScheme?: "light" | "dark";
         isFullscreen?: boolean;
         requestFullscreen?: () => void;
         openLink?: (url: string) => void;
@@ -52,9 +53,17 @@ declare global {
         offEvent?: (event: string, handler: (data?: { error?: string }) => void) => void;
         disableVerticalSwipes?: () => void;
         showAlert?: (message: string, callback?: () => void) => void;
+        BackButton?: {
+          isVisible?: boolean;
+          show: () => void;
+          hide: () => void;
+          onClick: (callback: () => void) => void;
+          offClick: (callback: () => void) => void;
+        };
         HapticFeedback?: {
           notificationOccurred?: (type: string) => void;
           impactOccurred?: (style: string) => void;
+          selectionChanged?: () => void;
         };
         [key: string]: unknown;
       };
@@ -174,31 +183,12 @@ export async function logout(): Promise<void> {
 }
 
 /**
- * Resets user onboarding and role state on backend and client,
- * safely allowing the user to select Arendator or Ijarachi anew.
+ * Resets the role on the server, so that another one can be chosen. When the server refuses
+ * (e.g. an arendator with running contracts), throws its explanation and nothing changes.
  */
 export async function switchRole(): Promise<void> {
-  try {
-    await apiFetch("/auth/switch-role/", { method: "POST", forceRefresh: true });
-  } catch (err) {
-    console.warn("Backend switch-role request note:", err);
-  } finally {
-    clearApiCache();
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.removeItem("user_role");
-        window.localStorage.removeItem("role");
-        window.sessionStorage.removeItem("user_role");
-        window.sessionStorage.setItem("carenda_switch_role", "true");
-        window.sessionStorage.setItem("carenda_logged_out", "true");
-      } catch {
-        // ignore
-      }
-      window.location.replace("/login?switch_role=1");
-    }
-  }
+  await apiFetch("/auth/switch-role/", { method: "POST" });
 }
-
 
 /**
  * Synchronously reads the cached Bootstrap payload from memory or localStorage.
@@ -255,6 +245,11 @@ export class ApiError extends Error {
   }
 }
 
+/** Telegram's login data is valid for a limited time; only reopening the app renews it. */
+export function isLoginExpired(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 401 || err.status === 403);
+}
+
 // DRF validation errors look like {"field": ["message", ...], "non_field_errors": [...]}:
 // show the messages themselves, never the raw JSON.
 function fieldErrorsText(data: unknown): string {
@@ -268,6 +263,29 @@ function fieldErrorsText(data: unknown): string {
   return messages.length ? Array.from(new Set(messages)).join(" ") : "So'rovda xatolik bor.";
 }
 
+const UNREACHABLE =
+  "Server bilan aloqa yo'q. Internetni tekshirib, birozdan so'ng qayta urinib ko'ring.";
+
+/** Telegram's signed login data; empty in an ordinary browser. */
+function getInitData(): string {
+  if (typeof window === "undefined") return "";
+  const initData = window.Telegram?.WebApp?.initData?.trim() || "";
+  if (initData || !window.location.hash.includes("tgWebAppData=")) return initData;
+  try {
+    return new URLSearchParams(window.location.hash.substring(1)).get("tgWebAppData") || "";
+  } catch {
+    return "";
+  }
+}
+
+function getAuthHeader(): string {
+  const initData = getInitData();
+  if (!initData) return "tma dev";
+  // Safely encode non-ASCII characters (e.g. smart quotes, Cyrillic, Uzbek letters)
+  // so Headers.set never throws WebKit 'TypeError: Load failed' or ByteString errors
+  return `tma ${/[^\x00-\x7F]/.test(initData) ? encodeURI(initData) : initData}`;
+}
+
 export async function apiFetch<T>(
   endpoint: string,
   options: ApiFetchOptions = {}
@@ -279,27 +297,7 @@ export async function apiFetch<T>(
   }
   const url = `${API_BASE_URL}${cleanEndpoint}`;
 
-  // Read Telegram initData from WebApp or URL hash fallback
-  let initData = "";
-  if (typeof window !== "undefined") {
-    initData = window.Telegram?.WebApp?.initData?.trim() || "";
-    if (!initData && window.location.hash.includes("tgWebAppData=")) {
-      try {
-        const hashParams = new URLSearchParams(window.location.hash.substring(1));
-        initData = hashParams.get("tgWebAppData") || "";
-      } catch {
-        // ignore
-      }
-    }
-  }
-
-  // Safely encode non-ASCII characters (e.g. smart quotes, Cyrillic, Uzbek letters)
-  // so Headers.set never throws WebKit 'TypeError: Load failed' or ByteString errors
-  let safeInitData = initData;
-  if (safeInitData && /[^\x00-\x7F]/.test(safeInitData)) {
-    safeInitData = encodeURI(safeInitData);
-  }
-  const authHeaderValue = safeInitData ? `tma ${safeInitData}` : "tma dev";
+  const authHeaderValue = getAuthHeader();
 
   const cacheKey = `${authHeaderValue}:${cleanEndpoint}`;
 
@@ -344,11 +342,8 @@ export async function apiFetch<T>(
       ...fetchOptions,
       headers,
     });
-  } catch (netErr: unknown) {
-    const errorMsg = netErr instanceof Error ? netErr.message : String(netErr);
-    throw new Error(
-      `Tarmoq xatoligi (API ga ulanib bo'lmadi: ${errorMsg}). Backend server ishlayotganligini tekshiring.`
-    );
+  } catch {
+    throw new Error(UNREACHABLE);
   }
 
   if (!response.ok) {
@@ -386,9 +381,7 @@ export async function apiFetch<T>(
       errorBody.includes("ECONNREFUSED") ||
       errorBody.includes("Failed to proxy")
     ) {
-      throw new Error(
-        "Backend serverga ulanib bo'lmadi (127.0.0.1:8000). Iltimos, Django backend serverni ishga tushiring."
-      );
+      throw new Error(UNREACHABLE);
     }
 
     throw new ApiError(errorBody || `HTTP error ${response.status}`, response.status, errorCode);
@@ -553,6 +546,10 @@ export async function getContracts(
   return apiFetch<ContractSummary[]>(`/contracts/${query}`, options);
 }
 
+export async function getContract(contractId: number): Promise<Contract> {
+  return apiFetch<Contract>(`/contracts/${contractId}/`, { forceRefresh: true });
+}
+
 export async function createContract(
   payload: CreateContractPayload
 ): Promise<Contract> {
@@ -613,91 +610,53 @@ export async function postponePayment(
 }
 
 // Excel Export
-export async function downloadExcelReport(): Promise<void> {
-  let initData = "";
-  if (typeof window !== "undefined") {
-    initData = window.Telegram?.WebApp?.initData?.trim() || "";
+/**
+ * Telegram's WebViews block file downloads on phones, so inside Telegram the bot sends the
+ * file to the chat instead. X-Sent-To-Bot tells whether it really got there.
+ */
+async function downloadExcel(endpoint: string, filename: string): Promise<void> {
+  const isTelegram = Boolean(getInitData());
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}${isTelegram ? "?send_to_bot=1" : ""}`, {
+      headers: { Authorization: getAuthHeader() },
+    });
+  } catch {
+    throw new Error(UNREACHABLE);
   }
-  const isTelegram = Boolean(initData);
-  const cleanEndpoint = `/export/excel/${isTelegram ? "?send_to_bot=1" : ""}`;
-  const url = `${API_BASE_URL}${cleanEndpoint}`;
-
-  const authHeaderValue = initData ? `tma ${initData}` : "tma dev";
-
-  const response = await fetch(url, {
-    headers: {
-      Authorization: authHeaderValue,
-    },
-  });
-
   if (!response.ok) {
-    throw new Error("Excel hisobotini yuklab olishda xatolik yuz berdi.");
+    throw new Error("Excel hisobotini tayyorlashda xatolik yuz berdi. Qayta urinib ko'ring.");
   }
 
-  // Inside Telegram WebApp, mobile WebViews block blob downloads and trigger broken "open link" popups.
-  // Instead, the file is delivered directly to the user's Telegram chat by the bot.
   if (isTelegram) {
-    notify(
-      "✅ Umumiy park Excel (.xlsx) hisoboti Telegram botingizga yuborildi!\n\nBot chatidan faylni ko'rishingiz yoki yuklab olishingiz mumkin.",
-      "success"
-    );
+    if (response.headers.get("X-Sent-To-Bot") !== "1") {
+      throw new Error(
+        "Bot faylni yubora olmadi. Bot bilan suhbatni ochib, «Start»ni bosing va qayta urinib ko'ring."
+      );
+    }
+    notify("Excel fayl bot bilan suhbatingizga yuborildi.", "success");
     return;
   }
 
-  const blob = await response.blob();
-  const downloadUrl = window.URL.createObjectURL(blob);
+  const downloadUrl = window.URL.createObjectURL(await response.blob());
   const a = document.createElement("a");
   a.href = downloadUrl;
-  a.download = "carenda_hisobot.xlsx";
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   window.URL.revokeObjectURL(downloadUrl);
 }
 
-export async function downloadSingleContractExcel(
-  contractId: number,
-  filename?: string
-): Promise<void> {
-  let initData = "";
-  if (typeof window !== "undefined") {
-    initData = window.Telegram?.WebApp?.initData?.trim() || "";
-  }
-  const isTelegram = Boolean(initData);
-  const cleanEndpoint = `/contracts/${contractId}/export/excel/${isTelegram ? "?send_to_bot=1" : ""}`;
-  const url = `${API_BASE_URL}${cleanEndpoint}`;
+export function downloadExcelReport(): Promise<void> {
+  return downloadExcel("/export/excel/", "carenda_hisobot.xlsx");
+}
 
-  const authHeaderValue = initData ? `tma ${initData}` : "tma dev";
-
-  const response = await fetch(url, {
-    headers: {
-      Authorization: authHeaderValue,
-    },
-  });
-
-  if (!response.ok) {
-    throw new Error("Shartnoma Excel hisobotini yuklab olishda xatolik yuz berdi.");
-  }
-
-  // Inside Telegram WebApp, mobile WebViews block blob downloads and trigger broken "open link" popups.
-  // Instead, the file is delivered directly to the user's Telegram chat by the bot.
-  if (isTelegram) {
-    notify(
-      "✅ Shartnoma Excel (.xlsx) hisoboti Telegram botingizga yuborildi!\n\nBot chatidan faylni ko'rishingiz yoki yuklab olishingiz mumkin.",
-      "success"
-    );
-    return;
-  }
-
-  const blob = await response.blob();
-  const downloadUrl = window.URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = downloadUrl;
-  a.download = filename || `shartnoma_${contractId}.xlsx`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.URL.revokeObjectURL(downloadUrl);
+export function downloadSingleContractExcel(contractId: number, filename?: string): Promise<void> {
+  return downloadExcel(
+    `/contracts/${contractId}/export/excel/`,
+    filename || `shartnoma_${contractId}.xlsx`
+  );
 }
 
 // User (Driver) Schedule API
@@ -711,47 +670,11 @@ export async function getClientDashboard(options?: { forceRefresh?: boolean }): 
   return apiFetch<import("@/types/fleet").ClientDashboardResponse>("/client/dashboard/", options);
 }
 
-export async function downloadClientContractExcel(
-  contractId: number,
-  filename?: string
-): Promise<void> {
-  let initData = "";
-  if (typeof window !== "undefined") {
-    initData = window.Telegram?.WebApp?.initData?.trim() || "";
-  }
-  const isTelegram = Boolean(initData);
-  const cleanEndpoint = `/client/contracts/${contractId}/export/excel/${isTelegram ? "?send_to_bot=1" : ""}`;
-  const url = `${API_BASE_URL}${cleanEndpoint}`;
-
-  const authHeaderValue = initData ? `tma ${initData}` : "tma dev";
-
-  const response = await fetch(url, {
-    headers: {
-      Authorization: authHeaderValue,
-    },
-  });
-
-  if (!response.ok) {
-    throw new Error("Shartnoma Excel hisobotini yuklab olishda xatolik yuz berdi.");
-  }
-
-  if (isTelegram) {
-    notify(
-      "✅ Shartnoma to'lov jadvali Excel (.xlsx) formati Telegram botingizga yuborildi!\n\nBot chatidan faylni ko'rishingiz yoki yuklab olishingiz mumkin.",
-      "success"
-    );
-    return;
-  }
-
-  const blob = await response.blob();
-  const downloadUrl = window.URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = downloadUrl;
-  a.download = filename || `shartnoma_${contractId}.xlsx`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.URL.revokeObjectURL(downloadUrl);
+export function downloadClientContractExcel(contractId: number, filename?: string): Promise<void> {
+  return downloadExcel(
+    `/client/contracts/${contractId}/export/excel/`,
+    filename || `shartnoma_${contractId}.xlsx`
+  );
 }
 
 // Subscription & Payment Settings APIs
@@ -825,30 +748,20 @@ export async function getSuperadminArendators(params?: {
   });
 }
 
-export async function toggleArendatorFreeze(
-  id: number
+export async function setArendatorFrozen(
+  id: number,
+  frozen: boolean
 ): Promise<{ detail: string; arendator: import("@/types/subscription").SuperadminArendatorItem }> {
   return apiFetch<{ detail: string; arendator: import("@/types/subscription").SuperadminArendatorItem }>(
     `/superadmin/arendators/${id}/toggle-freeze/`,
     {
       method: "POST",
-      body: JSON.stringify({}),
+      body: JSON.stringify({ frozen }),
     }
   );
 }
 
-export async function toggleArendatorMonitoring(
-  id: number
-): Promise<{ detail: string; arendator: import("@/types/subscription").SuperadminArendatorItem }> {
-  return apiFetch<{ detail: string; arendator: import("@/types/subscription").SuperadminArendatorItem }>(
-    `/superadmin/arendators/${id}/toggle-monitoring/`,
-    {
-      method: "POST",
-      body: JSON.stringify({}),
-    }
-  );
-}
-
+/** Also approves the arendator's waiting payment request, if there is one. */
 export async function grantArendatorSubscription(
   id: number,
   days = 30
@@ -906,11 +819,13 @@ export async function rejectSuperadminRequest(
   );
 }
 
-export async function triggerNotifications(): Promise<{ detail: string }> {
-  return apiFetch<{ detail: string }>("/superadmin/trigger-notifications/", {
-    method: "POST",
-    forceRefresh: true,
-  });
+export async function triggerNotifications(): Promise<
+  import("@/types/subscription").TriggerNotificationsResponse
+> {
+  return apiFetch<import("@/types/subscription").TriggerNotificationsResponse>(
+    "/superadmin/trigger-notifications/",
+    { method: "POST" }
+  );
 }
 
 

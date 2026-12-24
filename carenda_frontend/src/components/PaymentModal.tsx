@@ -1,19 +1,44 @@
 "use client";
 
-import React, { useState } from "react";
-import { X, DollarSign, CheckCircle2, Calendar, AlertTriangle, Clock } from "lucide-react";
-import { recordPayment, postponePayment, setPromisedDate } from "@/lib/api";
-import { formatUSD, formatMoneyInput, parseMoneyValue, getLocalDateString } from "@/lib/utils";
+import React, { useEffect, useState } from "react";
+import { CalendarClock } from "lucide-react";
+import { getContract, postponePayment, recordPayment, setPromisedDate } from "@/lib/api";
+import { cx } from "@/lib/cx";
+import { notify } from "@/lib/notify";
+import { useAction } from "@/lib/useAction";
+import {
+  formatDate,
+  formatMoneyInput,
+  formatUSD,
+  getLocalDateString,
+  openMonths,
+  parseMoneyValue,
+  spreadPayment,
+  sumMoney,
+} from "@/lib/utils";
+import { OverdueInstallment, Payment } from "@/types/fleet";
+import { RentLine } from "@/components/RentLine";
+import { Button } from "@/components/ui/Button";
+import { DateInput, Field, Input } from "@/components/ui/Field";
+import { Fold } from "@/components/ui/Fold";
+import { Meter } from "@/components/ui/Meter";
+import { Notice } from "@/components/ui/Notice";
+import { Sheet } from "@/components/ui/Sheet";
 
-interface PaymentTarget {
+export interface PaymentTarget {
   id: number;
+  /** All months of the contract; without it they are loaded by `contract_id`. */
+  schedule?: Payment[];
   contract_id?: number;
+  /** The overdue months, oldest first: known before the schedule has loaded. */
+  installments?: OverdueInstallment[];
   month_number?: number;
   due_date: string;
   expected_amount: string;
   paid_amount: string;
   remaining_amount: string;
   car_name?: string;
+  plate_number?: string;
   driver_name?: string;
   comment?: string;
   is_postponed?: boolean;
@@ -21,305 +46,331 @@ interface PaymentTarget {
 }
 
 interface PaymentModalProps {
-  payment: PaymentTarget | null;
+  payment: PaymentTarget;
   onClose: () => void;
-  onSuccess: () => void;
+  /** Called as the window closes; without `change` only the promised date was saved. */
+  onSuccess: (change?: "paid" | "postponed") => void;
 }
 
-// The error box is at the top of a scrolling form, out of sight from the button.
-const scrollToError = (element: HTMLElement | null) => {
-  element?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-};
+type Month = Pick<PaymentTarget, "id" | "month_number" | "due_date" | "remaining_amount">;
 
-export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps) {
-  const [amount, setAmount] = useState("");
-  const [comment, setComment] = useState(payment?.comment || "");
-  const [promised, setPromised] = useState(payment?.promised_date || "");
-  const [loading, setLoading] = useState(false);
-  const [postponing, setPostponing] = useState(false);
-  const [confirmPostpone, setConfirmPostpone] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+// Longer lists end with one line for the remaining months.
+const MAX_ROWS = 5;
 
-  if (!payment) return null;
-
-  const remaining = parseFloat(payment.remaining_amount) || 0;
-  const payVal = parseMoneyValue(amount);
-  const isAmountValid = !isNaN(payVal) && payVal > 0;
-  const today = getLocalDateString();
-  const isOverdue = payment.due_date < today;
-  const promiseChanged = isOverdue && promised !== (payment.promised_date || "");
-  const saveDateOnly = amount === "" && promiseChanged;
-  const noteNotSaved = saveDateOnly && comment.trim() !== (payment.comment || "").trim();
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isAmountValid && !saveDateOnly) {
-      setError("Iltimos, to'g'ri to'lov summasini kiriting.");
-      return;
-    }
-    if (promiseChanged && promised && promised < today) {
-      setError("Va'da qilingan sana bugundan oldin bo'lmasin.");
-      return;
-    }
-
-    try {
-      setLoading(true);
-      setError(null);
-      if (saveDateOnly) {
-        await setPromisedDate(payment.id, promised || null);
-      } else {
-        await recordPayment(payment.id, {
-          amount: payVal,
-          comment: comment.trim(),
-          ...(promiseChanged ? { promised_date: promised || null } : {}),
-        });
-      }
-      onSuccess();
-      onClose();
-    } catch (err: unknown) {
-      const fallback = saveDateOnly
-        ? "Sanani saqlashda xatolik yuz berdi."
-        : "To'lovni qabul qilishda xatolik yuz berdi.";
-      setError(err instanceof Error ? err.message : fallback);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handlePostpone = async () => {
-    try {
-      setPostponing(true);
-      setError(null);
-      await postponePayment(payment.id, comment.trim());
-      onSuccess();
-      onClose();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "To'lovni surishda xatolik yuz berdi.");
-      setConfirmPostpone(false);
-    } finally {
-      setPostponing(false);
-    }
-  };
+/** The months that are owed or get a part of the money, shown before it is saved. */
+function MonthRows({ months, shares, isEmpty }: { months: Month[]; shares: number[]; isEmpty: boolean }) {
+  const shown = months.length > MAX_ROWS ? months.slice(0, MAX_ROWS - 1) : months;
+  const others = months.slice(shown.length);
+  const rows = shown.map((month, i) => ({
+    key: month.id,
+    label: formatDate(month.due_date),
+    owed: Number(month.remaining_amount),
+    gets: shares[i] ?? 0,
+  }));
+  if (others.length > 0) {
+    rows.push({
+      key: 0,
+      label: `yana ${others.length} oy`,
+      owed: sumMoney(others.map((month) => month.remaining_amount)),
+      gets: sumMoney(shares.slice(shown.length)),
+    });
+  }
 
   return (
-    <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4">
-      <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-xl max-h-[min(92dvh,100%)] pb-[var(--safe-bottom)] sm:pb-0 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom duration-200">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0">
-          <div className="flex items-center gap-2">
-            <div className="p-2 bg-emerald-100 text-emerald-700 rounded-full">
-              <DollarSign className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-semibold text-slate-900 text-base">To&apos;lov qabul qilish</h3>
-              <p className="text-xs text-slate-500">
-                {payment.month_number ? `${payment.month_number}-oy to'lovi` : "Ijara to'lovi"}
-              </p>
-            </div>
-          </div>
-          <button
-            data-dialog-close
-            aria-label="Yopish"
-            onClick={onClose}
-            className="p-2 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100 cursor-pointer"
+    <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5">
+      {rows.map(({ key, label, owed, gets }) => (
+        <li key={key} className="contents">
+          <span className="num leading-7">{label}</span>
+          <Meter part={gets / owed} />
+          <b
+            className={cx(
+              "num text-right font-semibold transition-colors duration-200",
+              gets >= owed ? "text-paid" : !gets && !isEmpty && "text-mute"
+            )}
           >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+            {formatUSD(gets || owed)}
+          </b>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto overscroll-contain flex-1">
+export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps) {
+  const [schedule, setSchedule] = useState(payment.schedule);
+  const [amount, setAmount] = useState("");
+  const [comment, setComment] = useState(payment.comment || "");
+  const [promised, setPromised] = useState(payment.promised_date || "");
+  const [asksToPostpone, setAsksToPostpone] = useState(false);
+  const { run, stateOf, busy, error } = useAction<"pay" | "date" | "postpone">();
+
+  const contractId = payment.contract_id;
+  useEffect(() => {
+    if (schedule || !contractId) return;
+    let cancelled = false;
+    // Without the schedule the window still works: the server checks the sum anyway
+    getContract(contractId)
+      .then((contract) => {
+        if (!cancelled) setSchedule(contract.payments);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [schedule, contractId]);
+
+  const today = getLocalDateString();
+  const isOverdue = payment.due_date < today;
+
+  // What is owed now, and with the schedule also the months the money can go on to
+  const months = schedule ? openMonths(schedule, payment.id) : null;
+  const owed: Month[] = !isOverdue
+    ? [payment]
+    : (months?.filter((month) => month.due_date < today) ?? payment.installments ?? [payment]);
+  const owedTotal = sumMoney(owed.map((month) => month.remaining_amount));
+  const max = months && sumMoney(months.map((month) => month.remaining_amount));
+
+  const sum = parseMoneyValue(amount);
+  const isTooMuch = max !== null && sum > max;
+  const shares = spreadPayment(sum, months ?? owed);
+  const paidMonths = shares.filter((share) => share > 0).length;
+  const left = sumMoney([owedTotal, -sum]);
+
+  const promiseChanged = isOverdue && promised !== (payment.promised_date || "");
+  const isPromisePast = promiseChanged && promised !== "" && promised < today;
+  const savesDateOnly = sum === 0 && promiseChanged;
+  const isCommentNew = comment.trim() !== (payment.comment || "").trim();
+  const canSubmit = !isTooMuch && !isPromisePast && !asksToPostpone && (sum > 0 || savesDateOnly);
+
+  const alreadyPostponed = payment.is_postponed || payment.comment?.includes("[1 oyga surildi]");
+  // The note is already there: sent again, it would be written twice
+  const postponeNote = isCommentNew ? comment.trim() : "";
+
+  const changeAmount = (value: string) => {
+    setAmount(formatMoneyInput(value));
+    setAsksToPostpone(false);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canSubmit) return;
+    if (savesDateOnly) {
+      void run("date", {
+        request: () => setPromisedDate(payment.id, promised || null),
+        onDone: () => {
+          onSuccess();
+          onClose();
+          notify("Sana saqlandi", "success", promised ? formatDate(promised) : "Va'da qilingan sana olib tashlandi");
+        },
+        fallback: "Sanani saqlashda xatolik yuz berdi.",
+      });
+      return;
+    }
+    void run("pay", {
+      request: () =>
+        recordPayment(payment.id, {
+          amount: sum,
+          comment: comment.trim(),
+          ...(promiseChanged ? { promised_date: promised || null } : {}),
+        }),
+      onDone: () => {
+        onSuccess("paid");
+        onClose();
+        notify("To'lov qabul qilindi", "success", [payment.driver_name, formatUSD(sum)].filter(Boolean).join(", "));
+      },
+      fallback: "To'lovni qabul qilishda xatolik yuz berdi.",
+    });
+  };
+
+  const handlePostpone = () =>
+    void run("postpone", {
+      request: () => postponePayment(payment.id, postponeNote),
+      onDone: () => {
+        onSuccess("postponed");
+        onClose();
+        notify("To'lov 1 oyga surildi", "success", payment.driver_name);
+      },
+      fallback: "To'lovni surishda xatolik yuz berdi.",
+    });
+
+  const paidBefore = parseFloat(payment.paid_amount) || 0;
+  let says: string;
+  if (isTooMuch) {
+    says = `Shartnoma qoldig'idan ko'p: ko'pi bilan ${formatUSD(max)}`;
+  } else if (sum === 0) {
+    says =
+      owed.length === 1 && paidBefore > 0
+        ? `${formatUSD(payment.expected_amount)} dan ${formatUSD(paidBefore)} to'langan`
+        : `Jami ${formatUSD(owedTotal)}`;
+  } else if (left > 0) {
+    says = `Yana ${formatUSD(left)} qoladi`;
+  } else {
+    const subject = isOverdue ? "Qarz" : "To'lov";
+    says =
+      left === 0
+        ? `${subject} to'liq yopiladi`
+        : `${subject} yopiladi, ${formatUSD(-left)} keyingi ${paidMonths > owed.length + 1 ? "oylarga" : "oyga"} o'tadi`;
+  }
+
+  const picks: [string, number][] =
+    owed.length > 1
+      ? [
+          ["Hammasi", owedTotal],
+          ["1 oylik", Number(owed[0].remaining_amount)],
+        ]
+      : [["To'liq", owedTotal], ...(owedTotal > 100 ? [["Yarmi", owedTotal / 2] as [string, number]] : [])];
+
+  return (
+    <Sheet
+      title="To'lov qabul qilish"
+      subtitle={<RentLine renter={payment.driver_name} car={payment.car_name} plate={payment.plate_number} />}
+      busy={busy}
+      guarded={amount !== "" || isCommentNew || promiseChanged}
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      footer={
+        <>
           {error && (
-            <div ref={scrollToError} role="alert" className="p-3 text-xs bg-rose-50 border border-rose-200 text-rose-700 rounded-xl">
+            <Notice tone="debt" className="mb-2.5">
               {error}
-            </div>
+            </Notice>
           )}
-
-          {/* Payment summary box */}
-          <div className="p-3.5 bg-slate-50 border border-slate-100 rounded-xl space-y-1.5 text-xs">
-            {payment.car_name && (
-              <div className="flex justify-between">
-                <span className="text-slate-500">Mashina:</span>
-                <span className="font-medium text-slate-900">{payment.car_name}</span>
-              </div>
-            )}
-            {payment.driver_name && (
-              <div className="flex justify-between">
-                <span className="text-slate-500">Haydovchi:</span>
-                <span className="font-medium text-slate-900 capitalize">{payment.driver_name}</span>
-              </div>
-            )}
-            <div className="flex justify-between">
-              <span className="text-slate-500">Oylik to&apos;lov summasi:</span>
-              <span className="font-medium text-slate-900">{formatUSD(payment.expected_amount)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">To&apos;langan:</span>
-              <span className="font-medium text-emerald-600">{formatUSD(payment.paid_amount)}</span>
-            </div>
-            <div className="flex justify-between border-t border-slate-200/80 pt-1.5 font-semibold">
-              <span className="text-slate-700">Qolgan summa:</span>
-              <span className="text-rose-600 text-sm">{formatUSD(payment.remaining_amount)}</span>
-            </div>
-          </div>
-
-          {/* Amount input */}
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">
-              To&apos;lanayotgan summa ($ USD) *
-            </label>
-            <div className="relative">
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-semibold">$</span>
-              <input
-                type="text"
-                inputMode="decimal"
-                required={!saveDateOnly}
-                placeholder="0.00"
-                value={amount}
-                onChange={(e) => setAmount(formatMoneyInput(e.target.value))}
-                className="w-full pl-8 pr-4 py-2.5 text-base font-semibold bg-white border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 placeholder:text-slate-300"
-              />
-            </div>
-            {/* Quick preset buttons */}
-            <div className="flex gap-2 mt-2">
-              <button
-                type="button"
-                onClick={() => setAmount(formatMoneyInput(remaining.toFixed(2)))}
-                className="px-2.5 py-1 text-xs font-medium bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg transition cursor-pointer"
-              >
-                To&apos;liq: {formatUSD(remaining)}
-              </button>
-              {remaining > 100 && (
-                <button
-                  type="button"
-                  onClick={() => setAmount(formatMoneyInput((remaining / 2).toFixed(2)))}
-                  className="px-2.5 py-1 text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg transition cursor-pointer"
-                >
-                  50%: {formatUSD(remaining / 2)}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Comment */}
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">
-              Izoh
-            </label>
-            <input
-              type="text"
-              value={comment}
-              onChange={(e) => setComment(e.target.value)}
-              placeholder="Masalan: Naqd berildi / Karta orqali"
-              className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 placeholder:text-slate-400"
-            />
-          </div>
-
-          {isOverdue && (
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-1.5">
-                <label htmlFor="promised-date" className="text-xs font-medium text-slate-700">
-                  Va&apos;da qilingan sana (ixtiyoriy)
-                </label>
-                {/* The iPhone date picker cannot empty the field by itself */}
-                {promised && (
-                  <button
-                    type="button"
-                    onClick={() => setPromised("")}
-                    className="-my-2.5 px-2 py-2.5 text-xs font-medium text-slate-500 hover:text-slate-700 rounded-lg cursor-pointer"
-                  >
-                    Tozalash
-                  </button>
-                )}
-              </div>
-              <input
-                id="promised-date"
-                type="date"
-                value={promised}
-                onChange={(e) => setPromised(e.target.value)}
-                className="block w-full min-w-0 px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-              />
-              <p className={`text-[12px] mt-1 ${noteNotSaved ? "text-amber-700 font-medium" : "text-slate-500"}`}>
-                {noteNotSaved
-                  ? "Hozir faqat sana saqlanadi. Izoh to'lov yoki surish bilan birga yoziladi."
-                  : promised
-                    ? "Ijarachi qarzni shu kuni to'lashga va'da bergan."
-                    : "Sana tanlanmagan. Ijarachi va'da bergan bo'lsa, kiriting."}
-              </p>
-            </div>
-          )}
-
-          {/* Postpone Schedule Action */}
-          <div className="pt-1">
-            {payment.is_postponed || payment.comment?.includes("[1 oyga surildi]") ? (
-              <div className="w-full py-2.5 px-3.5 bg-slate-100 border border-slate-200 text-slate-500 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 cursor-not-allowed select-none">
-                <Clock className="w-3.5 h-3.5 text-slate-400" />
-                <span>⚠️ Ushbu oy to&apos;lovi allaqachon 1 marta surilgan</span>
-              </div>
-            ) : !confirmPostpone ? (
-              <button
-                type="button"
-                onClick={() => setConfirmPostpone(true)}
-                disabled={loading || postponing}
-                className="w-full py-2.5 px-3.5 bg-amber-50 hover:bg-amber-100 active:scale-98 text-amber-800 border border-amber-200 rounded-xl text-xs font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <Calendar className="w-4 h-4 text-amber-600" />
-                📅 To&apos;lovni 1 oy keyinga surish (1 martalik)
-              </button>
+          <Button
+            type="submit"
+            look="main"
+            size="l"
+            wide
+            state={stateOf("pay") ?? stateOf("date")}
+            doneLabel={savesDateOnly ? "Saqlandi" : "Qabul qilindi"}
+            disabled={!canSubmit}
+          >
+            {sum > 0 && !isTooMuch ? (
+              <span>
+                Qabul qilish: <span className="num">{formatUSD(sum)}</span>
+              </span>
+            ) : savesDateOnly ? (
+              "Sanani saqlash"
             ) : (
-              <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl space-y-2.5 animate-in fade-in duration-150">
-                <div className="flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <p className="font-medium leading-relaxed">
-                    Ushbu oy va undan keyingi barcha to&apos;lanmagan oylar sanasi 1 oy keyinga suriladi. Har bir oy to&apos;lovini faqat bir marta surish mumkin. Tasdiqlaysizmi?
-                  </p>
-                </div>
-                {comment.trim() && (
-                  <p className="text-[12px] text-amber-800 bg-amber-100/70 border border-amber-200 rounded-lg p-2 leading-tight">
-                    <span className="font-semibold">Biriktiriladigan izoh:</span> {comment.trim()}
-                  </p>
-                )}
-                <div className="flex gap-2 pt-1">
-                  <button
-                    type="button"
+              "Summani kiriting"
+            )}
+          </Button>
+        </>
+      }
+    >
+      <label className="group num flex cursor-text items-baseline justify-center gap-[3px] pt-2 pb-2.5 text-[46px] leading-[1.1] font-bold tracking-[-.03em]">
+        <span className="text-mute transition-colors duration-200 group-focus-within:text-brand-ink">$</span>
+        {/* The hidden text keeps the field as wide as what is typed in it */}
+        <span className="inline-grid max-w-[80%]">
+          <span aria-hidden="true" className="invisible overflow-hidden pr-0.5 whitespace-pre [grid-area:1/1]">
+            {amount || "0.00"}
+          </span>
+          <input
+            data-big
+            type="text"
+            inputMode="decimal"
+            enterKeyHint="done"
+            autoComplete="off"
+            aria-label="To'lov summasi, dollarda"
+            placeholder="0.00"
+            value={amount}
+            onChange={(e) => changeAmount(e.target.value)}
+            className="w-0 min-w-full bg-transparent tracking-[inherit] outline-none [grid-area:1/1] placeholder:text-[color-mix(in_srgb,var(--mute)_45%,var(--card))] placeholder:opacity-100"
+          />
+        </span>
+      </label>
+
+      <div className="flex flex-wrap justify-center gap-2">
+        {picks.map(([label, value]) => (
+          <Button key={label} size="s" onClick={() => changeAmount(value.toFixed(2))}>
+            <span>
+              {label} <span className="num">{formatUSD(value)}</span>
+            </span>
+          </Button>
+        ))}
+      </div>
+
+      <div className="mt-4 rounded-control bg-soft px-3.5 py-3 text-sm">
+        <MonthRows
+          months={(months ?? owed).slice(0, Math.max(owed.length, paidMonths))}
+          shares={shares}
+          isEmpty={sum === 0}
+        />
+        <p aria-live="polite" className={cx("mt-1.5 font-semibold", isTooMuch && "text-debt-ink")}>
+          {says}
+        </p>
+      </div>
+
+      <Field label="Izoh" className="mt-3.5">
+        <Input
+          type="text"
+          autoComplete="off"
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          placeholder="Masalan: naqd berildi"
+        />
+      </Field>
+
+      {isOverdue && (
+        <Field
+          label="Va'da qilingan sana (ixtiyoriy)"
+          className="mt-3.5"
+          // An iPhone's date picker cannot empty the field by itself
+          action={
+            promised && (
+              <Button size="s" look="ghost" onClick={() => setPromised("")} className="-my-2 -mr-3">
+                Tozalash
+              </Button>
+            )
+          }
+          error={isPromisePast && "Sana bugundan oldin bo'lmasin."}
+          hint={
+            savesDateOnly && isCommentNew
+              ? "Hozir faqat sana saqlanadi. Izoh to'lov yoki surish bilan birga yoziladi."
+              : !promised && "Ijarachi qachon to'lashini aytgan bo'lsa, tanlang."
+          }
+        >
+          <DateInput value={promised} onChange={setPromised} />
+        </Field>
+      )}
+
+      <div className="mt-2.5">
+        {alreadyPostponed ? (
+          <Button wide disabled icon={CalendarClock}>
+            Bu oy allaqachon 1 marta surilgan
+          </Button>
+        ) : (
+          <>
+            <Button
+              look="ghost"
+              wide
+              icon={CalendarClock}
+              aria-expanded={asksToPostpone}
+              onClick={() => setAsksToPostpone((asks) => !asks)}
+            >
+              To&apos;lovni 1 oy keyinga surish
+            </Button>
+            <Fold open={asksToPostpone}>
+              <div className="mt-1 rounded-control bg-warn-soft px-3.5 py-3 text-sm leading-snug text-warn-ink">
+                Shu oy va undan keyingi to&apos;lanmagan oylar 1 oyga suriladi. Har bir oyni faqat bir marta surish
+                mumkin.
+                {postponeNote && <p className="mt-1.5 font-semibold break-words">Izoh: {postponeNote}</p>}
+                <div className="mt-2.5 flex gap-2">
+                  <Button
+                    look="second"
+                    state={stateOf("postpone")}
+                    doneLabel="Surildi"
                     onClick={handlePostpone}
-                    disabled={postponing}
-                    className="flex-1 py-2 px-3 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white font-semibold rounded-lg text-xs transition cursor-pointer disabled:opacity-50"
+                    className="flex-1"
                   >
-                    {postponing ? "Surilmoqda..." : "Ha, 1 oyga surilsin"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmPostpone(false)}
-                    disabled={postponing}
-                    className="py-2 px-3 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 active:scale-95 rounded-lg text-xs font-medium transition cursor-pointer"
-                  >
-                    Bekor qilish
-                  </button>
+                    Ha, surilsin
+                  </Button>
+                  <Button onClick={() => setAsksToPostpone(false)}>Yo&apos;q</Button>
                 </div>
               </div>
-            )}
-          </div>
-
-          {/* Action buttons */}
-          <div className="flex gap-3 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={loading || postponing}
-              className="flex-1 py-2.5 px-4 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer"
-            >
-              Bekor qilish
-            </button>
-            <button
-              type="submit"
-              disabled={loading || postponing || confirmPostpone || (!isAmountValid && !saveDateOnly)}
-              className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl transition shadow-sm disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              {loading ? "Saqlanmoqda..." : saveDateOnly ? "Sanani saqlash" : "Tasdiqlash"}
-            </button>
-          </div>
-        </form>
+            </Fold>
+          </>
+        )}
       </div>
-    </div>
+    </Sheet>
   );
 }

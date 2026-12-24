@@ -16,7 +16,7 @@ from apps.users.models import SubscriptionRequest, SubscriptionSettings, User
 from apps.users.services import grant_arendator_subscription
 
 from .models import MerchantAccount, Provider, Transaction
-from .rates import get_usd_uzs_rate
+from .rates import RateUnavailable, get_usd_uzs_rate
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +120,28 @@ def _check_installment_payable(installment: Payment, usd_amount: Decimal) -> Non
         raise OrderNotPayable(f"Summa shartnoma qarzidan ({remaining}$) oshib ketdi.")
 
 
+def _to_uzs(usd: Decimal, rate: Decimal) -> int:
+    """Rounded up to whole so'm so the renter never underpays."""
+    return math.ceil(usd * rate)
+
+
+def rent_quote(installment: Payment) -> dict | None:
+    """
+    What the installment costs in so'm right now, shown before the renter starts paying.
+    None when the rate cannot be had: the checkout then explains it.
+    """
+    try:
+        rate = get_usd_uzs_rate()
+    except RateUnavailable:
+        return None
+    usd = installment.remaining_amount
+    return {
+        "usd_amount": f"{usd:.2f}",
+        "exchange_rate": f"{rate:.2f}",
+        "amount": _to_uzs(usd, rate),
+    }
+
+
 def create_rent_checkout(
     *, user: User, provider: str, installment_id: int, usd_amount: Decimal | None = None
 ) -> Transaction:
@@ -135,7 +157,7 @@ def create_rent_checkout(
         raise CheckoutError(str(exc)) from exc
 
     rate = get_usd_uzs_rate()
-    amount = math.ceil(usd * rate)  # round up to whole so'm so the renter never underpays
+    amount = _to_uzs(usd, rate)
     if amount < MIN_AMOUNT_UZS:
         raise CheckoutError(f"Eng kam to'lov {MIN_AMOUNT_UZS} so'm.")
 

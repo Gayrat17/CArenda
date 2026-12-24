@@ -126,6 +126,8 @@ if _env_webapp_url and _env_webapp_url not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append(_env_webapp_url)
 
 CORS_ALLOW_ALL_ORIGINS = config("CORS_ALLOW_ALL_ORIGINS", default=False, cast=bool)
+# The Mini App reads it to tell whether the bot has really sent the Excel file
+CORS_EXPOSE_HEADERS = ["X-Sent-To-Bot"]
 
 ROOT_URLCONF = "config.urls"
 

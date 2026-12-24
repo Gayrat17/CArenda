@@ -1,22 +1,135 @@
 @import "tailwindcss";
 
+/*
+ * Colours, one set for each look. The look follows Telegram's theme: lib/theme.ts puts
+ * data-look on <html>. Pages use the names below (bg-card, text-mute, bg-brand...), never a raw
+ * colour, so both looks stay right. Blue is the main action, red is debt and what cannot be
+ * undone, green is received money, amber is "soon".
+ */
 :root {
   color-scheme: light;
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  --page: #f1f3f8;
+  --card: #ffffff;
+  --ink: #101828;
+  --mute: #5a6578;
+  --line: #e6e9f0;
+  --soft: #eef1f6;
+  --track: #dfe3ea;
+  --pill: #ffffff;
+  --brand: #2563eb;
+  --brand-press: #1d4fd7;
+  --brand-soft: #e6eefe;
+  --brand-ink: #1d4fd7;
+  --debt: #d91c46;
+  --debt-fill: #dc2350;
+  --debt-soft: #fde8ed;
+  --debt-ink: #b4143a;
+  --paid: #04764f;
+  --paid-fill: #087a53;
+  --paid-soft: #dcf4ea;
+  --paid-bar: #12a271;
+  --warn-soft: #fff1d3;
+  --warn-ink: #85480a;
+  --card-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 8px 24px -14px rgb(16 24 40 / 0.18);
+  --lift-shadow: 0 0 0 1px rgb(16 24 40 / 0.05), 0 14px 34px -10px rgb(16 24 40 / 0.3);
   /* iPhone home indicator / Telegram fullscreen safe area */
   --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px));
   --safe-top: max(env(safe-area-inset-top, 0px), calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)));
 }
 
-/* Default dark text and visible cursor for form controls, even when the device is in dark mode.
- * Kept in @layer base so utilities like `text-white` still win: unlayered, this rule beat every
- * Tailwind class and made values invisible on the dark superadmin pages. */
+:root[data-look="dark"] {
+  color-scheme: dark;
+  --page: #0f141c;
+  --card: #19212c;
+  --ink: #edf1f7;
+  --mute: #9ba7b9;
+  --line: #2a3543;
+  --soft: #242e3b;
+  --track: #1b232e;
+  --pill: #3a475a;
+  --brand: #2f6bf0;
+  --brand-press: #2559d4;
+  --brand-soft: #1d3059;
+  --brand-ink: #a3c1ff;
+  --debt: #ff6b85;
+  --debt-fill: #cf2750;
+  --debt-soft: #401d29;
+  --debt-ink: #ffa6b6;
+  --paid: #41d39b;
+  --paid-fill: #0c8159;
+  --paid-soft: #143b2f;
+  --paid-bar: #22b581;
+  --warn-soft: #3a2d13;
+  --warn-ink: #f3c77a;
+  --card-shadow: 0 0 #0000;
+  --lift-shadow: 0 0 0 1px #2d3948, 0 14px 34px -10px #000;
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-card: var(--card);
+  --color-ink: var(--ink);
+  --color-mute: var(--mute);
+  --color-line: var(--line);
+  --color-soft: var(--soft);
+  --color-track: var(--track);
+  --color-pill: var(--pill);
+  --color-brand: var(--brand);
+  --color-brand-press: var(--brand-press);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-ink: var(--brand-ink);
+  --color-debt: var(--debt);
+  --color-debt-fill: var(--debt-fill);
+  --color-debt-soft: var(--debt-soft);
+  --color-debt-ink: var(--debt-ink);
+  --color-paid: var(--paid);
+  --color-paid-fill: var(--paid-fill);
+  --color-paid-soft: var(--paid-soft);
+  --color-paid-bar: var(--paid-bar);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-ink: var(--warn-ink);
+  --radius-card: 20px;
+  --radius-control: 14px;
+  --shadow-card: var(--card-shadow);
+  --shadow-lift: var(--lift-shadow);
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-slide: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* Something new or changed */
+  --animate-rise: rise 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  /* A page of the app; --from is set for the way back */
+  --animate-page: page 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  --animate-fade: fade 0.2s ease-out backwards;
+  /* The check mark of a finished action, drawn as by hand */
+  --animate-draw: draw 0.36s 0.06s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes page { from { opacity: 0; transform: translateX(var(--from, 18px)); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes draw { from { stroke-dashoffset: 1; } }
+@keyframes sheet-in { from { transform: translateY(102%); } }
+@keyframes sheet-out { to { transform: translateY(102%); } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-130%); } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(-130%); } }
+
+/* In a layer, so that utilities still win over them */
 @layer base {
   input, textarea, select {
-    color: #0f172a;
-    caret-color: #2563eb;
+    color: var(--ink);
+    caret-color: var(--brand);
   }
+  :focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+}
+
+/* Figures: equal width, so sums line up, and never broken over two lines */
+@utility num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* Hide number input spinners universally so trailing badges (like %) and custom icons don't overlap */
@@ -33,8 +146,8 @@ html,
 body {
   overflow-x: hidden;
   max-width: 100vw;
-  background-color: var(--background);
-  color: var(--foreground);
+  background-color: var(--page);
+  color: var(--ink);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
@@ -50,7 +163,7 @@ body {
 html {
   scroll-padding-top: var(--safe-top);
 }
-[aria-modal="true"] {
+[aria-modal="true"], .sheet {
   top: var(--safe-top);
 }
 /* Page root: the whole screen without the part <body> has already taken */
@@ -64,7 +177,7 @@ html {
  * iOS requires font-size >= 16px to disable auto-zoom.
  */
 @media screen and (max-width: 768px) {
-  input,
+  input:not([data-big]),
   select,
   textarea {
     font-size: 16px !important;
@@ -72,6 +185,14 @@ html {
 }
 
 /* Telegram Mini App Scrollbar & Smooth Transitions */
+/*
+ * Goes with a quiet block (bg-soft): what is soft by itself, such as a button, a badge or a
+ * field, would not be seen in there, so it takes the colour of the card.
+ */
+.on-soft > * {
+  --soft: var(--card);
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -88,8 +209,70 @@ html {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: color-mix(in srgb, var(--mute) 35%, transparent);
   border-radius: 4px;
+}
+
+/*
+ * A window that comes up from the bottom (components/ui/Sheet.tsx). --pull is how far it is
+ * dragged down, --keyboard how much of the screen the phone's keyboard covers.
+ */
+.sheet {
+  bottom: var(--keyboard, 0px);
+}
+.sheet-veil {
+  animation: fade 0.28s ease-out backwards;
+}
+.sheet-panel {
+  transform: translateY(var(--pull, 0px));
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: sheet-in 0.46s cubic-bezier(0.32, 0.72, 0, 1) backwards;
+}
+.sheet[data-pulling] .sheet-panel {
+  transition: none;
+}
+.sheet[data-closing] {
+  pointer-events: none;
+}
+.sheet[data-closing] .sheet-veil {
+  animation: fade-out 0.26s ease-in forwards;
+}
+.sheet[data-closing] .sheet-panel {
+  animation: sheet-out 0.26s cubic-bezier(0.4, 0, 0.9, 0.6) forwards;
+}
+/* A row that leaves its list: first what happened to it, then it folds away (lib/useLeaving.ts) */
+.leaving {
+  display: grid;
+  grid-template-rows: 1fr;
+  pointer-events: none;
+  animation: leave 0.4s 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.leaving > * {
+  min-height: 0;
+  overflow: hidden;
+}
+@keyframes leave {
+  to {
+    grid-template-rows: 0fr;
+    margin-bottom: 0;
+    opacity: 0;
+  }
+}
+/* The parts of a page come in one after another when the app opens */
+.enter > * {
+  animation: rise 0.46s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.enter > :nth-child(2) { animation-delay: 0.05s; }
+.enter > :nth-child(3) { animation-delay: 0.1s; }
+.enter > :nth-child(4) { animation-delay: 0.15s; }
+.enter > :nth-child(n + 5) { animation-delay: 0.2s; }
+
+.toast {
+  animation: toast-in 0.5s cubic-bezier(0.32, 0.72, 0, 1) backwards;
+}
+.toast[data-closing] {
+  pointer-events: none;
+  animation: toast-out 0.26s cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 /*
@@ -113,6 +296,13 @@ html {
 .slide-in-from-bottom { --tw-enter-translate-y: 100%; }
 .slide-in-from-bottom-6 { --tw-enter-translate-y: 1.5rem; }
 
+/* "Reduce motion" on the phone: everything still happens, only at once */
 @media (prefers-reduced-motion: reduce) {
-  .animate-in { animation: none; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
 }

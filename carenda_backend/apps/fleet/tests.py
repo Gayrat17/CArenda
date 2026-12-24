@@ -393,7 +393,7 @@ class FleetServiceTests(TestCase):
                 start_date=date(2026, 1, 1),
                 annual_percent=Decimal("20.00"),
             )
-        self.assertIn("Avtomobil band yoki ta'mirda", str(ctx.exception))
+        self.assertIn("Mashina band yoki ta'mirda", str(ctx.exception))
 
     def test_record_payment_service_partial_and_full(self):
         car = create_car_service(
@@ -1903,7 +1903,7 @@ class SingleContractExcelExportTests(TestCase):
         self.assertIn("Ideal holatda", str(ws["B3"].value))
 
         # Check Driver Info (Row 4)
-        self.assertEqual(ws["A4"].value, "Mijoz / Haydovchi:")
+        self.assertEqual(ws["A4"].value, "Ijarachi:")
         self.assertIn("Anvar Aliyev", str(ws["B4"].value))
         self.assertIn("+998901234567", str(ws["B4"].value))
         self.assertIn("+998939876543", str(ws["B4"].value))
@@ -2213,7 +2213,7 @@ class DriverUnlinkTelegramTests(TestCase):
         self.driver.save(update_fields=["user"])
         res = self._api(self.owner).post(self.url)
         self.assertEqual(res.status_code, 400)
-        self.assertEqual(res.json()["detail"], "Bu haydovchi Telegram akkauntga bog'lanmagan.")
+        self.assertEqual(res.json()["detail"], "Bu ijarachi Telegram akkauntga bog'lanmagan.")
 
     def test_renter_cannot_unlink(self):
         res = self._api(self.renter).post(self.url)

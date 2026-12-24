@@ -590,7 +590,7 @@ class IjarachiPaymentNotificationTests(TestCase):
         self.assertIn("🔔 Eslatma!", kwargs["text"])
         self.assertIn("Chevrolet Cobalt (01 A 777 AA)", kwargs["text"])
         self.assertIn("7 kun qoldi", kwargs["text"])
-        self.assertIn("2026-04-17", kwargs["text"])
+        self.assertIn("17.04.2026", kwargs["text"])
         self.assertIn("$400.00", kwargs["text"])
         self.assertIn("Sardor Arendator (+998901112233)", kwargs["text"])
         btn = kwargs["reply_markup"].inline_keyboard[0][0]
@@ -655,7 +655,7 @@ class IjarachiPaymentNotificationTests(TestCase):
         text_1 = bot.send_message.call_args.kwargs["text"]
         self.assertIn("⚠️ To'lov muddati o'tib ketdi!", text_1)
         self.assertIn("1 kunga kechikmoqda", text_1)
-        self.assertIn("2026-04-17", text_1)
+        self.assertIn("17.04.2026", text_1)
         self.assertIn("$500.00", text_1)
 
         await self.p1.arefresh_from_db()

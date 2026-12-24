@@ -1,343 +1,319 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
-import {
-  Settings,
-  CreditCard,
-  Upload,
-  Save,
-  Loader2,
-  RefreshCw,
-  Clock,
-  Car,
-} from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ImagePlus, QrCode } from "lucide-react";
 import { getSuperadminSettings, updateSuperadminSettings } from "@/lib/api";
+import { notify } from "@/lib/notify";
+import { useAction } from "@/lib/useAction";
+import { formatSum } from "@/lib/utils";
+import { SubscriptionSettings } from "@/types/subscription";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Field, Input, InputWithSign } from "@/components/ui/Field";
+import { LoadError } from "@/components/ui/LoadError";
+import { Notice } from "@/components/ui/Notice";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Loading, Skeleton } from "@/components/ui/Skeleton";
 
-export default function SuperadminSettingsPage() {
-  const [standartPrice, setStandartPrice] = useState("150000");
-  const [freeDurationDays, setFreeDurationDays] = useState("60");
-  const [freeMaxContracts, setFreeMaxContracts] = useState("3");
-  const [paynetUrl, setPaynetUrl] = useState("");
-  const [cardNumber, setCardNumber] = useState("");
-  const [cardHolder, setCardHolder] = useState("");
-  const [supportTelegram, setSupportTelegram] = useState("");
-  const [qrPreviewUrl, setQrPreviewUrl] = useState<string | null>(null);
-  const [qrFile, setQrFile] = useState<File | null>(null);
+type TextField =
+  | "standart_price"
+  | "free_duration_days"
+  | "free_max_contracts"
+  | "card_number"
+  | "card_holder"
+  | "paynet_url"
+  | "support_telegram";
+type Values = Record<TextField, string>;
+type Errors = Partial<Record<TextField | "paynet_qr_image", string>>;
 
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [toast, setToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
+const QR_TYPES = ["image/png", "image/jpeg", "image/webp"];
+const QR_MAX_BYTES = 2 * 1024 * 1024;
+const CARD_DIGITS = 16;
 
-  const showToast = (type: "success" | "error", message: string) => {
-    setToast({ type, message });
-    setTimeout(() => setToast(null), 4000);
+const digitsOf = (value: string) => value.replace(/\D/g, "");
+
+const toValues = (settings: SubscriptionSettings): Values => ({
+  standart_price: String(settings.standart_price ?? settings.standard_plan_price),
+  free_duration_days: String(settings.free_duration_days ?? ""),
+  free_max_contracts: String(settings.free_max_contracts ?? ""),
+  card_number: settings.card_number || "",
+  card_holder: settings.card_holder || "",
+  paynet_url: settings.paynet_url || "",
+  support_telegram: settings.support_telegram || "",
+});
+
+/** What goes to the server: the card in groups of four, the username without an address around it. */
+function clean(values: Values): Values {
+  const username = values.support_telegram.trim().replace(/^(https?:\/\/)?(t\.me\/)?@?/i, "");
+  return {
+    ...values,
+    card_number: digitsOf(values.card_number).replace(/(\d{4})(?=\d)/g, "$1 "),
+    card_holder: values.card_holder.trim(),
+    paynet_url: values.paynet_url.trim(),
+    support_telegram: username && `@${username}`,
+  };
+}
+
+function findErrors(values: Values): Errors {
+  const errors: Errors = {};
+  if (!values.standart_price) errors.standart_price = "Tarif narxini kiriting.";
+  if (!(Number(values.free_duration_days) >= 1)) errors.free_duration_days = "Kamida 1 kun kiriting.";
+  if (!(Number(values.free_max_contracts) >= 1)) errors.free_max_contracts = "Kamida 1 ta kiriting.";
+  if (values.card_number && digitsOf(values.card_number).length !== CARD_DIGITS)
+    errors.card_number = `Karta raqami ${CARD_DIGITS} ta raqamdan iborat bo'ladi. Tekshirib qayta yozing.`;
+  if (values.paynet_url && !/^https?:\/\/\S+\.\S+$/i.test(values.paynet_url))
+    errors.paynet_url = "Havola https:// bilan boshlanishi kerak.";
+  if (values.support_telegram && !/^@\w{4,32}$/.test(values.support_telegram))
+    errors.support_telegram = "Telegram nomini @username ko'rinishida yozing.";
+  return errors;
+}
+
+function SettingsForm({ saved, onSaved }: { saved: SubscriptionSettings; onSaved: (settings: SubscriptionSettings) => void }) {
+  const [values, setValues] = useState<Values>(() => toValues(saved));
+  const [errors, setErrors] = useState<Errors>({});
+  const [qr, setQr] = useState<{ file: File; url: string } | null>(null);
+  const { run, stateOf, busy, error, setError } = useAction<"save">();
+  const form = useRef<HTMLFormElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  // The browser keeps the chosen picture in memory until its address is given back
+  useEffect(() => () => URL.revokeObjectURL(qr?.url ?? ""), [qr]);
+
+  const change = (field: TextField, value: string) => {
+    setValues((current) => ({ ...current, [field]: value }));
+    setErrors((current) => ({ ...current, [field]: undefined }));
+    setError(null);
   };
 
-  // Promise chain (not async/await) so every setState runs in a callback: the
-  // initial load from useEffect then doesn't trigger a synchronous re-render.
-  const loadSettings = useCallback(
-    () =>
-      getSuperadminSettings()
-        .then((s) => {
-          if (!s) return;
-          setStandartPrice(String(s.standart_price || s.standard_plan_price || 150000));
-          setFreeDurationDays(String(s.free_duration_days || 60));
-          setFreeMaxContracts(String(s.free_max_contracts || 3));
-          setPaynetUrl(s.paynet_url || "");
-          setCardNumber(s.card_number || "");
-          setCardHolder(s.card_holder || "");
-          setSupportTelegram(s.support_telegram || "");
-          setQrPreviewUrl(s.paynet_qr_image || null);
-        })
-        .catch(() => {
-          showToast("error", "Sozlamalarni yuklashda xatolik yuz berdi.");
-        })
-        .finally(() => {
-          setLoading(false);
-        }),
-    []
-  );
-
-  useEffect(() => {
-    loadSettings();
-  }, [loadSettings]);
-
-  const reloadSettings = () => {
-    setLoading(true);
-    loadSettings();
+  const handleFile = (file: File | undefined) => {
+    if (!file) return;
+    const problem = !QR_TYPES.includes(file.type)
+      ? "Faqat PNG, JPG yoki WEBP rasm yuklash mumkin."
+      : file.size > QR_MAX_BYTES
+        ? "Rasm hajmi 2 MB dan oshmasligi kerak."
+        : undefined;
+    setErrors((current) => ({ ...current, paynet_qr_image: problem }));
+    if (!problem) setQr({ file, url: URL.createObjectURL(file) });
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      setSaving(true);
-      const formData = new FormData();
-      formData.append("standart_price", standartPrice.trim());
-      formData.append("free_duration_days", freeDurationDays.trim());
-      formData.append("free_max_contracts", freeMaxContracts.trim());
-      formData.append("paynet_url", paynetUrl.trim());
-      formData.append("card_number", cardNumber.trim());
-      formData.append("card_holder", cardHolder.trim());
-      formData.append("support_telegram", supportTelegram.trim());
-      if (qrFile) {
-        formData.append("paynet_qr_image", qrFile);
-      }
-
-      const updated = await updateSuperadminSettings(formData);
-      if (updated.paynet_qr_image) {
-        setQrPreviewUrl(updated.paynet_qr_image);
-      }
-      setQrFile(null);
-      showToast("success", "Tarif va to'lov sozlamalari muvaffaqiyatli saqlandi!");
-    } catch (err: unknown) {
-      showToast(
-        "error",
-        err instanceof Error ? err.message : "Sozlamalarni saqlashda xatolik yuz berdi."
-      );
-    } finally {
-      setSaving(false);
+    const cleaned = clean(values);
+    const found = findErrors(cleaned);
+    setErrors(found);
+    if (Object.keys(found).length > 0) {
+      // Once they are on the screen: the first field that is wrong
+      requestAnimationFrame(() => form.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
+      return;
     }
+    const payload = new FormData();
+    Object.entries(cleaned).forEach(([field, value]) => payload.append(field, value));
+    if (qr) payload.append("paynet_qr_image", qr.file);
+    void run("save", {
+      request: () => updateSuperadminSettings(payload),
+      onDone: (settings) => {
+        setValues(toValues(settings));
+        setQr(null);
+        onSaved(settings);
+        notify("Sozlamalar saqlandi", "success");
+      },
+      fallback: "Saqlab bo'lmadi. Qayta urinib ko'ring.",
+    });
   };
 
-  if (loading) {
-    return (
-      <div className="space-y-4 animate-pulse">
-        <div className="h-8 w-48 bg-slate-800 rounded-xl" />
-        <div className="h-96 bg-slate-900 rounded-3xl border border-slate-800" />
-      </div>
-    );
-  }
+  const qrImage = qr?.url ?? saved.paynet_qr_image;
+  const cannotBePaid = !saved.card_number && !saved.paynet_url && !saved.paynet_qr_image;
 
   return (
-    <div className="space-y-6 max-w-2xl">
-      {/* Toast Alert */}
-      {toast && (
-        <div
-          className={`p-3.5 rounded-2xl text-xs font-bold flex items-center justify-between border shadow-lg animate-in fade-in duration-200 ${
-            toast.type === "success"
-              ? "bg-emerald-950/90 text-emerald-300 border-emerald-800"
-              : "bg-rose-950/90 text-rose-300 border-rose-800"
-          }`}
-        >
-          <span>{toast.message}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            className="text-xs opacity-70 hover:opacity-100 ml-2 cursor-pointer"
-          >
-            ✕
-          </button>
-        </div>
+    <form ref={form} noValidate onSubmit={handleSubmit} inert={busy} className="space-y-3">
+      {cannotBePaid && (
+        <Notice tone="warn" title="To'lov ma'lumotlari kiritilmagan">
+          Arendator Standart tarif uchun qayerga to&apos;lashni ko&apos;rmayapti. Karta raqami, Paynet havolasi yoki QR
+          koddan kamida bittasini kiriting.
+        </Notice>
       )}
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
+      <Card className="space-y-4 p-4">
+        <h2 className="font-semibold">Tariflar</h2>
+        <Field
+          label="Standart tarif narxi"
+          error={errors.standart_price}
+          hint={values.standart_price && `Arendator oyiga ${formatSum(values.standart_price)} so'm to'laydi.`}
+        >
+          <InputWithSign
+            after="so'm"
+            inputMode="numeric"
+            maxLength={9}
+            value={values.standart_price}
+            onChange={(e) => change("standart_price", digitsOf(e.target.value))}
+            className="num pr-16"
+          />
+        </Field>
+        <div className="grid grid-cols-2 items-start gap-2">
+          <Field label="Free muddati" error={errors.free_duration_days} hint="Yangi arendator uchun">
+            <InputWithSign
+              after="kun"
+              inputMode="numeric"
+              maxLength={3}
+              value={values.free_duration_days}
+              onChange={(e) => change("free_duration_days", digitsOf(e.target.value))}
+              className="num pr-14"
+            />
+          </Field>
+          <Field label="Free limiti" error={errors.free_max_contracts} hint="Mashina va faol shartnoma soni">
+            <InputWithSign
+              after="ta"
+              inputMode="numeric"
+              maxLength={3}
+              value={values.free_max_contracts}
+              onChange={(e) => change("free_max_contracts", digitsOf(e.target.value))}
+              className="num"
+            />
+          </Field>
+        </div>
+      </Card>
+
+      <Card className="space-y-4 p-4">
         <div>
-          <h1 className="text-xl font-black text-white">Tarif va To&apos;lov Sozlamalari</h1>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Platformaning obuna narxlari, bepul limitlar va to&apos;lov rekvizitlari
-          </p>
+          <h2 className="font-semibold">To&apos;lov ma&apos;lumotlari</h2>
+          <p className="mt-0.5 text-sm leading-snug text-mute">Arendator Standart tarif uchun shu yerga to&apos;laydi.</p>
         </div>
+        <Field label="Karta raqami" error={errors.card_number}>
+          <Input
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={23}
+            value={values.card_number}
+            onChange={(e) => change("card_number", e.target.value)}
+            placeholder="0000 0000 0000 0000"
+            className="num"
+          />
+        </Field>
+        <Field label="Karta egasi">
+          <Input
+            autoComplete="off"
+            maxLength={100}
+            value={values.card_holder}
+            onChange={(e) => change("card_holder", e.target.value)}
+            placeholder="Ism va familiya"
+          />
+        </Field>
+        <Field label="Paynet havolasi" error={errors.paynet_url}>
+          <Input
+            type="url"
+            inputMode="url"
+            autoComplete="off"
+            maxLength={500}
+            value={values.paynet_url}
+            onChange={(e) => change("paynet_url", e.target.value)}
+            placeholder="https://"
+          />
+        </Field>
 
-        <button
-          aria-label="Yangilash"
-          type="button"
-          onClick={reloadSettings}
-          className="p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 transition active:scale-95 cursor-pointer"
-          title="Qayta yuklash"
+        <div>
+          <p className="mb-1.5 text-sm leading-5 font-semibold">QR kod rasmi</p>
+          <div className="flex items-center gap-3">
+            <span className="grid size-20 shrink-0 place-items-center overflow-hidden rounded-control bg-soft text-mute">
+              {qrImage ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={qrImage} alt="QR kod" className="size-full bg-white object-contain p-1" />
+              ) : (
+                <QrCode className="size-8" aria-hidden="true" />
+              )}
+            </span>
+            <div className="min-w-0">
+              <Button icon={ImagePlus} onClick={() => fileInput.current?.click()}>
+                {qrImage ? "Almashtirish" : "Rasm tanlash"}
+              </Button>
+              <p className={`mt-1.5 text-[13px] leading-snug ${errors.paynet_qr_image ? "font-semibold text-debt-ink" : "text-mute"}`}>
+                {errors.paynet_qr_image ?? (qr ? "Yangi rasm «Saqlash» bosilgach qo'yiladi." : "PNG, JPG yoki WEBP, 2 MB gacha.")}
+              </p>
+            </div>
+            <input
+              ref={fileInput}
+              type="file"
+              accept={QR_TYPES.join(",")}
+              aria-label="QR kod rasmi"
+              className="hidden"
+              onChange={(e) => {
+                handleFile(e.target.files?.[0]);
+                // The same picture can be chosen again
+                e.target.value = "";
+              }}
+            />
+          </div>
+        </div>
+      </Card>
+
+      <Card className="p-4">
+        <Field
+          label="Yordam uchun Telegram"
+          error={errors.support_telegram}
+          hint="Arendator savol bo'lsa, shu yerga yozadi."
         >
-          <RefreshCw className="w-4 h-4 text-amber-400" />
-        </button>
-      </div>
+          <Input
+            autoComplete="off"
+            autoCapitalize="none"
+            maxLength={60}
+            value={values.support_telegram}
+            onChange={(e) => change("support_telegram", e.target.value)}
+            placeholder="@username"
+          />
+        </Field>
+      </Card>
 
-      <form onSubmit={handleSubmit} className="space-y-5">
-        {/* SECTION 1: Tariffs & Limits */}
-        <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 space-y-4">
-          <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
-            <Settings className="w-4 h-4 text-amber-400" />
-            <h2 className="font-bold text-sm text-white">Tarif va Limit Parametrlari</h2>
-          </div>
+      {error && <Notice tone="debt">{error}</Notice>}
 
-          <div className="space-y-3">
-            {/* Standart Price */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Standart Tarif Narxi (UZS / oy)
-              </label>
-              <input
-                type="number"
-                required
-                min="0"
-                step="1000"
-                value={standartPrice}
-                onChange={(e) => setStandartPrice(e.target.value)}
-                placeholder="150000"
-                className="w-full px-3.5 py-2.5 text-xs font-mono font-bold bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-hidden focus:border-amber-500/60 transition"
-              />
-              <span className="text-[12px] text-slate-500 block mt-1">
-                Arendatorlar har oy ushbu summani to&apos;lab cheksiz mashina va shartnomalar qo&apos;shadilar.
-              </span>
-            </div>
+      <Button type="submit" look="main" size="l" wide state={stateOf("save")} doneLabel="Saqlandi">
+        Saqlash
+      </Button>
+    </form>
+  );
+}
 
-            {/* Free Limits Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1 flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-blue-400" />
-                  <span>Bepul sinov davri (kunlar)</span>
-                </label>
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  max="365"
-                  value={freeDurationDays}
-                  onChange={(e) => setFreeDurationDays(e.target.value)}
-                  placeholder="60"
-                  className="w-full px-3.5 py-2.5 text-xs font-mono font-bold bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-hidden focus:border-amber-500/60 transition"
-                />
-                <span className="text-[12px] text-slate-500 block mt-1">
-                  Yangi ro&apos;yxatdan o&apos;tgan arendatorga beriladigan bepul kunlar (standart: 60 kun / 2 oy).
-                </span>
-              </div>
+export default function SuperadminSettingsPage() {
+  const [settings, setSettings] = useState<SubscriptionSettings | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [retrying, setRetrying] = useState(false);
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1 flex items-center gap-1.5">
-                  <Car className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>Free tarif mashina limiti (dona)</span>
-                </label>
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  max="100"
-                  value={freeMaxContracts}
-                  onChange={(e) => setFreeMaxContracts(e.target.value)}
-                  placeholder="3"
-                  className="w-full px-3.5 py-2.5 text-xs font-mono font-bold bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-hidden focus:border-amber-500/60 transition"
-                />
-                <span className="text-[12px] text-slate-500 block mt-1">
-                  Free sinovdagi arendator qo&apos;sha oladigan maksimal avtomobillar soni (standart: 3 ta).
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
+  // Promise chain (not async/await) so every setState runs in a callback.
+  const load = useCallback(
+    () =>
+      void getSuperadminSettings()
+        .then((loaded) => {
+          // A form filled from an empty answer would erase the saved card and links.
+          if ((loaded?.standart_price ?? loaded?.standard_plan_price) == null)
+            throw new Error("Server sozlamalarni qaytarmadi.");
+          setSettings(loaded);
+          setLoadError(null);
+        })
+        .catch(setLoadError)
+        .finally(() => setRetrying(false)),
+    []
+  );
+  useEffect(load, [load]);
 
-        {/* SECTION 2: Payment Requisites & Links */}
-        <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 space-y-4">
-          <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
-            <CreditCard className="w-4 h-4 text-emerald-400" />
-            <h2 className="font-bold text-sm text-white">To&apos;lov Rekvizitlari va Havolalar</h2>
-          </div>
-
-          <div className="space-y-3">
-            {/* Paynet URL */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Paynet To&apos;lov Havolasi (P2P / QR URL)
-              </label>
-              <input
-                type="url"
-                value={paynetUrl}
-                onChange={(e) => setPaynetUrl(e.target.value)}
-                placeholder="https://paynet.uz/p2p/..."
-                className="w-full px-3.5 py-2.5 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-hidden focus:border-emerald-500/60 transition"
-              />
-              <span className="text-[12px] text-slate-500 block mt-1">
-                Arendator obuna to&apos;lash tugmasini bosganda ushbu havola orqali to&apos;lov qiladi.
-              </span>
-            </div>
-
-            {/* Card info */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Bank Karta Raqami (Fallback)
-                </label>
-                <input
-                  type="text"
-                  value={cardNumber}
-                  onChange={(e) => setCardNumber(e.target.value)}
-                  placeholder="8600 0000 0000 0000"
-                  className="w-full px-3.5 py-2.5 text-xs font-mono font-bold bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-hidden focus:border-emerald-500/60 transition"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Karta Egasi (Ism-Familiya)
-                </label>
-                <input
-                  type="text"
-                  value={cardHolder}
-                  onChange={(e) => setCardHolder(e.target.value)}
-                  placeholder="G'AYRATJON X."
-                  className="w-full px-3.5 py-2.5 text-xs uppercase font-bold bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-hidden focus:border-emerald-500/60 transition"
-                />
-              </div>
-            </div>
-
-            {/* Telegram Support */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Qo&apos;llab-quvvatlash Telegrami (@username)
-              </label>
-              <input
-                type="text"
-                value={supportTelegram}
-                onChange={(e) => setSupportTelegram(e.target.value)}
-                placeholder="@carenda_admin"
-                className="w-full px-3.5 py-2.5 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-hidden focus:border-emerald-500/60 transition"
-              />
-            </div>
-
-            {/* QR Code Upload */}
-            <div className="pt-2">
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Paynet / To&apos;lov QR-kod Rasmi (PNG / JPG)
-              </label>
-              <div className="flex items-center gap-3">
-                {qrPreviewUrl && (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={qrPreviewUrl}
-                    alt="Joriy QR kod"
-                    className="w-16 h-16 object-contain rounded-xl border border-slate-800 bg-white p-1"
-                  />
-                )}
-                <label className="flex-1 flex items-center justify-center gap-2 p-3.5 border border-dashed border-slate-700 hover:border-amber-400 bg-slate-950 rounded-2xl cursor-pointer text-xs font-medium text-slate-300 transition">
-                  <Upload className="w-4 h-4 text-amber-400" />
-                  <span>{qrFile ? qrFile.name : "Yangi QR-kod rasmini tanlash"}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) setQrFile(file);
-                    }}
-                  />
-                </label>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Submit button */}
-        <button
-          type="submit"
-          disabled={saving}
-          className="w-full py-3.5 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs rounded-2xl shadow-sm transition active:scale-98 cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
-        >
-          {saving ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <Save className="w-4 h-4" />
-          )}
-          <span>{saving ? "Saqlanmoqda..." : "Sozlamalarni Saqlash"}</span>
-        </button>
-      </form>
+  return (
+    <div className="mx-auto max-w-xl">
+      <PageHeader title="Tarif va to'lov" subtitle="Narx, Free sharti va to'lov ma'lumotlari" />
+      {/* No form without loaded values: saving it would overwrite the real ones. */}
+      {settings ? (
+        <SettingsForm saved={settings} onSaved={setSettings} />
+      ) : loadError !== null ? (
+        <LoadError
+          error={loadError}
+          busy={retrying}
+          onRetry={() => {
+            setRetrying(true);
+            load();
+          }}
+        />
+      ) : (
+        <Loading>
+          <Skeleton className="h-60" />
+          <Skeleton className="h-96" />
+        </Loading>
+      )}
     </div>
   );
 }

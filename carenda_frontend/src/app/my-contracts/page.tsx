@@ -2,7 +2,10 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { Page } from "@/components/ui/Page";
+import { Skeleton } from "@/components/ui/Skeleton";
 
+/** An old address of the renter's page, kept for links already sent. */
 export default function MyContractsRedirect() {
   const router = useRouter();
 
@@ -11,8 +14,9 @@ export default function MyContractsRedirect() {
   }, [router]);
 
   return (
-    <div className="min-h-app bg-slate-50 flex items-center justify-center p-4">
-      <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin" />
-    </div>
+    <Page className="space-y-3">
+      <Skeleton className="h-44" />
+      <Skeleton className="h-64" />
+    </Page>
   );
 }

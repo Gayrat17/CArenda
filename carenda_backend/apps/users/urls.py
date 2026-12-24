@@ -16,7 +16,6 @@ from apps.users.views import (
     SuperadminSettingsAPIView,
     SuperadminSubscriptionRequestsAPIView,
     SuperadminToggleFreezeAPIView,
-    SuperadminToggleMonitoringAPIView,
     SuperadminTriggerNotificationsAPIView,
     SwitchRoleAPIView,
     TelegramAuthAPIView,
@@ -62,11 +61,6 @@ urlpatterns = [
         "superadmin/arendators/<int:pk>/toggle-freeze/",
         SuperadminToggleFreezeAPIView.as_view(),
         name="superadmin-toggle-freeze",
-    ),
-    path(
-        "superadmin/arendators/<int:pk>/toggle-monitoring/",
-        SuperadminToggleMonitoringAPIView.as_view(),
-        name="superadmin-toggle-monitoring",
     ),
     path(
         "superadmin/arendators/<int:pk>/grant-subscription/",

@@ -4,17 +4,15 @@ import React, { useState } from "react";
 import type { ContractFilter } from "@/components/CarsTab";
 import { useRouter } from "next/navigation";
 import {
-  AlertCircle,
-  Clock,
-  Phone,
-  MessageSquare,
-  Lock,
-  CalendarClock,
   CalendarCheck,
-  FileText,
+  CalendarClock,
   ChevronRight,
+  FileText,
+  Lock,
+  MessageSquare,
+  Phone,
+  Plus,
   UserPlus,
-  Zap,
 } from "lucide-react";
 import {
   DashboardResponse,
@@ -22,19 +20,32 @@ import {
   UpcomingPaymentItem,
   User,
 } from "@/types/fleet";
-import {
-  formatDate,
-  formatUSD,
-  cleanPhoneNumber,
-} from "@/lib/utils";
+import { cleanPhoneNumber, formatDate, formatUSD } from "@/lib/utils";
+import { cx } from "@/lib/cx";
 import { resolveUserIdentity } from "@/lib/identity";
+import { useLeaving } from "@/lib/useLeaving";
 import { useTelegramFullscreen } from "@/lib/useTelegramFullscreen";
+import { Button, buttonClass, DrawnCheck } from "@/components/ui/Button";
+import { Card, TapCard } from "@/components/ui/Card";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Meter } from "@/components/ui/Meter";
+import { Notice } from "@/components/ui/Notice";
+import { Loading, Skeleton } from "@/components/ui/Skeleton";
+import { StaleNotice } from "@/components/ui/StaleNotice";
+import { Tabs } from "@/components/ui/Tabs";
+
+/** What has just been done with a debt in the payment window. */
+export interface Settled {
+  contractId: number;
+  change: "paid" | "postponed";
+}
 
 interface DashboardTabProps {
   user: User | null;
   dashboard: DashboardResponse | null;
-  /** Why the last reload failed; null when it did not. */
-  refreshFailed: "network" | "login" | null;
+  /** What the last load failed with; null when it did not. */
+  loadError: unknown;
+  settled: Settled | null;
   onRefresh: () => Promise<void>;
   onPaymentClick: (payment: OverduePaymentItem | UpcomingPaymentItem) => void;
   onRemind: (payment: OverduePaymentItem) => void;
@@ -49,252 +60,238 @@ type ListTab = "overdue" | "upcoming";
 type PaymentItem = OverduePaymentItem | UpcomingPaymentItem;
 
 const VISIBLE_ROWS = 3;
+/** From here on the debt is marked more strongly. */
+const LONG_OVERDUE_DAYS = 30;
+
+const NO_ROWS: never[] = [];
 
 // An old cached dashboard lacks the monthly amounts: "$0.00" would be a false statement.
 const monthAmount = (value: string | undefined) => (value === undefined ? "—" : formatUSD(value));
 
-function CarLine({
-  item,
-  amount,
-  amountClass,
-  caption,
-}: {
-  item: PaymentItem;
-  amount: string;
-  amountClass: string;
-  caption: string;
-}) {
+/** The square on the left of a card: how many days have passed or are left. */
+function DaysBox({ days, tone }: { days: number; tone: "late" | "soon" }) {
+  const word = days === 0 ? "Bugun" : tone === "soon" && days === 1 ? "Ertaga" : null;
   return (
-    <div className="flex items-start justify-between gap-2">
-      <div className="space-y-0.5 min-w-0">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="font-bold text-slate-900 text-sm">
-            {item.car_name}
+    <p
+      className={cx(
+        "num grid size-12 shrink-0 place-content-center rounded-control text-center leading-none",
+        tone === "soon" || days === 0
+          ? "bg-warn-soft text-warn-ink"
+          : days >= LONG_OVERDUE_DAYS
+            ? "bg-debt-fill text-white"
+            : "bg-debt-soft text-debt-ink"
+      )}
+    >
+      {word ? (
+        <span className="text-xs font-semibold">{word}</span>
+      ) : (
+        <>
+          <b className="text-[19px] font-bold">{days}</b>
+          <span className="mt-0.5 text-xs font-semibold">kun</span>
+        </>
+      )}
+    </p>
+  );
+}
+
+/** Takes the place of the days when the debt has just been settled. */
+function SettledBox({ change }: { change: Settled["change"] }) {
+  return (
+    <span
+      className={cx(
+        "grid size-12 shrink-0 place-items-center rounded-control",
+        change === "paid" ? "bg-paid-fill text-white" : "bg-soft text-ink"
+      )}
+    >
+      {change === "paid" ? (
+        <DrawnCheck className="size-[26px]" />
+      ) : (
+        <CalendarClock className="size-6 animate-rise" aria-hidden="true" />
+      )}
+    </span>
+  );
+}
+
+function Remarks({ item }: { item: PaymentItem }) {
+  const promised = "promised_date" in item ? item.promised_date : null;
+  const promisedIn = "promised_in_days" in item ? item.promised_in_days : null;
+  if (!item.comment && !promised) return null;
+
+  const date = formatDate(promised);
+  const isBroken = typeof promisedIn === "number" && promisedIn < 0;
+  return (
+    <div className="mt-3 grid gap-[7px] rounded-control bg-soft px-3 py-2.5 text-sm leading-[1.35]">
+      {item.comment && (
+        <p className="grid grid-cols-[17px_minmax(0,1fr)] gap-[9px]">
+          <MessageSquare className="mt-px size-[17px] text-mute" aria-hidden="true" />
+          <span className="break-words">
+            {item.comment}{" "}
+            {item.comment_date && <time className="num text-mute">{formatDate(item.comment_date)}</time>}
           </span>
-          <span className="px-1.5 py-0.5 text-[12px] font-mono font-semibold bg-slate-100 text-slate-700 rounded">
-            {item.plate_number}
-          </span>
-        </div>
-        <p className="text-xs text-slate-600 font-medium capitalize">
-          👤 {item.driver_name}
         </p>
-      </div>
-
-      <div className="flex flex-col items-end shrink-0">
-        <span className={`text-sm font-extrabold whitespace-nowrap ${amountClass}`}>
-          {formatUSD(amount)}
-        </span>
-        <span className="text-[12px] text-slate-400">{caption}</span>
-      </div>
+      )}
+      {promised && (
+        <p className={cx("grid grid-cols-[17px_minmax(0,1fr)] gap-[9px]", isBroken && "font-semibold text-debt-ink")}>
+          <CalendarCheck className={cx("mt-px size-[17px]", !isBroken && "text-mute")} aria-hidden="true" />
+          <span>
+            {isBroken ? (
+              `Va'da qilingan sana o'tdi: ${date}`
+            ) : promisedIn === 0 ? (
+              `Va'da: bugun (${date})`
+            ) : (
+              <>
+                Va&apos;da: {date}{" "}
+                {typeof promisedIn === "number" && <span className="text-mute">({promisedIn} kun qoldi)</span>}
+              </>
+            )}
+          </span>
+        </p>
+      )}
     </div>
   );
 }
 
-function NoteBox({ item }: { item: PaymentItem }) {
-  if (!item.comment) return null;
-  return (
-    <div className="flex items-start gap-2 px-3 py-2 bg-amber-50/90 border border-amber-200/80 rounded-xl text-xs text-amber-900">
-      <MessageSquare className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-      <div className="min-w-0 flex-1">
-        <span className="font-semibold text-[12px] text-amber-700 uppercase tracking-wide block">
-          {item.comment_date ? `Izoh · ${formatDate(item.comment_date)}` : "Izoh:"}
-        </span>
-        <span className="text-xs break-words leading-tight">
-          {item.comment}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function PromiseLine({ item }: { item: OverduePaymentItem }) {
-  if (!item.promised_date) return null;
-  const date = formatDate(item.promised_date);
-  const days = item.promised_in_days;
-
-  let text = `Va'da qilingan sana: ${date}`;
-  let color = "text-blue-700 font-medium";
-  if (days === 0) {
-    text = `Va'da qilingan sana: bugun (${date})`;
-    color = "text-amber-700 font-bold";
-  } else if (typeof days === "number" && days < 0) {
-    text = `Va'da qilingan sana o'tdi: ${date} (${-days} kun oldin)`;
-    color = "text-rose-600 font-bold";
-  } else if (typeof days === "number") {
-    text += ` (${days} kun qoldi)`;
-  }
-
-  return (
-    <div className={`flex items-start gap-1.5 text-xs ${color}`}>
-      <CalendarCheck className="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden />
-      <span className="min-w-0 break-words">{text}</span>
-    </div>
-  );
-}
-
-function CallButton({ phone }: { phone: string }) {
-  if (!phone) return null;
+function CallButton({ item }: { item: PaymentItem }) {
+  if (!item.driver_phone) return null;
+  const label = `${item.driver_name}: qo'ng'iroq qilish`;
   return (
     <a
-      href={`tel:${cleanPhoneNumber(phone)}`}
-      className="w-10 min-h-10 shrink-0 bg-blue-50 hover:bg-blue-100 active:scale-95 text-blue-600 rounded-lg border border-blue-200/60 transition cursor-pointer flex items-center justify-center shadow-2xs"
-      title="Haydovchiga qo'ng'iroq qilish"
-      aria-label="Haydovchiga qo'ng'iroq qilish"
+      href={`tel:${cleanPhoneNumber(item.driver_phone)}`}
+      className={buttonClass({ look: "soft", square: true })}
+      title={label}
+      aria-label={label}
     >
-      <Phone className="w-3.5 h-3.5" />
+      <Phone className="size-5" aria-hidden="true" />
     </a>
   );
 }
 
-function PayButton({
-  item,
-  onClick,
-}: {
-  item: PaymentItem;
-  onClick: (payment: PaymentItem) => void;
-}) {
+function PayButton({ item, onClick }: { item: PaymentItem; onClick: (payment: PaymentItem) => void }) {
   if (item.can_pay === false) {
     return (
-      <button
-        type="button"
-        disabled
-        className="flex-1 min-w-0 min-h-10 px-1 bg-slate-100 text-slate-400 font-semibold rounded-lg text-xs leading-tight cursor-not-allowed select-none border border-slate-200 flex items-center justify-center gap-1 opacity-80"
-        title="Oldingi oylar to'lovi to'liq yopilmaguncha bu oyni to'lab bo'lmaydi"
-      >
-        <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+      <Button disabled icon={Lock} className="flex-1 px-1.5!" title="Oldingi oylar to'liq to'langach ochiladi">
         Oldingi oy to&apos;lanmagan
-      </button>
+      </Button>
     );
   }
   return (
-    <button
-      type="button"
-      onClick={() => onClick(item)}
-      className="flex-1 min-w-0 min-h-10 px-1 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-semibold rounded-lg shadow-xs text-xs leading-tight transition cursor-pointer"
-    >
+    <Button look="main" onClick={() => onClick(item)} className="flex-1 px-1.5!">
       To&apos;lov qabul qilish
-    </button>
+    </Button>
   );
 }
 
-function OverdueCard({
+function DebtCard({
   item,
+  settled,
   onPaymentClick,
   onRemind,
 }: {
-  item: OverduePaymentItem;
+  item: PaymentItem;
+  /** Set while the card is on its way out after a payment. */
+  settled?: Settled["change"];
   onPaymentClick: (payment: PaymentItem) => void;
   onRemind: (payment: OverduePaymentItem) => void;
 }) {
-  const installments = item.installments ?? [];
-  const months = installments.length || item.overdue_months || 1;
+  const overdue = "days_overdue" in item ? item : null;
+  const months = overdue?.installments ?? [];
+  const amount = overdue?.overdue_total ?? item.remaining_amount;
+  const days = overdue ? overdue.days_overdue : (item as UpcomingPaymentItem).days_until_due;
 
   return (
-    <div className="p-4 bg-white border border-rose-100/90 rounded-2xl shadow-xs flex flex-col gap-3 transition hover:border-rose-300">
-      <CarLine
-        item={item}
-        amount={item.overdue_total ?? item.remaining_amount}
-        amountClass="text-rose-600"
-        caption={months > 1 ? `${months} oylik qarz` : "qarz"}
-      />
-      <NoteBox item={item} />
-      <PromiseLine item={item} />
+    <Card className="p-4">
+      <div className="grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-3">
+        {settled ? <SettledBox change={settled} /> : <DaysBox days={days} tone={overdue ? "late" : "soon"} />}
+        <div>
+          <h3 className="line-clamp-2 text-base leading-tight font-semibold capitalize">{item.driver_name}</h3>
+          <p className="mt-0.5 text-sm leading-[1.3] text-mute">
+            {item.car_name} · <span className="num">{item.plate_number}</span>
+          </p>
+        </div>
+        <div className="text-right">
+          <b
+            key={settled ?? amount}
+            className={cx(
+              "num block animate-rise text-[17px] leading-tight font-bold",
+              settled === "paid" ? "text-paid" : overdue && !settled ? "text-debt" : "text-ink"
+            )}
+          >
+            {formatUSD(amount)}
+          </b>
+          <span className={cx("num mt-0.5 block text-[13px]", settled === "paid" ? "text-paid" : "text-mute")}>
+            {settled === "paid"
+              ? "to'landi"
+              : settled === "postponed"
+                ? "1 oyga surildi"
+                : months.length > 1
+                  ? `${months.length} oylik qarz`
+                  : formatDate(item.due_date)}
+          </span>
+        </div>
+      </div>
 
-      {installments.length > 1 ? (
-        <ul className="px-3 py-2 bg-rose-50/70 rounded-xl space-y-1 text-xs">
-          {installments.map((row) => (
-            <li key={row.id} className="flex items-center justify-between gap-2">
-              <span className="text-rose-700 font-medium">
-                {formatDate(row.due_date)} ·{" "}
-                {row.days_overdue === 0 ? "bugun to'lov kuni" : `${row.days_overdue} kun kechikdi`}
+      {months.length > 1 && (
+        <ul className="mt-3 text-sm">
+          {months.map((row) => (
+            <li key={row.id} className="flex justify-between gap-2.5 border-t border-line py-2 last:pb-0">
+              <span className="num">
+                {formatDate(row.due_date)}{" "}
+                <span className="text-mute">
+                  · {row.days_overdue === 0 ? "bugun" : `${row.days_overdue} kun kechikdi`}
+                </span>
               </span>
-              <span className="font-bold text-slate-900 whitespace-nowrap">
-                {formatUSD(row.remaining_amount)}
-              </span>
+              <b className="num font-semibold">{formatUSD(row.remaining_amount)}</b>
             </li>
           ))}
         </ul>
-      ) : (
-        <div className="flex items-center gap-1.5 text-xs text-rose-600 font-medium">
-          <Clock className="w-3.5 h-3.5 shrink-0" />
-          <span>
-            {item.days_overdue === 0 ? (
-              <span className="font-bold text-amber-600">
-                Bugun to&apos;lov kuni ({formatDate(item.due_date)})
-              </span>
-            ) : (
-              <>
-                {months > 1 ? "Eng eski muddat" : "Muddati"}: {formatDate(item.due_date)} (
-                <span className="font-bold">{item.days_overdue} kun kechikdi</span>)
-              </>
-            )}
-          </span>
-        </div>
       )}
 
-      <div className="flex items-stretch gap-1.5 pt-3 border-t border-slate-50">
-        <CallButton phone={item.driver_phone} />
-        <button
-          type="button"
-          onClick={() => onRemind(item)}
-          disabled={item.reminded_today}
-          className="flex-1 min-w-0 min-h-10 px-1 bg-white hover:bg-blue-50 active:scale-95 text-blue-700 border border-blue-200 font-semibold rounded-lg text-xs leading-tight transition cursor-pointer disabled:bg-slate-50 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-default"
-        >
-          {item.reminded_today ? "✓ Bugun yuborildi" : "Eslatma yuborish"}
-        </button>
+      <Remarks item={item} />
+
+      <div className="mt-3.5 flex gap-2">
+        <CallButton item={item} />
+        {overdue &&
+          (overdue.reminded_today ? (
+            <Button
+              disabled
+              title="Bugun eslatma yuborilgan"
+              className="px-3! bg-paid-soft! text-paid! opacity-100!"
+            >
+              Yuborildi
+            </Button>
+          ) : (
+            <Button
+              look="second"
+              onClick={() => onRemind(overdue)}
+              aria-label={`${item.driver_name}: eslatma yuborish`}
+              className="px-3!"
+            >
+              Eslatma
+            </Button>
+          ))}
         <PayButton item={item} onClick={onPaymentClick} />
       </div>
-    </div>
+    </Card>
   );
 }
 
-function UpcomingCard({
-  item,
-  onPaymentClick,
-}: {
-  item: UpcomingPaymentItem;
-  onPaymentClick: (payment: PaymentItem) => void;
-}) {
+function HomeSkeleton() {
   return (
-    <div className="p-4 bg-white border border-amber-100/90 rounded-2xl shadow-xs flex flex-col gap-3 transition hover:border-amber-300">
-      <CarLine item={item} amount={item.remaining_amount} amountClass="text-blue-600" caption="kutilmoqda" />
-      <NoteBox item={item} />
-
-      <div className="flex items-center gap-1.5 text-xs text-amber-700 font-medium">
-        <CalendarClock className="w-3.5 h-3.5 shrink-0 text-amber-600" />
-        <span>
-          {item.days_until_due === 0 ? (
-            <span className="font-bold text-amber-700">
-              Bugun to&apos;lov kuni ({formatDate(item.due_date)})
-            </span>
-          ) : item.days_until_due === 1 ? (
-            <span className="font-bold text-blue-700">
-              Ertaga ({formatDate(item.due_date)})
-            </span>
-          ) : (
-            <>
-              Sana: {formatDate(item.due_date)} (
-              <span className="font-bold text-slate-700">
-                {item.days_until_due} kundan keyin
-              </span>
-              )
-            </>
-          )}
-        </span>
-      </div>
-
-      <div className="flex items-stretch gap-1.5 pt-3 border-t border-slate-50">
-        <CallButton phone={item.driver_phone} />
-        <PayButton item={item} onClick={onPaymentClick} />
-      </div>
-    </div>
+    <Loading className="space-y-3 pt-5">
+      <Skeleton className="h-[86px] w-[70%]" />
+      <Skeleton className="h-11" small />
+      {[1, 2, 3].map((i) => (
+        <Skeleton key={i} className="h-44" />
+      ))}
+    </Loading>
   );
 }
 
 export function DashboardTab({
   user,
   dashboard,
-  refreshFailed,
+  loadError,
+  settled,
   onRefresh,
   onPaymentClick,
   onRemind,
@@ -311,18 +308,24 @@ export function DashboardTab({
   const [expanded, setExpanded] = useState(false);
 
   const identity = resolveUserIdentity(user);
-  const overdueList = dashboard?.overdue_payments || [];
-  const upcomingList = dashboard?.upcoming_payments || [];
+  const overdueList = dashboard?.overdue_payments ?? NO_ROWS;
+  const upcomingList = dashboard?.upcoming_payments ?? NO_ROWS;
+  const overdueRows = useLeaving<OverduePaymentItem>(overdueList);
+  const upcomingRows = useLeaving<UpcomingPaymentItem>(upcomingList);
   const overdueCount = dashboard?.overdue_count ?? overdueList.length;
   const upcomingCount = dashboard?.upcoming_count ?? upcomingList.length;
-  const hasBothLists = overdueCount > 0 && upcomingCount > 0;
+
+  const hasBothLists = overdueRows.length > 0 && upcomingRows.length > 0;
   const activeListTab: ListTab = hasBothLists
     ? pickedListTab
-    : overdueCount > 0
+    : overdueRows.length > 0
       ? "overdue"
       : "upcoming";
-  const listLength = activeListTab === "overdue" ? overdueList.length : upcomingList.length;
-  const visibleRows = expanded ? listLength : VISIBLE_ROWS;
+  const isOverdueTab = activeListTab === "overdue";
+  const rows: { row: PaymentItem; leaving: boolean }[] = isOverdueTab ? overdueRows : upcomingRows;
+  const listLength = isOverdueTab ? overdueList.length : upcomingList.length;
+  const total = isOverdueTab ? dashboard?.total_overdue_usd : dashboard?.total_upcoming_usd;
+  const shownRows = expanded ? rows : rows.slice(0, VISIBLE_ROWS);
 
   const showList = (tab: ListTab) => {
     setPickedListTab(tab);
@@ -331,29 +334,24 @@ export function DashboardTab({
 
   const totalContracts =
     dashboard?.total_contracts_count ??
-    (dashboard?.active_contracts_count || 0) +
-      (dashboard?.completed_contracts_count || 0);
+    (dashboard?.active_contracts_count || 0) + (dashboard?.completed_contracts_count || 0);
 
   // Subscription button in the header
   const isExpired = user?.is_subscription_active === false;
   const maxContracts = user?.free_max_contracts ?? 3;
   const activeCount = dashboard?.active_contracts_count;
-  const isFreeFull = activeCount !== undefined && activeCount >= maxContracts;
-  const [planLabel, planClass] = user?.is_frozen
-    ? ["Muzlatilgan", "bg-rose-100 hover:bg-rose-200 text-rose-800 border-rose-200"]
+  const isStandard = user?.plan === "standard";
+  const isFreeFull = !isStandard && activeCount !== undefined && activeCount >= maxContracts;
+  const [planLabel, planLook]: [string, "danger" | "card"] = user?.is_frozen
+    ? ["Muzlatilgan", "danger"]
     : isExpired
-      ? ["Muddati tugagan", "bg-rose-100 hover:bg-rose-200 text-rose-800 border-rose-200"]
-      : user?.plan === "standard"
-        ? [
-            activeCount === undefined ? "Standart" : `Standart · ${activeCount} ta`,
-            "bg-blue-100 hover:bg-blue-200 text-blue-800 border-blue-200/60",
-          ]
-        : [
-            activeCount === undefined ? "Free" : `Free · ${activeCount}/${maxContracts}`,
-            isFreeFull
-              ? "bg-amber-100 hover:bg-amber-200 text-amber-800 border-amber-200"
-              : "bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border-emerald-200/60",
-          ];
+      ? ["Muddati tugagan", "danger"]
+      : isStandard
+        ? [activeCount === undefined ? "Standart" : `Standart · ${activeCount} ta`, "card"]
+        : [activeCount === undefined ? "Free" : `Free · ${activeCount}/${maxContracts}`, "card"];
+
+  const received = parseFloat(dashboard?.this_month_received_usd || "0") || 0;
+  const pending = parseFloat(dashboard?.this_month_pending_usd || "0") || 0;
 
   const handleRetry = () => {
     setRetrying(true);
@@ -361,285 +359,178 @@ export function DashboardTab({
   };
 
   return (
-    <div className="space-y-3">
-      {/* 1. Header: brand (in fullscreen it is in the top panel), name and the plan */}
-      <div className="bg-white px-4 py-3 rounded-3xl border border-slate-100 shadow-xs space-y-1">
-        {!isFullscreen && (
-          <span className="block text-[12px] font-semibold text-blue-600 uppercase tracking-wider">
-            Carenda
-          </span>
-        )}
-
-        <div className="flex items-center justify-between gap-2">
+    <>
+      {/* 1. The name and the plan; in fullscreen the brand is in the top panel */}
+      <header className="flex items-center justify-between gap-3 px-0.5">
+        <div className="min-w-0">
+          {!isFullscreen && <p className="text-[13px] font-semibold text-brand-ink">Carenda</p>}
           <h1
             suppressHydrationWarning
-            className="min-w-0 text-xl font-extrabold text-slate-900 leading-tight truncate"
+            className="truncate text-[25px] leading-[1.2] font-bold tracking-[-.02em]"
           >
             {identity.fullName}
           </h1>
-          <button
-            type="button"
-            onClick={() => router.push("/subscription")}
-            className={`shrink-0 whitespace-nowrap min-h-9 px-3 text-xs font-semibold rounded-full border transition cursor-pointer shadow-2xs ${planClass}`}
-            title="Tariflar va obuna"
-          >
-            {planLabel} ›
-          </button>
         </div>
-      </div>
-
-      {/* Urgent Frozen / Expired Subscription Enforcement Banner */}
-      {user && (user.is_frozen || user.is_subscription_active === false) && (
-        <div
+        <Button
+          size="s"
+          look={planLook}
           onClick={() => router.push("/subscription")}
-          className="bg-gradient-to-r from-rose-600 to-red-600 text-white p-4 rounded-2xl shadow-md space-y-2.5 cursor-pointer hover:brightness-105 transition"
+          title="Tariflar va obuna"
+          className={cx("num shrink-0 pr-2!", planLook === "card" && isFreeFull && "bg-warn-soft! text-warn-ink!")}
         >
-          <div className="flex items-start gap-3">
-            <div className="p-2 bg-white/20 rounded-xl shrink-0">
-              <AlertCircle className="w-5 h-5 text-white" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <h3 className="font-bold text-sm">
-                {user.is_frozen ? "❄️ Hisobingiz muzlatilgan" : "⚠️ Obuna muddati tugagan"}
-              </h3>
-              <p className="text-xs text-rose-100 mt-0.5 leading-relaxed">
-                {user.is_frozen
-                  ? "Yangi shartnoma tuzish va tahrirlash vaqtincha cheklangan. Paynet orqali to'lov qilib faollashtiring."
-                  : "Free sinov yoki Standart obuna muddatingiz tugadi. Davom etish uchun Standart tarifga o'ting."}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center justify-end">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-rose-700 font-bold text-xs rounded-xl shadow-xs">
-              <Zap className="w-3.5 h-3.5" />
-              <span>Obunani faollashtirish</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </span>
-          </div>
-        </div>
+          {planLabel}
+          <ChevronRight className="-ml-1 size-4 shrink-0" aria-hidden="true" />
+        </Button>
+      </header>
+
+      {user && (user.is_frozen || isExpired) && (
+        <Notice
+          tone="debt"
+          reveal={false}
+          className="mt-4 rounded-card! p-4"
+          title={user.is_frozen ? "Hisobingiz muzlatilgan" : "Obuna muddati tugagan"}
+          action={
+            <Button size="s" look="main" onClick={() => router.push("/subscription")}>
+              {user.is_frozen ? "Batafsil" : "Obunani faollashtirish"}
+            </Button>
+          }
+        >
+          {user.is_frozen
+            ? "Shartnoma tuzish va to'lov kiritish vaqtincha yopiq. Qayta ochish uchun administrator bilan bog'laning."
+            : "Tarif muddati tugadi. Davom etish uchun Standart tarifga o'ting."}
+        </Notice>
       )}
 
-      {refreshFailed && (
-        <div role="status" className="flex items-center gap-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-900">
-          <span className="flex-1 min-w-0">
-            {refreshFailed === "login"
-              ? "Kirish muddati tugagan. Ilovani yopib, botdan qayta oching."
-              : "Ma'lumotlar yangilanmadi. Internet aloqasini tekshiring."}
-          </span>
-          {refreshFailed === "network" && (
-            <button
-              type="button"
-              onClick={handleRetry}
-              disabled={retrying}
-              className="shrink-0 min-h-9 px-3 bg-white border border-amber-200 rounded-xl font-semibold text-amber-800 transition active:scale-95 disabled:opacity-50 cursor-pointer"
-            >
-              Qayta urinish
-            </button>
-          )}
+      {loadError !== null && (
+        <div className="mt-4">
+          <StaleNotice error={loadError} onRetry={handleRetry} busy={retrying} />
         </div>
       )}
 
       {!dashboard ? (
         // With a failed load the notice above stands in: the skeleton would never end.
-        !refreshFailed && (
-          <div className="space-y-3 animate-pulse">
-            {[1, 2].map((i) => (
-              <div key={i} className="h-36 bg-white/70 border border-slate-100 rounded-2xl p-4 shadow-xs space-y-3">
-                <div className="h-4 bg-slate-200 rounded w-1/2" />
-                <div className="h-3 bg-slate-200 rounded w-1/3" />
-                <div className="h-10 bg-slate-200 rounded-lg w-full" />
-              </div>
-            ))}
-            <div className="h-24 bg-white/70 border border-slate-100 rounded-2xl p-4 shadow-xs space-y-3">
-              <div className="h-4 bg-slate-200 rounded w-1/4" />
-              <div className="h-7 bg-slate-200 rounded w-full" />
-            </div>
-            <div className="h-14 bg-white/70 border border-slate-100 rounded-2xl shadow-xs" />
-          </div>
-        )
+        loadError === null && <HomeSkeleton />
       ) : (
         <>
           {/* 2. Who owes money and what to do */}
-          {(overdueCount > 0 || upcomingCount > 0) && (
-            <div id="attention-list" className="space-y-2.5 scroll-mt-4">
-              <div className="flex items-baseline justify-between flex-wrap gap-x-2 px-0.5">
-                <h2 className="text-base font-extrabold text-slate-900">
+          {rows.length > 0 && (
+            <section id="attention-list" aria-labelledby="attention-title" className="scroll-mt-4">
+              <div className="px-0.5 pt-5.5 pb-3.5">
+                <h2 id="attention-title" className="text-base font-semibold">
                   Diqqat talab qiladi
                 </h2>
-                <p className="ml-auto flex items-baseline gap-1 whitespace-nowrap">
-                  <span className="text-[12px] text-slate-500">
-                    {activeListTab === "overdue" ? "Muddati o'tgan" : "Yaqin 7 kunda"}
-                  </span>
-                  <span
-                    className={`text-sm font-extrabold ${
-                      activeListTab === "overdue" ? "text-rose-600" : "text-amber-700"
-                    }`}
-                  >
-                    {formatUSD(
-                      activeListTab === "overdue"
-                        ? dashboard.total_overdue_usd
-                        : dashboard.total_upcoming_usd
-                    )}
-                  </span>
+                <p
+                  key={`${activeListTab} ${total}`}
+                  className={cx(
+                    "num mt-0.5 animate-rise text-[40px] leading-[1.1] font-bold tracking-[-.03em]",
+                    isOverdueTab && "text-debt"
+                  )}
+                >
+                  {formatUSD(total)}
+                </p>
+                <p className="mt-1 text-sm text-mute">
+                  {isOverdueTab
+                    ? `${overdueCount} ta shartnomada muddati o'tgan qarz`
+                    : `Yaqin 7 kunda ${upcomingCount} ta to'lov`}
                 </p>
               </div>
 
               {hasBothLists && (
-                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100/90 rounded-2xl">
-                  <button
-                    type="button"
-                    onClick={() => showList("overdue")}
-                    aria-pressed={activeListTab === "overdue"}
-                    className={`min-h-9 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                      activeListTab === "overdue"
-                        ? "bg-white text-rose-700 shadow-xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    <AlertCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                    <span>Muddati o&apos;tgan</span>
-                    <span
-                      className={`px-1.5 py-0.2 rounded-full text-[12px] ${
-                        activeListTab === "overdue"
-                          ? "bg-rose-100 text-rose-700 font-bold"
-                          : "bg-slate-200 text-slate-600 font-semibold"
-                      }`}
-                    >
-                      {overdueCount}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => showList("upcoming")}
-                    aria-pressed={activeListTab === "upcoming"}
-                    className={`min-h-9 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                      activeListTab === "upcoming"
-                        ? "bg-white text-amber-800 shadow-xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    <CalendarClock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    <span>Yaqin to&apos;lovlar</span>
-                    <span
-                      className={`px-1.5 py-0.2 rounded-full text-[12px] ${
-                        activeListTab === "upcoming"
-                          ? "bg-amber-100 text-amber-800 font-bold"
-                          : "bg-slate-200 text-slate-600 font-semibold"
-                      }`}
-                    >
-                      {upcomingCount}
-                    </span>
-                  </button>
-                </div>
+                <Tabs<ListTab>
+                  label="Ro'yxat turi"
+                  value={activeListTab}
+                  onChange={showList}
+                  items={[
+                    { id: "overdue", label: "Muddati o'tgan", count: overdueCount, tone: "debt" },
+                    { id: "upcoming", label: "Yaqin to'lovlar", count: upcomingCount, tone: "warn" },
+                  ]}
+                />
               )}
 
-              <div className="space-y-2.5">
-                {activeListTab === "overdue"
-                  ? overdueList
-                      .slice(0, visibleRows)
-                      .map((item) => (
-                        <OverdueCard
-                          key={item.id}
-                          item={item}
-                          onPaymentClick={onPaymentClick}
-                          onRemind={onRemind}
-                        />
-                      ))
-                  : upcomingList
-                      .slice(0, visibleRows)
-                      .map((item) => (
-                        <UpcomingCard key={item.id} item={item} onPaymentClick={onPaymentClick} />
-                      ))}
-              </div>
+              <ul key={activeListTab} className={cx("mt-3", hasBothLists && "animate-rise")}>
+                {shownRows.map(({ row, leaving }) => (
+                  <li key={row.contract_id} className={cx("mb-3 animate-rise", leaving && "leaving")}>
+                    <DebtCard
+                      item={row}
+                      settled={leaving && settled?.contractId === row.contract_id ? settled.change : undefined}
+                      onPaymentClick={onPaymentClick}
+                      onRemind={onRemind}
+                    />
+                  </li>
+                ))}
+              </ul>
 
               {listLength > VISIBLE_ROWS && (
-                <button
-                  type="button"
-                  onClick={() => setExpanded((value) => !value)}
-                  aria-expanded={expanded}
-                  className="w-full py-2.5 bg-white hover:bg-slate-50 text-blue-600 border border-slate-200/90 rounded-2xl text-xs font-semibold shadow-2xs transition cursor-pointer"
-                >
+                <Button look="ghost" wide aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
                   {expanded ? "Kamroq ko'rsatish" : `Barchasini ko'rish (${listLength})`}
-                </button>
+                </Button>
               )}
-            </div>
+            </section>
           )}
 
           {totalContracts === 0 ? (
-            <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-xs space-y-3">
-              <div className="space-y-1">
-                <h2 className="font-bold text-slate-900 text-sm">Birinchi shartnomani qo&apos;shing</h2>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Avval ijarachini taklif qiling. U bog&apos;langach, shu yerda shartnoma tuzasiz.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onAddContract}
-                className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 active:scale-98 text-white rounded-2xl text-xs font-bold shadow-xs transition cursor-pointer"
-              >
-                Shartnoma qo&apos;shish
-              </button>
-            </div>
+            <Card className="mt-5">
+              <EmptyState
+                icon={FileText}
+                title="Birinchi shartnomani qo'shing"
+                text="Avval ijarachini taklif qiling. U bog'langach, shu yerda shartnoma tuzasiz."
+                action={
+                  <Button look="main" icon={Plus} onClick={onAddContract}>
+                    Shartnoma qo&apos;shish
+                  </Button>
+                }
+              />
+            </Card>
           ) : (
             <>
               {/* 3. This month; opens the report */}
-              <button
-                type="button"
-                onClick={onOpenReport}
-                className="block w-full bg-white p-4 rounded-2xl border border-slate-100 shadow-xs space-y-2 text-left transition active:scale-98 hover:border-blue-200 cursor-pointer"
-              >
-                <span className="flex items-center justify-between">
-                  <span className="text-sm font-extrabold text-slate-900">Bu oy</span>
-                  <span className="text-xs font-semibold text-blue-600">Hisobot ›</span>
+              <TapCard onClick={onOpenReport} className={cx("p-4", rows.length > 0 ? "mt-3" : "mt-5")}>
+                <span className="flex items-center justify-between font-semibold">
+                  Bu oy
+                  <span className="inline-flex items-center gap-0.5 text-sm text-mute">
+                    Hisobot
+                    <ChevronRight className="size-4" aria-hidden="true" />
+                  </span>
                 </span>
-                <span className="grid grid-cols-2 gap-3">
-                  <span className="block min-w-0">
-                    <span className="block text-[12px] text-slate-500">Yig&apos;ilgan</span>
-                    <span className="block text-lg font-extrabold text-emerald-600 whitespace-nowrap">
+                <span className="my-3 grid grid-cols-2 gap-3">
+                  <span className="min-w-0">
+                    <b className="num block text-[22px] leading-[1.15] font-bold tracking-[-.02em] text-paid">
                       {monthAmount(dashboard.this_month_received_usd)}
-                    </span>
+                    </b>
+                    <span className="text-[13px] text-mute">Yig&apos;ilgan</span>
                   </span>
-                  <span className="block min-w-0">
-                    <span className="block text-[12px] text-slate-500">Kutilayotgan</span>
-                    <span className="block text-lg font-extrabold text-slate-900 whitespace-nowrap">
+                  <span className="min-w-0">
+                    <b className="num block text-[22px] leading-[1.15] font-bold tracking-[-.02em]">
                       {monthAmount(dashboard.this_month_pending_usd)}
-                    </span>
+                    </b>
+                    <span className="text-[13px] text-mute">Kutilayotgan</span>
                   </span>
                 </span>
-              </button>
+                <Meter part={received / (received + pending || 1)} />
+              </TapCard>
 
               {/* 4. Active contracts */}
-              <button
-                type="button"
+              <TapCard
                 onClick={() => onOpenContracts("active")}
-                className="w-full flex items-center gap-2 bg-white px-4 py-3.5 rounded-2xl border border-slate-100 shadow-xs text-left transition active:scale-98 hover:border-blue-200 cursor-pointer"
+                className="mt-3 grid min-h-[58px] grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-3 px-4 font-semibold"
               >
-                <FileText className="w-4 h-4 text-blue-600 shrink-0" aria-hidden />
-                <span className="flex-1 min-w-0 truncate text-xs font-semibold text-slate-700">
-                  Faol shartnomalar
-                </span>
-                <span className="text-sm font-extrabold text-slate-900 whitespace-nowrap">
+                <FileText className="size-5 text-mute" aria-hidden="true" />
+                <span className="truncate">Faol shartnomalar</span>
+                <span className="num inline-flex items-center gap-0.5 text-sm text-mute">
                   {dashboard.active_contracts_count || 0} ta
+                  <ChevronRight className="size-4" aria-hidden="true" />
                 </span>
-                <span className="text-xs font-semibold text-blue-600 whitespace-nowrap">Ko&apos;rish ›</span>
-              </button>
+              </TapCard>
             </>
           )}
 
           {user?.invite_link && (
-            <button
-              type="button"
-              onClick={onInvite}
-              className="w-full flex items-center justify-center gap-2 py-3 px-4 bg-white hover:bg-blue-50 active:scale-98 text-blue-700 border border-blue-200 rounded-2xl text-xs font-bold shadow-2xs transition cursor-pointer"
-            >
-              <UserPlus className="w-4 h-4 shrink-0" />
-              <span>Ijarachi taklif qilish</span>
-            </button>
+            <Button look="second" size="l" wide icon={UserPlus} onClick={onInvite} className="mt-3">
+              Ijarachi taklif qilish
+            </Button>
           )}
         </>
       )}
-    </div>
+    </>
   );
 }

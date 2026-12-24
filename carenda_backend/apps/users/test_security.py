@@ -112,25 +112,12 @@ class SecurityRBACAndPermissionsTests(TestCase):
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
         res = self.client_aren.get("/api/v1/superadmin/settings/")
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
-        res = self.client_aren.post(
-            f"/api/v1/superadmin/arendators/{self.arendator.id}/toggle-monitoring/"
-        )
-        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_superadmin_can_trigger_notifications(self):
         res = self.client_super.post("/api/v1/superadmin/trigger-notifications/")
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertIn("arendator_alerts_sent", res.data)
         self.assertIn("ijarachi_alerts_sent", res.data)
-
-    def test_superadmin_can_toggle_monitoring(self):
-        self.assertTrue(self.arendator.can_monitor_renters)
-        res = self.client_super.post(
-            f"/api/v1/superadmin/arendators/{self.arendator.id}/toggle-monitoring/"
-        )
-        self.assertEqual(res.status_code, status.HTTP_200_OK)
-        self.arendator.refresh_from_db()
-        self.assertFalse(self.arendator.can_monitor_renters)
 
 
 class SecurityIDORProtectionTests(TestCase):

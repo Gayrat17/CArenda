@@ -359,7 +359,7 @@ def get_user_schedule_data(user):
         payments_list = []
         for p in payments_qs:
             days_overdue = 0
-            if p.status != Payment.Status.PAID and p.due_date < today:
+            if p.status in Payment.OPEN_STATUSES and p.due_date < today:
                 days_overdue = (today - p.due_date).days
             payments_list.append(
                 {
@@ -381,6 +381,9 @@ def get_user_schedule_data(user):
                 "id": c.id,
                 "invite_code": c.invite_code or "",
                 "is_active": c.is_active,
+                "closed_at": (
+                    timezone.localtime(c.closed_at).isoformat() if c.closed_at else None
+                ),
                 "driver_name": c.driver.full_name,
                 "driver_phone": c.driver.phone,
                 "car_name": c.car.name,
@@ -547,7 +550,7 @@ class CarDetailAPIView(APIView):
             and car.contracts.filter(is_active=True).exists()
         ):
             return Response(
-                {"detail": "Faol shartnomasi bor avtomobil holatini o'zgartirib bo'lmaydi."},
+                {"detail": "Faol shartnomasi bor mashina holatini o'zgartirib bo'lmaydi."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -565,7 +568,7 @@ class CarDetailAPIView(APIView):
         car = self.get_object(request, pk)
         if car.contracts.exists():
             return Response(
-                {"detail": "Shartnomasi mavjud bo'lgan avtomobilni o'chirib bo'lmaydi."},
+                {"detail": "Shartnomasi mavjud bo'lgan mashinani o'chirib bo'lmaydi."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         car.delete()
@@ -626,6 +629,8 @@ class DriverDetailAPIView(APIView):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         updated_driver = serializer.save()
+        owner = request.user.tenant_owner
+        invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
         return Response(DriverSerializer(updated_driver).data)
 
 
@@ -1147,8 +1152,8 @@ class ContractExcelExportAPIView(APIView):
                             caption = (
                                 f"📄 <b>Shartnoma hisoboti:</b> {esc(contract.car.name)} "
                                 f"({esc(contract.car.plate_number)})\n"
-                                f"👤 Mijoz: <b>{esc(contract.driver.full_name)}</b>\n"
-                                f"📅 Boshlangan sana: <b>{contract.start_date}</b>"
+                                f"👤 Ijarachi: <b>{esc(contract.driver.full_name)}</b>\n"
+                                f"📅 Boshlangan sana: <b>{contract.start_date:%d.%m.%Y}</b>"
                             )
                             await bot.send_document(
                                 chat_id=request.user.telegram_id,
@@ -1222,7 +1227,7 @@ class ClientDashboardAPIView(APIView):
             if not next_payment and c.get("next_due_date"):
                 payments = c.get("payments", [])
                 for p in payments:
-                    if p.get("status") in ("pending", "partial"):
+                    if p.get("status") in Payment.OPEN_STATUSES:
                         due_date_str = p.get("due_date")
                         days_diff = 0
                         try:
@@ -1249,7 +1254,7 @@ class ClientDashboardAPIView(APIView):
 
         client_data = {
             "id": user.id,
-            "full_name": user.full_name or user.username or "Mijoz",
+            "full_name": user.full_name or user.username or "Ijarachi",
             "phone": user.phone_number or user.phone or "",
             "telegram_id": user.telegram_id,
             "is_onboarded": getattr(user, "is_onboarded", True),
@@ -1294,7 +1299,7 @@ class ClientContractExcelExportAPIView(APIView):
             )
 
         contract = get_object_or_404(
-            Contract.objects.select_related("car", "driver").prefetch_related("payments"),
+            Contract.objects.select_related("car", "driver", "owner").prefetch_related("payments"),
             pk=pk,
             driver__user=request.user,
         )
@@ -1323,7 +1328,7 @@ class ClientContractExcelExportAPIView(APIView):
                             "🏢 Arendator: "
                             f"<b>{esc(contract.owner.full_name or contract.owner.username)}</b>"
                             "\n"
-                            f"👤 Mijoz: <b>{esc(contract.driver.full_name)}</b>\n"
+                            f"👤 Ijarachi: <b>{esc(contract.driver.full_name)}</b>\n"
                             f"💵 Oylik to'lov: <b>${contract.monthly_amount:.2f}</b>\n\n"
                             f"<i>Faylni yuklab olib, to'lovlar jadvalini ko'rishingiz mumkin.</i>"
                         )

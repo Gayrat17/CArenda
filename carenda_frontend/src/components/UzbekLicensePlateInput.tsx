@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useId } from "react";
+import { useField } from "@/components/ui/Field";
+import { cx } from "@/lib/cx";
 import { formatPlateNumber, getUzbekPlateInfo } from "@/lib/utils";
 
 export interface UzbekLicensePlateInputProps {
@@ -23,11 +25,12 @@ export function UzbekLicensePlateInput({
   required = false,
   disabled = false,
   placeholder = "01 A 777 AA",
-  className = "",
+  className,
   autoFocus = false,
 }: UzbekLicensePlateInputProps) {
   const autoId = useId();
-  const inputId = id || autoId;
+  const field = useField();
+  const inputId = id ?? field.id ?? autoId;
 
   const plateInfo = getUzbekPlateInfo(value);
   const isRegionInvalid = plateInfo.hasRegion && !plateInfo.isRegionValid;
@@ -50,18 +53,15 @@ export function UzbekLicensePlateInput({
   };
 
   return (
-    <div className="w-full space-y-1.5">
-      {/* Uzbek License Plate Physical Styled Box */}
+    <div className="w-full">
       <div
-        className={`relative flex items-center bg-white border-2 rounded-xl overflow-hidden transition shadow-xs focus-within:ring-2 ${
-          isRegionInvalid
-            ? "border-rose-400 focus-within:ring-rose-500/20 focus-within:border-rose-500"
-            : plateInfo.isValid
-            ? "border-emerald-500 focus-within:ring-emerald-500/20 focus-within:border-emerald-600"
-            : "border-slate-800 focus-within:ring-blue-500/20 focus-within:border-blue-600"
-        } ${className}`}
+        className={cx(
+          "flex h-12 items-stretch overflow-hidden rounded-control border-[1.5px] bg-soft",
+          "transition-colors duration-200 focus-within:bg-card",
+          isRegionInvalid || field["aria-invalid"] ? "border-debt" : "border-transparent focus-within:border-brand",
+          className
+        )}
       >
-        {/* Main Number Input */}
         <input
           id={inputId}
           name={name}
@@ -74,57 +74,43 @@ export function UzbekLicensePlateInput({
           placeholder={placeholder}
           autoComplete="off"
           spellCheck={false}
-          className="flex-1 h-11 px-3.5 bg-transparent font-mono font-black uppercase text-slate-900 text-base sm:text-lg tracking-widest focus:outline-hidden placeholder:text-slate-300 placeholder:font-normal placeholder:tracking-normal placeholder:text-xs"
+          aria-describedby={plateInfo.hasRegion ? `${inputId}-region` : field["aria-describedby"]}
+          aria-invalid={isRegionInvalid || field["aria-invalid"] || undefined}
+          className={cx(
+            "min-w-0 flex-1 bg-transparent px-3.5 text-base font-semibold tracking-widest uppercase outline-none",
+            "placeholder:font-normal placeholder:tracking-normal placeholder:text-mute disabled:text-mute"
+          )}
         />
 
-        {/* Right UZ Section with Uzbekistan Flag */}
-        <div className="flex flex-col items-center justify-center h-11 px-2.5 border-l-2 border-slate-800 bg-slate-50 select-none shrink-0 min-w-[50px]">
-          {/* Uzbekistan Flag SVG */}
+        <div
+          className="my-1.5 flex shrink-0 flex-col items-center justify-center gap-0.5 border-l border-line px-3 select-none"
+        >
           <svg
             viewBox="0 0 24 16"
-            className="w-5 h-3.5 rounded-[1px] border border-slate-300/80 shadow-2xs mb-0.5"
-            aria-label="Uzbekistan Flag"
+            className="h-3.5 w-5 rounded-[1px] border border-line"
+            aria-label="O'zbekiston bayrog'i"
           >
-            {/* Blue stripe */}
             <rect width="24" height="5" fill="#0099B5" />
-            {/* Red thin line */}
             <rect y="5" width="24" height="0.5" fill="#CE1126" />
-            {/* White stripe */}
             <rect y="5.5" width="24" height="5" fill="#FFFFFF" />
-            {/* Red thin line */}
             <rect y="10.5" width="24" height="0.5" fill="#CE1126" />
-            {/* Green stripe */}
             <rect y="11" width="24" height="5" fill="#1EB53A" />
           </svg>
-
-          {/* UZ Country code */}
-          <span className="text-[12px] font-black text-slate-900 tracking-tight leading-none">
-            UZ
-          </span>
+          <span className="text-[13px] leading-none font-semibold">UZ</span>
         </div>
       </div>
 
-      {/* Dynamic Region Badge / Error */}
       {plateInfo.hasRegion && (
-        <div className="flex items-center gap-2 flex-wrap text-xs animate-in fade-in duration-150">
-          {plateInfo.isRegionValid ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-              <span>📍</span>
-              <span>{plateInfo.regionName}</span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
-              <span>❌</span>
-              <span>Mavjud bo&apos;lmagan hudud kodi</span>
-            </span>
+        <p
+          id={`${inputId}-region`}
+          className={cx(
+            "mt-1.5 animate-rise text-[13px] leading-snug",
+            isRegionInvalid ? "font-semibold text-debt-ink" : "text-mute"
           )}
-
-          {plateInfo.isValid && (
-            <span className="text-[12px] font-semibold text-emerald-600">
-              ✓ {plateInfo.plateType === "individual" ? "Jismoniy shaxs" : "Yuridik shaxs"}
-            </span>
-          )}
-        </div>
+        >
+          {isRegionInvalid ? "Mavjud bo'lmagan hudud kodi" : plateInfo.regionName}
+          {plateInfo.isValid && (plateInfo.plateType === "individual" ? " · Jismoniy shaxs" : " · Yuridik shaxs")}
+        </p>
       )}
     </div>
   );
