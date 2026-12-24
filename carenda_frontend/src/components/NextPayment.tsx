@@ -35,7 +35,7 @@ export function NextPayment({ payments, onPay, onFinish }: NextPaymentProps) {
           <CheckCircle2 className="size-5 shrink-0" aria-hidden="true" />
           Barcha oylar to&apos;langan
         </p>
-        <p className="mt-1 text-sm">Shartnomani yakunlang: u tarif limitidagi joyni bo&apos;shatadi.</p>
+        <p className="mt-1 text-sm">Endi shartnomani yakunlang, u yopilganlar ro&apos;yxatiga o&apos;tadi.</p>
         <Button look="main" size="l" wide className="mt-3" onClick={onFinish}>
           Shartnomani yakunlash
         </Button>

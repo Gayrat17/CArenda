@@ -2,13 +2,14 @@
 
 import React, { useEffect, useState } from "react";
 import { CalendarClock } from "lucide-react";
-import { getContract, postponePayment, recordPayment, setPromisedDate } from "@/lib/api";
+import { getContract, getUsdRate, postponePayment, recordPayment, setPromisedDate } from "@/lib/api";
 import { cx } from "@/lib/cx";
 import { notify } from "@/lib/notify";
 import { useAction } from "@/lib/useAction";
 import {
   formatDate,
   formatMoneyInput,
+  formatSum,
   formatUSD,
   getLocalDateString,
   openMonths,
@@ -24,11 +25,14 @@ import { Fold } from "@/components/ui/Fold";
 import { Meter } from "@/components/ui/Meter";
 import { Notice } from "@/components/ui/Notice";
 import { Sheet } from "@/components/ui/Sheet";
+import { Tabs } from "@/components/ui/Tabs";
 
 export interface PaymentTarget {
   id: number;
   /** All months of the contract; without it they are loaded by `contract_id`. */
   schedule?: Payment[];
+  /** The day the contract started: no monthly payment can be older. */
+  start_date?: string;
   contract_id?: number;
   /** The overdue months, oldest first: known before the schedule has loaded. */
   installments?: OverdueInstallment[];
@@ -96,9 +100,57 @@ function MonthRows({ months, shares, isEmpty }: { months: Month[]; shares: numbe
   );
 }
 
+type Currency = "usd" | "uzs";
+
+/** The biggest thing in the window: the sum, with the sign of its currency. */
+function AmountInput({ currency, value, onChange }: { currency: Currency; value: string; onChange: (value: string) => void }) {
+  const isUsd = currency === "usd";
+  const sign = (
+    <span className={cx("text-mute transition-colors duration-200 group-focus-within:text-brand-ink", !isUsd && "text-[22px]")}>
+      {isUsd ? "$" : "so'm"}
+    </span>
+  );
+  return (
+    <label
+      className={cx(
+        "group num flex cursor-text items-baseline justify-center pt-2 pb-2.5 leading-[1.1] font-bold tracking-[-.03em]",
+        isUsd ? "gap-[3px] text-[46px]" : "gap-2 text-[38px]"
+      )}
+    >
+      {isUsd && sign}
+      {/* The hidden text keeps the field as wide as what is typed in it */}
+      <span className="inline-grid max-w-[80%]">
+        <span aria-hidden="true" className="invisible overflow-hidden pr-0.5 whitespace-pre [grid-area:1/1]">
+          {value || (isUsd ? "0.00" : "0")}
+        </span>
+        <input
+          data-big
+          type="text"
+          inputMode={isUsd ? "decimal" : "numeric"}
+          enterKeyHint="done"
+          autoComplete="off"
+          aria-label={isUsd ? "To'lov summasi, dollarda" : "To'lov summasi, so'mda"}
+          placeholder={isUsd ? "0.00" : "0"}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-0 min-w-full bg-transparent tracking-[inherit] outline-none [grid-area:1/1] placeholder:text-[color-mix(in_srgb,var(--mute)_45%,var(--card))] placeholder:opacity-100"
+        />
+      </span>
+      {!isUsd && sign}
+    </label>
+  );
+}
+
 export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps) {
   const [schedule, setSchedule] = useState(payment.schedule);
+  const [startDate, setStartDate] = useState(payment.start_date);
+  const [currency, setCurrency] = useState<Currency>("usd");
   const [amount, setAmount] = useState("");
+  // So'm for a dollar: today's, and the one that counts, because the two may have agreed on another
+  const [todayRate, setTodayRate] = useState("");
+  const [rateFailed, setRateFailed] = useState(false);
+  const [rate, setRate] = useState("");
+  const [receivedOn, setReceivedOn] = useState(() => getLocalDateString());
   const [comment, setComment] = useState(payment.comment || "");
   const [promised, setPromised] = useState(payment.promised_date || "");
   const [asksToPostpone, setAsksToPostpone] = useState(false);
@@ -111,7 +163,9 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
     // Without the schedule the window still works: the server checks the sum anyway
     getContract(contractId)
       .then((contract) => {
-        if (!cancelled) setSchedule(contract.payments);
+        if (cancelled) return;
+        setSchedule(contract.payments);
+        setStartDate(contract.start_date);
       })
       .catch(() => {});
     return () => {
@@ -130,7 +184,11 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
   const owedTotal = sumMoney(owed.map((month) => month.remaining_amount));
   const max = months && sumMoney(months.map((month) => month.remaining_amount));
 
-  const sum = parseMoneyValue(amount);
+  const isUzs = currency === "uzs";
+  const rateValue = parseMoneyValue(rate);
+  const typed = parseMoneyValue(amount);
+  // What is booked: the contract is in dollars
+  const sum = !isUzs ? typed : rateValue > 0 ? Math.round((typed / rateValue) * 100) / 100 : 0;
   const isTooMuch = max !== null && sum > max;
   const shares = spreadPayment(sum, months ?? owed);
   const paidMonths = shares.filter((share) => share > 0).length;
@@ -140,16 +198,42 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
   const isPromisePast = promiseChanged && promised !== "" && promised < today;
   const savesDateOnly = sum === 0 && promiseChanged;
   const isCommentNew = comment.trim() !== (payment.comment || "").trim();
-  const canSubmit = !isTooMuch && !isPromisePast && !asksToPostpone && (sum > 0 || savesDateOnly);
+  const dayError =
+    receivedOn > today
+      ? "Sana bugundan keyin bo'lmasin."
+      : startDate && receivedOn && receivedOn < startDate && receivedOn !== today
+        ? `Shartnoma ${formatDate(startDate)} da boshlangan.`
+        : null;
+  const canSubmit =
+    !isTooMuch && !isPromisePast && !asksToPostpone && ((sum > 0 && !dayError) || savesDateOnly);
 
   const alreadyPostponed = payment.is_postponed || payment.comment?.includes("[1 oyga surildi]");
   // The note is already there: sent again, it would be written twice
   const postponeNote = isCommentNew ? comment.trim() : "";
 
   const changeAmount = (value: string) => {
-    setAmount(formatMoneyInput(value));
+    // There are no smaller parts of a so'm
+    setAmount(formatMoneyInput(isUzs ? value.replace(/\D/g, "") : value));
     setAsksToPostpone(false);
   };
+
+  const changeCurrency = (next: Currency) => {
+    setCurrency(next);
+    setAmount("");
+    if (next === "usd" || todayRate) return;
+    setRateFailed(false);
+    getUsdRate()
+      .then((value) => {
+        const found = formatMoneyInput(value);
+        setTodayRate(found);
+        // One typed meanwhile stays
+        setRate((current) => current || found);
+      })
+      .catch(() => setRateFailed(true));
+  };
+
+  /** Fills in a sum of the contract; in so'm rounded up, so that it makes that sum in full. */
+  const pick = (usd: number) => changeAmount(isUzs ? String(Math.ceil(usd * rateValue)) : usd.toFixed(2));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -171,6 +255,8 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
         recordPayment(payment.id, {
           amount: sum,
           comment: comment.trim(),
+          ...(isUzs ? { amount_uzs: typed, exchange_rate: rateValue } : {}),
+          ...(receivedOn && receivedOn !== today ? { received_on: receivedOn } : {}),
           ...(promiseChanged ? { promised_date: promised || null } : {}),
         }),
       onDone: () => {
@@ -225,7 +311,7 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
       title="To'lov qabul qilish"
       subtitle={<RentLine renter={payment.driver_name} car={payment.car_name} plate={payment.plate_number} />}
       busy={busy}
-      guarded={amount !== "" || isCommentNew || promiseChanged}
+      guarded={amount !== "" || isCommentNew || promiseChanged || receivedOn !== today}
       onClose={onClose}
       onSubmit={handleSubmit}
       footer={
@@ -257,37 +343,60 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
         </>
       }
     >
-      <label className="group num flex cursor-text items-baseline justify-center gap-[3px] pt-2 pb-2.5 text-[46px] leading-[1.1] font-bold tracking-[-.03em]">
-        <span className="text-mute transition-colors duration-200 group-focus-within:text-brand-ink">$</span>
-        {/* The hidden text keeps the field as wide as what is typed in it */}
-        <span className="inline-grid max-w-[80%]">
-          <span aria-hidden="true" className="invisible overflow-hidden pr-0.5 whitespace-pre [grid-area:1/1]">
-            {amount || "0.00"}
-          </span>
-          <input
-            data-big
-            type="text"
-            inputMode="decimal"
-            enterKeyHint="done"
-            autoComplete="off"
-            aria-label="To'lov summasi, dollarda"
-            placeholder="0.00"
-            value={amount}
-            onChange={(e) => changeAmount(e.target.value)}
-            className="w-0 min-w-full bg-transparent tracking-[inherit] outline-none [grid-area:1/1] placeholder:text-[color-mix(in_srgb,var(--mute)_45%,var(--card))] placeholder:opacity-100"
-          />
-        </span>
-      </label>
+      <Tabs<Currency>
+        label="Pul birligi"
+        value={currency}
+        onChange={changeCurrency}
+        items={[
+          { id: "usd", label: "Dollar" },
+          { id: "uzs", label: "So'm" },
+        ]}
+        className="mx-auto mb-1 w-44"
+      />
 
-      <div className="flex flex-wrap justify-center gap-2">
-        {picks.map(([label, value]) => (
-          <Button key={label} size="s" onClick={() => changeAmount(value.toFixed(2))}>
-            <span>
-              {label} <span className="num">{formatUSD(value)}</span>
-            </span>
-          </Button>
-        ))}
-      </div>
+      <AmountInput key={currency} currency={currency} value={amount} onChange={changeAmount} />
+
+      {isUzs && (
+        <div className="mb-3 animate-rise text-center">
+          <p aria-live="polite" className="num text-[19px] font-bold">
+            = {formatUSD(sum)}
+          </p>
+          <label className="mt-2 inline-flex items-center gap-2 text-sm">
+            <span>1 $ =</span>
+            <Input
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              aria-label="Kurs: 1 dollar necha so'm"
+              value={rate}
+              onChange={(e) => setRate(formatMoneyInput(e.target.value))}
+              className="num h-10! w-28! px-2! text-center"
+            />
+            <span>so&apos;m</span>
+          </label>
+          <p className="mt-1.5 text-[13px] leading-snug text-mute">
+            {rateFailed
+              ? "Bugungi kursni yuklab bo'lmadi, qo'lda kiriting."
+              : !todayRate
+                ? "Bugungi kurs yuklanmoqda..."
+                : rate === todayRate
+                  ? "Bugungi kurs. Boshqacha kelishgan bo'lsangiz, o'zgartiring."
+                  : `Bugungi kurs: ${todayRate} so'm`}
+          </p>
+        </div>
+      )}
+
+      {(!isUzs || rateValue > 0) && (
+        <div className="flex flex-wrap justify-center gap-2">
+          {picks.map(([label, value]) => (
+            <Button key={label} size="s" onClick={() => pick(value)}>
+              <span>
+                {label} <span className="num">{isUzs ? formatSum(Math.ceil(value * rateValue)) : formatUSD(value)}</span>
+              </span>
+            </Button>
+          ))}
+        </div>
+      )}
 
       <div className="mt-4 rounded-control bg-soft px-3.5 py-3 text-sm">
         <MonthRows
@@ -300,10 +409,15 @@ export function PaymentModal({ payment, onClose, onSuccess }: PaymentModalProps)
         </p>
       </div>
 
+      <Field label="Pul olingan sana" className="mt-3.5" error={dayError}>
+        <DateInput value={receivedOn} max={today} onChange={(value) => setReceivedOn(value || today)} />
+      </Field>
+
       <Field label="Izoh" className="mt-3.5">
         <Input
           type="text"
           autoComplete="off"
+          maxLength={200}
           value={comment}
           onChange={(e) => setComment(e.target.value)}
           placeholder="Masalan: naqd berildi"

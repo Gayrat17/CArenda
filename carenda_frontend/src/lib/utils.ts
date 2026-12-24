@@ -21,7 +21,14 @@ export function formatPercent(value: string | number | null | undefined): string
   if (value === null || value === undefined || value === "") return "0";
   const num = typeof value === "string" ? parseFloat(value) : Number(value);
   if (isNaN(num)) return "0";
-  return Math.round(num).toString();
+  return String(Math.round(num * 100) / 100);
+}
+
+/** A typed percent, "12,5" too: from 0 to 100 with at most two decimals. Null when it is not one. */
+export function parsePercent(text: string): number | null {
+  const clean = text.trim().replace(",", ".");
+  if (!/^\d{1,3}(\.\d{1,2})?$/.test(clean) || Number(clean) > 100) return null;
+  return Number(clean);
 }
 
 /**
@@ -57,6 +64,12 @@ export function formatMoneyInput(value: string | number | null | undefined): str
   }
 
   return formattedInt;
+}
+
+/** A sum from the server for a field: "12000.00" -> "12 000". Empty when there is none. */
+export function moneyField(value: string | number | null | undefined): string {
+  const sum = Number(value) || 0;
+  return sum > 0 ? formatMoneyInput(sum) : "";
 }
 
 /**

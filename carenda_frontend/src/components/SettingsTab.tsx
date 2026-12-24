@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ChevronRight, LogOut } from "lucide-react";
 import { User as UserType } from "@/types/fleet";
 import { logout, updateMe } from "@/lib/api";
-import { formatDate, formatPercent, getLocalDateString } from "@/lib/utils";
+import { formatDate, formatPercent, getLocalDateString, parsePercent } from "@/lib/utils";
 import { resolveUserIdentity } from "@/lib/identity";
 import { notify } from "@/lib/notify";
 import { useAction } from "@/lib/useAction";
@@ -62,13 +62,13 @@ export function SettingsTab({ user, activeContractsCount, onRefreshUser }: Setti
       return;
     }
     // 0 is a valid rate, so only an empty or non-numeric field counts as missing
-    const percent = Number.parseFloat(defaultPercent);
-    if (Number.isNaN(percent)) {
-      setError("Yillik foizni kiriting (0 bo'lishi ham mumkin).");
-      return;
-    }
-    if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
-      setError("Yillik foizni 0 dan 100 gacha butun son bilan kiriting.");
+    const percent = parsePercent(defaultPercent);
+    if (percent === null) {
+      setError(
+        defaultPercent.trim()
+          ? "Yillik foizni 0 dan 100 gacha son bilan kiriting."
+          : "Yillik foizni kiriting (0 bo'lishi ham mumkin)."
+      );
       return;
     }
 
@@ -198,15 +198,16 @@ export function SettingsTab({ user, activeContractsCount, onRefreshUser }: Setti
             >
               <InputWithSign
                 after="%"
-                type="number"
-                inputMode="numeric"
+                type="text"
+                inputMode="decimal"
+                maxLength={5}
                 value={defaultPercent}
                 onChange={(e) => setDefaultPercent(e.target.value)}
                 className="num"
               />
               <div className="mt-2 grid grid-cols-4 gap-2">
                 {presetPercents.map((p) => {
-                  const chosen = parseInt(defaultPercent, 10) === parseInt(p, 10);
+                  const chosen = parsePercent(defaultPercent) === Number(p);
                   return (
                     <Button
                       key={p}

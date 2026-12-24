@@ -192,6 +192,7 @@ export function CarDetailModal({
                 onPaymentClick({
                   ...payment,
                   schedule: activeContract.payments,
+                  start_date: activeContract.start_date,
                   car_name: car.name,
                   plate_number: car.plate_number,
                   driver_name: activeContract.driver_name,
@@ -230,9 +231,11 @@ export function CarDetailModal({
           </section>
         )}
 
-        {car && car.status === "rented" && activeContract && (
-          <ContractActions contract={activeContract} onCloseContract={() => setCloseModalOpen(true)} />
-        )}
+        <ContractActions
+          contract={(car?.status === "rented" && activeContract) || null}
+          onCloseContract={() => setCloseModalOpen(true)}
+          onChanged={reloadAll}
+        />
 
         {car?.past_contracts && car.past_contracts.length > 0 && (
           <section className="mt-5">

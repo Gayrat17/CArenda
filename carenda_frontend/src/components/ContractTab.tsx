@@ -2,29 +2,28 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { CarListItem, Driver, User as UserType, CreateContractPayload } from "@/types/fleet";
-import { createContract } from "@/lib/api";
+import {
+  CalculateResponse,
+  CarListItem,
+  CreateContractPayload,
+  Driver,
+  User as UserType,
+} from "@/types/fleet";
+import { calculateContractPreview, createContract } from "@/lib/api";
 import { useAction } from "@/lib/useAction";
 import { UzbekLicensePlateInput } from "@/components/UzbekLicensePlateInput";
 import { InviteLinkCard } from "@/components/InviteLinkCard";
+import { ContractPreview } from "@/components/ContractPreview";
 import { LimitModal } from "@/components/LimitModal";
+import { readTerms, TermsFields, TermsTotals, type TermsDraft } from "@/components/TermsFields";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { Fact, Facts } from "@/components/ui/Facts";
-import { DateInput, Field, Input, InputWithSign, Select, useField } from "@/components/ui/Field";
+import { Field, Input, Select } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Presence } from "@/components/ui/Presence";
 import { Loading, Skeleton } from "@/components/ui/Skeleton";
-import {
-  formatUSD,
-  formatPercent,
-  getLocalDateString,
-  getUzbekPlateInfo,
-  showPhone,
-  formatMoneyInput,
-  parseMoneyValue,
-} from "@/lib/utils";
+import { formatPercent, getLocalDateString, getUzbekPlateInfo, moneyField, showPhone } from "@/lib/utils";
 
 interface ContractTabProps {
   user: UserType | null;
@@ -41,22 +40,6 @@ interface ContractTabProps {
 const scrollToMessage = (element: HTMLElement | null) => {
   element?.scrollIntoView({ block: "center", behavior: "smooth" });
 };
-
-const MONTH_CHOICES = [6, 12, 24, 36];
-
-function MonthsSlider({ value, onChange }: { value: number; onChange: (months: number) => void }) {
-  return (
-    <input
-      {...useField()}
-      type="range"
-      min="1"
-      max="60"
-      value={value}
-      onChange={(e) => onChange(parseInt(e.target.value))}
-      className="mt-2 block h-9 w-full cursor-pointer accent-brand"
-    />
-  );
-}
 
 export function ContractTab({
   user,
@@ -142,25 +125,29 @@ export function ContractTab({
       : approvedDrivers.some((d) => d.id === driverChoice)
         ? driverChoice
         : "";
+  const renter = approvedDrivers.find((d) => d.id === driverId);
 
-  // Financials - blank by default as requested
-  // Prefilled from a preselected car (previously done by a mount-time effect)
-  const [carPrice, setCarPrice] = useState(() =>
-    selectedCarForRent?.default_price && parseFloat(selectedCarForRent.default_price) > 0
-      ? formatMoneyInput(selectedCarForRent.default_price)
-      : ""
-  );
-  const [initialPayment, setInitialPayment] = useState("");
-  const [annualPercent, setAnnualPercent] = useState(() =>
-    formatPercent(user?.default_annual_percent) || "20"
-  );
-  const [monthsCount, setMonthsCount] = useState<number>(12);
+  // Blank by default, apart from what a preselected car already tells
+  const [terms, setTerms] = useState<TermsDraft>(() => ({
+    carPrice: moneyField(selectedCarForRent?.default_price),
+    initialPayment: "",
+    annualPercent: formatPercent(user?.default_annual_percent) || "20",
+    monthsCount: 12,
+    // The local calendar date: in UTC it can still be yesterday
+    startDate: getLocalDateString(),
+    paymentDay: String(new Date().getDate()),
+  }));
+  const changeTerms = (change: Partial<TermsDraft>) => setTerms((prev) => ({ ...prev, ...change }));
 
-  // Use local calendar date to avoid UTC shift showing yesterday's date
-  const [startDate, setStartDate] = useState(() => getLocalDateString());
-  const [paymentDay, setPaymentDay] = useState(() => String(new Date().getDate()));
+  // The checked form with the sums counted by the server; null while the form is being filled in.
+  const [preview, setPreview] = useState<{
+    payload: CreateContractPayload;
+    renter: Driver;
+    totals: CalculateResponse;
+  } | null>(null);
+  const [checking, setChecking] = useState(false);
 
-  const { run, stateOf, error, setError } = useAction<"create">();
+  const { run, busy, error, setError } = useAction<"create">();
   // Submitted without a renter. The message is derived, so it goes away by itself once a
   // renter appears in the list.
   const [renterMissing, setRenterMissing] = useState(false);
@@ -171,7 +158,8 @@ export function ContractTab({
         ? "Avval ijarachi sizga bog'lanishi kerak. " +
           "Yuqoridagi taklifni unga yuboring: havolani ochishi bilan u ro'yxatda chiqadi."
         : "Iltimos, ijarachini tanlang.";
-  const submitMessage = error ?? (renterMissing && !driverId ? renterMessage : null);
+  // While the window with the sums is open, it shows the message itself
+  const submitMessage = preview ? null : (error ?? (renterMissing && !renter ? renterMessage : null));
 
   const clearCar = () => {
     setCarId("");
@@ -179,7 +167,7 @@ export function ContractTab({
     setPlateNumber("");
     setCarYear("");
     setCarNotes("");
-    setCarPrice("");
+    changeTerms({ carPrice: "" });
   };
 
   const fillCar = (car: CarListItem) => {
@@ -188,11 +176,7 @@ export function ContractTab({
     setPlateNumber(car.plate_number);
     setCarYear(car.year ? String(car.year) : "");
     setCarNotes(car.notes || "");
-    setCarPrice(
-      car.default_price && parseFloat(car.default_price) > 0
-        ? formatMoneyInput(car.default_price)
-        : ""
-    );
+    changeTerms({ carPrice: moneyField(car.default_price) });
   };
 
   // Sync form when selectedCarForRent changes (adjusted during render, not in an effect)
@@ -208,7 +192,7 @@ export function ContractTab({
   if (userDefaultPercent !== prevDefaultPercent) {
     setPrevDefaultPercent(userDefaultPercent);
     if (userDefaultPercent !== undefined && userDefaultPercent !== null) {
-      setAnnualPercent(formatPercent(userDefaultPercent));
+      changeTerms({ annualPercent: formatPercent(userDefaultPercent) });
     }
   }
 
@@ -218,21 +202,10 @@ export function ContractTab({
     else fillCar(car);
   };
 
-  // Live Calculator computation
-  const priceVal = parseMoneyValue(carPrice);
-  const initialVal = parseMoneyValue(initialPayment);
-  const percentVal = Math.round(parseFloat(annualPercent)) || 0;
-  const monthsVal = monthsCount || 1;
-
-  const principalVal = Math.max(0, priceVal - initialVal);
-  const yearsVal = monthsVal / 12;
-  const markupVal = principalVal * (percentVal / 100) * yearsVal;
-  const totalVal = principalVal + markupVal;
-  const monthlyVal = monthsVal > 0 ? totalVal / monthsVal : 0;
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (checking) return;
     if (isLimitHit) {
       setLimitModalReason(autoLimitReason);
       setShowLimitModal(true);
@@ -264,36 +237,15 @@ export function ContractTab({
       return;
     }
 
-    if (!driverId) {
+    if (!renter) {
       setError(null);
       setRenterMissing(true);
       return;
     }
 
-    if (!carPrice || priceVal <= 0) {
-      setError("Mashina narxi kiritilishi shart (0 dan katta bo'lishi kerak).");
-      return;
-    }
-
-    if (initialVal >= priceVal) {
-      setError("Boshlang'ich to'lov mashina narxidan kam bo'lishi kerak.");
-      return;
-    }
-
-    const percent = Number(annualPercent);
-    if (!annualPercent || !Number.isInteger(percent) || percent < 0 || percent > 100) {
-      setError("Yillik ustamani 0 dan 100 gacha butun son bilan kiriting.");
-      return;
-    }
-
-    const payDay = Number(paymentDay);
-    if (!Number.isInteger(payDay) || payDay < 1 || payDay > 31) {
-      setError("To'lov kunini 1 dan 31 gacha kiriting.");
-      return;
-    }
-
-    if (!startDate) {
-      setError("Shartnoma boshlanish sanasini tanlang.");
+    const { terms: ready, error: termsError } = readTerms(terms);
+    if (!ready) {
+      setError(termsError);
       return;
     }
 
@@ -303,15 +255,21 @@ export function ContractTab({
       plate_number: plateNumber.trim().toUpperCase(),
       car_year: carYear ? parseInt(carYear, 10) : null,
       car_notes: carNotes.trim(),
-      driver_id: driverId,
-      car_price: priceVal,
-      initial_payment: initialVal,
-      annual_percent: percentVal,
-      months_count: monthsVal,
-      payment_day: payDay,
-      start_date: startDate,
+      driver_id: renter.id,
+      ...ready,
     };
 
+    setError(null);
+    setChecking(true);
+    calculateContractPreview(ready)
+      .then((totals) => setPreview({ payload, renter, totals }))
+      .catch((err: unknown) =>
+        setError(err instanceof Error && err.message ? err.message : "Hisoblashda xatolik. Qayta urinib ko'ring.")
+      )
+      .finally(() => setChecking(false));
+  };
+
+  const handleCreate = (payload: CreateContractPayload) => {
     const fallback = "Shartnoma tuzishda xatolik yuz berdi.";
     void run("create", {
       request: () => createContract(payload),
@@ -327,20 +285,12 @@ export function ContractTab({
           msg.includes("Standart tarifga o'ting") ||
           msg.includes("subscription_limit_reached")
         ) {
+          setPreview(null);
           setLimitModalReason(msg);
           setShowLimitModal(true);
         }
       },
     });
-  };
-
-  const handleStartDate = (val: string) => {
-    setStartDate(val);
-    const parts = val.split("-");
-    if (parts.length === 3) {
-      const parsedDay = parseInt(parts[2], 10);
-      if (!isNaN(parsedDay) && parsedDay >= 1 && parsedDay <= 31) setPaymentDay(String(parsedDay));
-    }
   };
 
   return (
@@ -518,85 +468,11 @@ export function ContractTab({
           <Card className="space-y-3 p-4">
             <h2 className="font-semibold">To&apos;lov shartlari</h2>
 
-            <Field label="Mashina narxi">
-              <InputWithSign
-                before="$"
-                type="text"
-                inputMode="decimal"
-                value={carPrice}
-                onChange={(e) => setCarPrice(formatMoneyInput(e.target.value))}
-                className="num"
-              />
-            </Field>
-
-            <Field label="Boshlang'ich to'lov (ixtiyoriy)">
-              <InputWithSign
-                before="$"
-                type="text"
-                inputMode="decimal"
-                value={initialPayment}
-                onChange={(e) => setInitialPayment(formatMoneyInput(e.target.value))}
-                className="num"
-              />
-            </Field>
-
-            <div className="grid grid-cols-2 items-start gap-2">
-              <Field label="Yillik ustama">
-                <InputWithSign
-                  after="%"
-                  type="number"
-                  inputMode="numeric"
-                  value={annualPercent}
-                  onChange={(e) => setAnnualPercent(e.target.value)}
-                  className="num"
-                />
-              </Field>
-              <Field label="To'lov kuni" hint="har oyning shu kuni">
-                <Input
-                  type="number"
-                  inputMode="numeric"
-                  value={paymentDay}
-                  onChange={(e) => setPaymentDay(e.target.value)}
-                  className="num"
-                />
-              </Field>
-            </div>
-
-            <Field label="Muddati">
-              <p className="num mb-2 text-[25px] leading-none font-bold">{monthsCount} oy</p>
-              <div role="group" aria-label="Tez tanlash" className="grid grid-cols-4 gap-2">
-                {MONTH_CHOICES.map((m) => (
-                  <Button
-                    key={m}
-                    size="s"
-                    look={monthsCount === m ? "second" : "soft"}
-                    aria-pressed={monthsCount === m}
-                    onClick={() => setMonthsCount(m)}
-                    className="num px-1!"
-                  >
-                    {m} oy
-                  </Button>
-                ))}
-              </div>
-              <MonthsSlider value={monthsCount} onChange={setMonthsCount} />
-            </Field>
-
-            <Field label="Boshlanish sanasi">
-              <DateInput value={startDate} onChange={handleStartDate} />
-            </Field>
+            <TermsFields draft={terms} onChange={changeTerms} />
           </Card>
 
           <Card className="p-4">
-            <p className="text-sm text-mute">Har oylik to&apos;lov</p>
-            <p className="num mt-0.5 text-[34px] leading-[1.15] font-bold tracking-[-.02em]">{formatUSD(monthlyVal)}</p>
-            <p className="text-sm text-mute">{monthsVal} oy davomida</p>
-            <Facts className="mt-3 border-t border-line pt-3">
-              <Fact label="Qolgan qarz">{formatUSD(principalVal)}</Fact>
-              <Fact label={`Yillik ustama (${percentVal}%)`}>+{formatUSD(markupVal)}</Fact>
-              <Fact label="Jami to'lanadi" strong>
-                {formatUSD(totalVal)}
-              </Fact>
-            </Facts>
+            <TermsTotals draft={terms} />
           </Card>
 
           {/* Next to the button: at the top of the form it would be off screen */}
@@ -608,11 +484,30 @@ export function ContractTab({
             </div>
           )}
 
-          <Button type="submit" look="main" size="l" wide state={stateOf("create")} doneLabel="Tuzildi">
-            Shartnoma tuzish
+          <Button type="submit" look="main" size="l" wide state={checking ? "busy" : undefined}>
+            Davom etish
           </Button>
         </form>
       </div>
+
+      <Presence>
+        {preview && (
+          <ContractPreview
+            carName={preview.payload.car_name ?? ""}
+            plateNumber={preview.payload.plate_number ?? ""}
+            renter={preview.renter}
+            terms={preview.payload}
+            totals={preview.totals}
+            busy={busy}
+            error={error}
+            onConfirm={() => handleCreate(preview.payload)}
+            onClose={() => {
+              setPreview(null);
+              setError(null);
+            }}
+          />
+        )}
+      </Presence>
 
       <Presence>
         {showLimitModal && (

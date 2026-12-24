@@ -409,33 +409,37 @@ export interface InviteQr {
   qr: string;
 }
 
-export interface CalculatePayload {
-  car_price: string | number;
-  initial_payment?: string | number;
-  annual_percent?: string | number | null;
-  months_count: number;
-}
-
+/** The sums and dates that a contract with the given terms will have. */
 export interface CalculateResponse {
   principal_amount: string;
   total_amount: string;
   monthly_amount: string;
   annual_percent: string;
+  first_due_date: string;
+  last_due_date: string;
+  /** The last month takes the rounding remainder. */
+  last_amount: string;
+  /** Months whose due date has already passed. */
+  overdue_count: number;
 }
 
-export interface CreateContractPayload {
+/** What the payment schedule is made from. */
+export interface ContractTermsPayload {
+  car_price: number;
+  initial_payment: number;
+  annual_percent: number;
+  months_count: number;
+  payment_day: number;
+  start_date: string;
+}
+
+export interface CreateContractPayload extends ContractTermsPayload {
   car_id?: number;
   car_name?: string;
   plate_number?: string;
   car_year?: number | null;
   car_notes?: string;
   driver_id: number;
-  car_price: string | number;
-  initial_payment?: string | number;
-  annual_percent?: string | number | null;
-  months_count: number;
-  payment_day: number;
-  start_date: string;
 }
 
 export interface CloseContractPayload {
@@ -447,4 +451,9 @@ export interface RecordPaymentPayload {
   comment?: string;
   /** Only when it was changed; null clears it. */
   promised_date?: string | null;
+  /** The day the money came, when it is not today. */
+  received_on?: string;
+  /** Money that came in so'm; `amount` is what it makes at `exchange_rate`. */
+  amount_uzs?: number;
+  exchange_rate?: number;
 }

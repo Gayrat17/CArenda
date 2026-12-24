@@ -1,7 +1,6 @@
 import { notify } from "@/lib/notify";
 import {
   BootstrapResponse,
-  CalculatePayload,
   CalculateResponse,
   CarCreatePayload,
   CarDetail,
@@ -11,6 +10,7 @@ import {
   Contract,
   ContractReminder,
   ContractSummary,
+  ContractTermsPayload,
   CreateContractPayload,
   DashboardResponse,
   Driver,
@@ -556,7 +556,7 @@ export async function decideTenantRequest(requestId: number, approve: boolean): 
 
 // Contracts & Calculations
 export async function calculateContractPreview(
-  payload: CalculatePayload
+  payload: ContractTermsPayload
 ): Promise<CalculateResponse> {
   return apiFetch<CalculateResponse>("/contracts/calculate/", {
     method: "POST",
@@ -585,6 +585,16 @@ export async function createContract(
   });
 }
 
+/** Corrects the terms and makes the schedule again; only until the first monthly payment. */
+export async function updateContract(contractId: number, terms: Partial<ContractTermsPayload>): Promise<Contract> {
+  return apiFetch<Contract>(`/contracts/${contractId}/`, { method: "PATCH", body: JSON.stringify(terms) });
+}
+
+/** Removes a contract made by mistake; only until the first monthly payment. */
+export async function deleteContract(contractId: number): Promise<void> {
+  await apiFetch(`/contracts/${contractId}/`, { method: "DELETE" });
+}
+
 export async function closeContract(
   contractId: number,
   payload?: CloseContractPayload
@@ -610,6 +620,12 @@ export async function recordPayment(
   });
   clearApiCache();
   return result;
+}
+
+/** So'm for a dollar today. */
+export async function getUsdRate(): Promise<number> {
+  const { usd_uzs } = await apiFetch<{ usd_uzs: string }>("/payments/rate/", { forceRefresh: true });
+  return Number(usd_uzs);
 }
 
 /** Takes back the last payment; `paymentId` is the id of its row in `payment_history`. */
