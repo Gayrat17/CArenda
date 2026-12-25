@@ -10,7 +10,8 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 
 from apps.bot.handlers import router
-from apps.bot.services import send_daily_overdue_notifications
+from apps.bot.services import send_scheduled_reminders
+from apps.users.models import UserSetting
 
 logger = logging.getLogger(__name__)
 
@@ -52,44 +53,36 @@ async def ensure_bot_profile_photo(bot: Bot):
             )
 
 
-DAILY_ALERT_TZ = "Asia/Tashkent"
-DAILY_ALERT_HOUR = 9
-# Fire a run that was missed (sleeping laptop, busy loop, restart) up to 3 hours late.
-DAILY_ALERT_MISFIRE_GRACE = 3 * 3600
+REMINDER_TZ = "Asia/Tashkent"
 
 
-def schedule_daily_alerts(scheduler, bot: Bot, now: datetime | None = None) -> None:
-    """Registers the daily 09:00 alert job, plus a one-off catch-up run when started later.
-
-    The catch-up is safe to run repeatedly: notifications are claimed per day
-    (``last_notified_date`` / ``last_overdue_alert_date``), so nothing is sent twice.
+def schedule_reminders(scheduler, bot: Bot) -> None:
     """
-    tz = ZoneInfo(DAILY_ALERT_TZ)
-    now = (now or datetime.now(tz)).astimezone(tz)
+    Registers the hourly reminders, plus a run at the start for the hours when the bot was off.
+    Both are safe to repeat: whoever has had today's reminders is skipped.
+    """
     job_options = {
         "args": [bot],
         "replace_existing": True,
-        "misfire_grace_time": DAILY_ALERT_MISFIRE_GRACE,
+        "misfire_grace_time": 3600,  # a sleeping laptop, a busy loop: until the next run
         "coalesce": True,
         "max_instances": 1,
     }
     scheduler.add_job(
-        send_daily_overdue_notifications,
+        send_scheduled_reminders,
         trigger="cron",
-        hour=DAILY_ALERT_HOUR,
+        hour=f"{UserSetting.FIRST_HOUR}-{UserSetting.LAST_HOUR}",
         minute=0,
-        id="daily_overdue_alerts",
+        id="hourly_reminders",
         **job_options,
     )
-    if now.hour >= DAILY_ALERT_HOUR:
-        scheduler.add_job(
-            send_daily_overdue_notifications,
-            trigger="date",
-            run_date=now,
-            id="daily_overdue_alerts_catchup",
-            **job_options,
-        )
-        logger.info("Started after %02d:00; running today's alerts now.", DAILY_ALERT_HOUR)
+    scheduler.add_job(
+        send_scheduled_reminders,
+        trigger="date",
+        run_date=datetime.now(ZoneInfo(REMINDER_TZ)),
+        id="reminders_at_start",
+        **job_options,
+    )
 
 
 async def main():
@@ -114,11 +107,10 @@ async def main():
     # Synchronize bot profile avatar (logo)
     await ensure_bot_profile_photo(bot)
 
-    # Initialize APScheduler for daily 09:00 alerts in Tashkent timezone
-    scheduler = AsyncIOScheduler(timezone=DAILY_ALERT_TZ)
-    schedule_daily_alerts(scheduler, bot)
+    scheduler = AsyncIOScheduler(timezone=REMINDER_TZ)
+    schedule_reminders(scheduler, bot)
     scheduler.start()
-    logger.info("APScheduler started: Daily overdue alerts scheduled at 09:00 Asia/Tashkent.")
+    logger.info("APScheduler started: payment reminders every hour, Asia/Tashkent.")
 
     try:
         logger.info("Starting Telegram Bot long-polling...")
@@ -129,7 +121,7 @@ async def main():
 
 
 class Command(BaseCommand):
-    help = "Starts the Carenda Aiogram 3 Telegram Bot and the daily APScheduler."
+    help = "Starts the Carenda Aiogram 3 Telegram Bot and the APScheduler of the reminders."
 
     def handle(self, *args, **options):
         self.stdout.write(self.style.SUCCESS("Launching Carenda Telegram Bot..."))

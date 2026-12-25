@@ -11,6 +11,7 @@ from django.conf import settings
 from apps.bot.services import (
     send_arendator_overdue_notifications,
     send_ijarachi_payment_notifications,
+    send_scheduled_reminders,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,11 +38,18 @@ def _run_with_bot(coro_factory, task_name: str) -> int:
         return 0
 
 
+@shared_task(name="apps.bot.tasks.send_scheduled_reminders_task")
+def send_scheduled_reminders_task() -> int:
+    """Celery beat's hourly run; the bot process has its own (see send_scheduled_reminders)."""
+    count = _run_with_bot(send_scheduled_reminders, "send_scheduled_reminders_task")
+    logger.info("%s scheduled reminders sent via Celery task.", count)
+    return count
+
+
 @shared_task(name="apps.bot.tasks.send_daily_overdue_alerts_task")
 def send_daily_overdue_alerts_task() -> int:
     """
-    Celery background task to trigger daily overdue alerts to all Arendators.
-    Runs every morning at 09:00 Asia/Tashkent via Celery Beat or manual trigger.
+    Celery background task to send all Arendators their overdue alerts now (manual trigger).
     """
     count = _run_with_bot(send_arendator_overdue_notifications, "send_daily_overdue_alerts_task")
     logger.info("Overdue alerts sent to %s tenants via Celery task.", count)
@@ -51,8 +59,8 @@ def send_daily_overdue_alerts_task() -> int:
 @shared_task(name="apps.bot.tasks.send_payment_notifications")
 def send_payment_notifications() -> int:
     """
-    Celery background task enforcing exact 7-day, due-today, and daily overdue
-    Telegram payment notifications for onboarded Ijarachi clients.
+    Celery background task to send all onboarded Ijarachi clients their payment
+    notifications of this day now (manual trigger).
     """
     count = _run_with_bot(send_ijarachi_payment_notifications, "send_payment_notifications")
     logger.info("Payment notifications sent to %s Ijarachi installments.", count)

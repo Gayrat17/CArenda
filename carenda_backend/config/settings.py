@@ -234,13 +234,12 @@ CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 
 CELERY_BEAT_SCHEDULE = {
-    "send_daily_overdue_alerts_morning": {
-        "task": "apps.bot.tasks.send_daily_overdue_alerts_task",
-        "schedule": crontab(hour=9, minute=0),
-    },
-    "send_payment_notifications_morning": {
-        "task": "apps.bot.tasks.send_payment_notifications",
-        "schedule": crontab(hour=9, minute=0),
+    # Hourly, because every arendator chooses their own hour (UserSetting.reminder_hour). The
+    # bot process does the same on the full hour: this is the second try, for when the bot is
+    # down or Telegram did not answer it.
+    "send_scheduled_reminders": {
+        "task": "apps.bot.tasks.send_scheduled_reminders_task",
+        "schedule": crontab(hour="7-21", minute=5),
     },
 }
 

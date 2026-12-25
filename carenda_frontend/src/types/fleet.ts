@@ -1,6 +1,19 @@
 export type UserPlan = "free" | "standard";
 export type UserRole = "superadmin" | "arendator" | "owner" | "user" | "ijarachi";
 
+/** When the bot reminds of payments: the arendator's choice, for all of their contracts. */
+export interface ReminderSettings {
+  /** A full hour by Tashkent time, 7 to 21. */
+  hour: number;
+  /** Days before the due date; 0: no reminder in advance. */
+  days_before: 0 | 1 | 3 | 5 | 7;
+  on_due_day: boolean;
+  /** While a payment is late, a reminder every so many days; 0: none. */
+  overdue_every: 0 | 1 | 3 | 7;
+  /** The arendator's own list of today's and late payments, once a day. */
+  daily_summary: boolean;
+}
+
 export interface User {
   id: number;
   telegram_id: number | null;
@@ -30,6 +43,8 @@ export interface User {
   is_subscription_active: boolean;
   can_add_car: boolean;
   default_annual_percent: string;
+  /** Null for a renter; missing in an answer kept from before an update. */
+  reminders?: ReminderSettings | null;
 }
 
 export interface CompleteOnboardingPayload {
@@ -133,6 +148,7 @@ export interface MeUpdateRequest {
   full_name?: string;
   phone?: string;
   default_annual_percent?: string | number;
+  reminders?: Partial<ReminderSettings>;
 }
 
 export type CarStatus = "available" | "rented" | "maintenance";

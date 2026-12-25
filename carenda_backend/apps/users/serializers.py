@@ -9,6 +9,27 @@ from apps.users.models import (
 )
 
 
+class ReminderSettingsSerializer(serializers.ModelSerializer):
+    """When the bot reminds of payments, as the arendator has chosen."""
+
+    hour = serializers.IntegerField(
+        source="reminder_hour",
+        min_value=UserSetting.FIRST_HOUR,
+        max_value=UserSetting.LAST_HOUR,
+    )
+    days_before = serializers.ChoiceField(
+        source="reminder_days_before", choices=UserSetting.DAYS_BEFORE
+    )
+    on_due_day = serializers.BooleanField(source="reminder_on_due_day")
+    overdue_every = serializers.ChoiceField(
+        source="reminder_overdue_every", choices=UserSetting.OVERDUE_EVERY
+    )
+
+    class Meta:
+        model = UserSetting
+        fields = ["hour", "days_before", "on_due_day", "overdue_every", "daily_summary"]
+
+
 class UserMeSerializer(serializers.ModelSerializer):
     role = serializers.CharField(read_only=True)
     invite_link = serializers.CharField(read_only=True)
@@ -27,6 +48,7 @@ class UserMeSerializer(serializers.ModelSerializer):
     is_subscription_active = serializers.SerializerMethodField()
     can_add_car = serializers.SerializerMethodField()
     default_annual_percent = serializers.SerializerMethodField()
+    reminders = serializers.SerializerMethodField()
     trial_ends_at = serializers.SerializerMethodField()
     subscription_expires_at = serializers.SerializerMethodField()
     is_frozen = serializers.SerializerMethodField()
@@ -61,6 +83,7 @@ class UserMeSerializer(serializers.ModelSerializer):
             "is_subscription_active",
             "can_add_car",
             "default_annual_percent",
+            "reminders",
             "trial_ends_at",
             "subscription_expires_at",
             "is_frozen",
@@ -130,13 +153,20 @@ class UserMeSerializer(serializers.ModelSerializer):
     def get_can_add_car(self, obj: User) -> bool:
         return obj.can_add_car_with_count(self._tenant_cars_count(obj))
 
-    def get_default_annual_percent(self, obj: User) -> str:
+    def _tenant_settings(self, obj: User) -> UserSetting:
         owner = obj.tenant_owner
         try:
-            setting = owner.settings  # usually already loaded by the authentication
+            return owner.settings  # usually already loaded by the authentication
         except UserSetting.DoesNotExist:
-            setting, _ = UserSetting.objects.get_or_create(owner=owner)
-        return str(setting.default_annual_percent)
+            return UserSetting.objects.get_or_create(owner=owner)[0]
+
+    def get_default_annual_percent(self, obj: User) -> str:
+        return str(self._tenant_settings(obj).default_annual_percent)
+
+    def get_reminders(self, obj: User) -> dict | None:
+        if obj.is_ijarachi:  # when they are reminded is the arendator's own business
+            return None
+        return ReminderSettingsSerializer(self._tenant_settings(obj)).data
 
     def get_trial_ends_at(self, obj: User):
         return obj.tenant_owner.trial_ends_at
@@ -168,6 +198,7 @@ class UserMeUpdateSerializer(serializers.Serializer):
     default_annual_percent = serializers.DecimalField(
         max_digits=5, decimal_places=2, required=False, min_value=0
     )
+    reminders = ReminderSettingsSerializer(required=False)
 
 
 class PaymentSettingsSerializer(serializers.ModelSerializer):

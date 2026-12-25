@@ -143,7 +143,7 @@ function RemindersWindow({ onClose }: { onClose: () => void }) {
   return (
     <ConfirmSheet
       title="Eslatmalar yuborilsinmi?"
-      text="To'lov muddati kelgan yoki o'tgan arendator va ijarachilarga bot orqali xabar boradi. Bugun xabar olganlarga qayta yuborilmaydi."
+      text="Bugungi eslatmalar soatini kutmasdan, hozir yuboriladi. Har bir arendatorning o'z sozlamasi hisobga olinadi. Bugun xabar olganlarga qayta yuborilmaydi."
       confirmLabel="Yuborish"
       busy={busy}
       error={error}
@@ -404,7 +404,7 @@ export default function SuperadminHomePage() {
           <Card className="p-4">
             <h2 className="font-semibold">To&apos;lov eslatmalari</h2>
             <p className="mt-0.5 text-sm leading-snug text-mute">
-              Har kuni soat 09:00 da o&apos;zi yuboriladi. Kerak bo&apos;lsa, hozir ham yuborishingiz mumkin.
+              Har bir arendator tanlagan vaqtda o&apos;zi yuboriladi. Kerak bo&apos;lsa, hozir ham yuborishingiz mumkin.
             </p>
             <Button icon={BellRing} wide onClick={() => setOpenWindow({ type: "remind" })} className="mt-3">
               Eslatmalarni yuborish

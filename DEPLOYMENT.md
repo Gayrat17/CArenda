@@ -9,7 +9,7 @@ Bu qo'llanma **Carenda** ko'p ijarachili (multi-tenant) avtomobil ijarasi platfo
 Carenda quyidagi 4 ta asosiy konteynerdan tashkil topgan:
 1. **`db` (PostgreSQL 15):** Xavfsiz, ma'lumotlar saqlanadigan (persistent volume) relyatsion ma'lumotlar bazasi.
 2. **`backend` (Django 6 + DRF + Gunicorn):** Barcha biznes-mantiq, USD moliyaviy hisob-kitoblar va REST API endpointlari.
-3. **`bot` (Aiogram 3 + APScheduler):** Telegram boti va har kuni soat `09:00` da avtomatik ishga tushuvchi qarzdorlik eslatmalari scheduler'i.
+3. **`bot` (Aiogram 3 + APScheduler):** Telegram boti va to'lov eslatmalari scheduler'i. U har soat boshida (`07:00`–`21:00`) ishlaydi va eslatmalarni har bir arendator o'zi tanlagan soatda yuboradi.
 4. **`frontend` (Next.js 16 App Router + Tailwind CSS):** Telegram Mini App interfeysi (mobilga moslashgan, `/api/v1` orqali backendga proxy qilingan).
 5. **Caddy Web Server:** Avtomatik Let's Encrypt SSL (HTTPS) sertifikati va port `3000` ga teskari proksi (reverse proxy).
 

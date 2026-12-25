@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from html import escape as esc
 
@@ -21,12 +21,13 @@ from aiogram.types import (
 from aiogram.utils.token import TokenValidationError
 from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.core.cache import cache
 from django.db import connections, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.fleet.models import Contract, Payment
-from apps.users.models import User
+from apps.users.models import User, UserSetting
 
 logger = logging.getLogger(__name__)
 
@@ -145,13 +146,19 @@ def build_client_contract_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[button]])
 
 
+def _reminder_settings(owner: User) -> UserSetting:
+    """What the arendator has chosen, or the defaults for an account without a row yet."""
+    return getattr(owner, "settings", None) or UserSetting()
+
+
 def format_ijarachi_payment_notification(
     payment: Payment,
     today: date | None = None,
 ) -> tuple[str, str] | None:
     """
     Formats the Uzbek Telegram reminder for an unpaid Ijarachi installment.
-    Returns `(kind, text)` for 7-days-before, due-today, or overdue; otherwise `None`.
+    Returns `(kind, text)` for the day the arendator has chosen before the due date ("before"),
+    the due date ("today") or an overdue installment ("overdue"); otherwise `None`.
     """
     target_today = today or timezone.localdate()
     if payment.status in (Payment.Status.PAID, Payment.Status.CANCELLED):
@@ -178,22 +185,26 @@ def format_ijarachi_payment_notification(
     )
     remaining_str = f"{remaining:,.2f}"
     due = f"{payment.due_date:%d.%m.%Y}"
+    days_left = (payment.due_date - target_today).days
+    chosen = _reminder_settings(contract.owner)
 
-    if payment.due_date == target_today + timedelta(days=7):
-        if payment.notified_7days_before:
+    if days_left > 0:
+        if days_left != chosen.reminder_days_before or payment.notified_7days_before:
             return None
         return (
-            "7days",
+            "before",
             (
                 f"🔔 Eslatma!\n\n"
                 f"Hurmatli {client_name}, {car_model} ({car_plate}) mashinasi uchun navbatdagi "
-                "to'lov sanasiga 7 kun qoldi.\n\n"
+                f"to'lov sanasiga {days_left} kun qoldi.\n\n"
                 f"📅 To'lov sanasi: {due}\n💵 To'lov summasi: ${remaining_str}\n"
                 f"👤 Arendator: {arendator_name} ({arendator_phone})"
             ),
         )
 
-    if payment.due_date == target_today:
+    if days_left == 0:
+        if not chosen.reminder_on_due_day:
+            return None
         return (
             "today",
             (
@@ -205,30 +216,55 @@ def format_ijarachi_payment_notification(
             ),
         )
 
-    if payment.due_date < target_today:
-        overdue_days = (target_today - payment.due_date).days
-        return (
-            "overdue",
-            (
-                f"⚠️ To'lov muddati o'tib ketdi!\n\n"
-                f"Hurmatli {client_name}, {car_model} ({car_plate}) mashinasi uchun "
-                f"{due} sanadagi to'lovingiz {overdue_days} kunga kechikmoqda.\n\n"
-                f"❗ Qarzdorlik summasi: ${remaining_str}\n"
-                f"Iltimos, to'lovni tezroq amalga oshiring!\n"
-                f"👤 Arendator: {arendator_name} ({arendator_phone})"
-            ),
-        )
-
-    return None
+    return (
+        "overdue",
+        (
+            f"⚠️ To'lov muddati o'tib ketdi!\n\n"
+            f"Hurmatli {client_name}, {car_model} ({car_plate}) mashinasi uchun "
+            f"{due} sanadagi to'lovingiz {-days_left} kunga kechikmoqda.\n\n"
+            f"❗ Qarzdorlik summasi: ${remaining_str}\n"
+            f"Iltimos, to'lovni tezroq amalga oshiring!\n"
+            f"👤 Arendator: {arendator_name} ({arendator_phone})"
+        ),
+    )
 
 
-def collect_ijarachi_payment_notifications(today: date | None = None) -> list[dict]:
+def _contracts_to_remind_of_debt(payments: list[Payment], today: date) -> set[int]:
+    """
+    Contracts whose renter hears of late payments today. The arendator's interval counts for the
+    whole contract, so that several late months come on one day; a month that has just become
+    late is told at once.
+    """
+    late: dict[int, list[Payment]] = {}
+    for payment in payments:
+        if payment.due_date < today:
+            late.setdefault(payment.contract_id, []).append(payment)
+
+    chosen = set()
+    for contract_id, months in late.items():
+        every = _reminder_settings(months[0].contract.owner).reminder_overdue_every
+        told = [
+            p.last_notified_date
+            for p in months
+            if p.last_notified_date and p.last_notified_date > p.due_date
+        ]
+        days_since = (today - max(told)).days if len(told) == len(months) else 0
+        # 0 days: a new late month, or only a part of today's messages has been sent
+        if every and (days_since == 0 or days_since >= every):
+            chosen.add(contract_id)
+    return chosen
+
+
+def collect_ijarachi_payment_notifications(
+    today: date | None = None, owner_ids: list[int] | None = None
+) -> list[dict]:
     """
     Marks past-due unpaid installments on active contracts as 'overdue' and
-    collects eligible Ijarachi notifications respecting daily deduplication.
+    collects eligible Ijarachi notifications respecting daily deduplication and the settings of
+    each arendator. `owner_ids` limits it to some of them.
     """
     target_today = today or timezone.localdate()
-    seven_days_later = target_today + timedelta(days=7)
+    longest_notice = max(days for days, _ in UserSetting.DAYS_BEFORE)
 
     # Mark all past-due unpaid installments on active contracts as OVERDUE
     Payment.objects.filter(
@@ -247,15 +283,23 @@ def collect_ijarachi_payment_notifications(today: date | None = None) -> list[di
             contract__driver__user__isnull=False,
             contract__driver__user__telegram_id__isnull=False,
             contract__driver__user__is_onboarded=True,
+            due_date__lte=target_today + timedelta(days=longest_notice),
         )
-        .filter(Q(last_notified_date__isnull=True) | ~Q(last_notified_date=target_today))
-        .filter(Q(due_date__lte=target_today) | Q(due_date=seven_days_later))
-        .select_related("contract__car", "contract__driver__user", "contract__owner")
+        .select_related("contract__car", "contract__driver__user", "contract__owner__settings")
         .order_by("due_date", "contract_id", "month_number")
     )
+    if owner_ids is not None:
+        payments_qs = payments_qs.filter(contract__owner_id__in=owner_ids)
+    payments = list(payments_qs)
+    debts_today = _contracts_to_remind_of_debt(payments, target_today)
 
     notifications = []
-    for payment in payments_qs:
+    for payment in payments:
+        if payment.last_notified_date == target_today:
+            continue
+        if payment.due_date < target_today and payment.contract_id not in debts_today:
+            continue
+
         driver_user = payment.contract.driver.user
         driver_phone = (
             getattr(driver_user, "phone_number", None) or getattr(driver_user, "phone", None) or ""
@@ -271,6 +315,7 @@ def collect_ijarachi_payment_notifications(today: date | None = None) -> list[di
         notifications.append(
             {
                 "payment_id": payment.id,
+                "owner_id": payment.contract.owner_id,
                 "telegram_id": driver_user.telegram_id,
                 "kind": kind,
                 "text": text,
@@ -289,19 +334,19 @@ def _close_idle_connections() -> None:
 
 
 @sync_to_async
-def _collect_ijarachi_notifications_sync(today: date) -> list[dict]:
+def _collect_ijarachi_notifications_sync(today: date, owner_ids: list[int] | None) -> list[dict]:
     _close_idle_connections()
     try:
-        return collect_ijarachi_payment_notifications(today=today)
+        return collect_ijarachi_payment_notifications(today=today, owner_ids=owner_ids)
     finally:
         _close_idle_connections()
 
 
 @sync_to_async
-def _claim_payment_notification_sync(payment_id: int, today: date, mark_7days: bool) -> bool:
+def _claim_payment_notification_sync(payment_id: int, today: date, in_advance: bool) -> bool:
     try:
         update_kwargs = {"last_notified_date": today}
-        if mark_7days:
+        if in_advance:
             update_kwargs["notified_7days_before"] = True
         updated = (
             Payment.objects.filter(id=payment_id)
@@ -318,38 +363,59 @@ def _release_payment_notification_sync(
     payment_id: int,
     today: date,
     prev_date: date | None,
-    unmark_7days: bool,
+    in_advance: bool,
 ) -> None:
     try:
         update_kwargs = {"last_notified_date": prev_date}
-        if unmark_7days:
+        if in_advance:
             update_kwargs["notified_7days_before"] = False
         Payment.objects.filter(id=payment_id, last_notified_date=today).update(**update_kwargs)
     finally:
         _close_idle_connections()
 
 
-async def send_ijarachi_payment_notifications(
-    bot: Bot,
-    today: date | None = None,
-) -> int:
+def _is_refusal(error: Exception) -> bool:
+    """The person has blocked the bot or never opened it: no use in trying again today."""
+    return isinstance(error, (TelegramForbiddenError, TelegramBadRequest))
+
+
+def _may_have_arrived(error: Exception) -> bool:
+    """No answer in time, or one that could not be read: the message may be delivered."""
+    if isinstance(error, TelegramNetworkError):
+        return isinstance(error.__context__, asyncio.TimeoutError)
+    return not isinstance(error, TelegramAPIError)
+
+
+async def _is_kept_as_sent(error: Exception, message: str) -> bool:
     """
-    Sends 7-day, due-today, and daily overdue notifications to onboarded Ijarachi users.
+    A message that may have arrived gets one more try that day, not one every hour. `message`
+    names the message and the day.
     """
-    target_today = today or timezone.localdate()
-    notifications = await _collect_ijarachi_notifications_sync(target_today)
+    return _may_have_arrived(error) and not await cache.aadd(
+        f"reminder_retry:{message}", 1, timeout=24 * 3600
+    )
+
+
+async def _send_to_renters(
+    bot: Bot, today: date, owner_ids: list[int] | None = None
+) -> tuple[int, set[int]]:
+    """
+    Sends the renters' reminders of this day. Returns how many were sent, and the arendators who
+    may have one left: Telegram did not answer, or the other scheduler is sending it right now.
+    """
+    notifications = await _collect_ijarachi_notifications_sync(today, owner_ids)
     if not notifications:
-        return 0
+        return 0, set()
 
     client_keyboard = build_client_contract_keyboard()
 
     sent_count = 0
+    unfinished = set()
     for item in notifications:
-        is_7days = item["kind"] == "7days"
-        claimed = await _claim_payment_notification_sync(
-            item["payment_id"], target_today, is_7days
-        )
+        in_advance = item["kind"] == "before"
+        claimed = await _claim_payment_notification_sync(item["payment_id"], today, in_advance)
         if not claimed:
+            unfinished.add(item["owner_id"])
             continue
 
         try:
@@ -360,24 +426,36 @@ async def send_ijarachi_payment_notifications(
             )
             sent_count += 1
             await asyncio.sleep(0.05)
-        except Exception:
-            await _release_payment_notification_sync(
-                item["payment_id"],
-                target_today,
-                item["prev_last_notified_date"],
-                is_7days,
-            )
+        except Exception as e:
+            if not await _is_kept_as_sent(e, f"payment:{item['payment_id']}:{today}"):
+                await _release_payment_notification_sync(
+                    item["payment_id"],
+                    today,
+                    item["prev_last_notified_date"],
+                    in_advance,
+                )
+                if not _is_refusal(e):
+                    unfinished.add(item["owner_id"])
             logger.exception(
                 "Failed to send Ijarachi notification for payment %s to %s",
                 item["payment_id"],
                 item["telegram_id"],
             )
 
+    return sent_count, unfinished
+
+
+async def send_ijarachi_payment_notifications(bot: Bot, today: date | None = None) -> int:
+    """
+    Sends the reminders of this day to the renters of every arendator, whatever hour they have
+    chosen: before the due date, on it, and while a payment is overdue.
+    """
+    sent_count, _ = await _send_to_renters(bot, today or timezone.localdate())
     return sent_count
 
 
 # Manual reminder: the arendator previews the text and confirms it. It shares
-# Payment.last_notified_date with the 09:00 job, so a renter gets at most one per day.
+# Payment.last_notified_date with the scheduled ones, so a renter gets at most one per day.
 
 REMINDER_DETAILS = {
     "nothing_due": "Bu shartnomada muddati o'tgan to'lov yo'q.",
@@ -498,9 +576,8 @@ def send_manual_reminder(contract: Contract, confirmed_text: str | None) -> None
         asyncio.run(_send())
     except (TelegramAPIError, TokenValidationError) as e:
         logger.warning("Manual reminder for contract %s failed: %s", contract.pk, e)
-        if isinstance(e, TelegramNetworkError) and isinstance(e.__context__, asyncio.TimeoutError):
-            # It may have been delivered: keep the claim so it cannot be sent twice.
-            raise ReminderError("unknown") from e
+        if isinstance(e, TelegramNetworkError) and _may_have_arrived(e):
+            raise ReminderError("unknown") from e  # the claim stays: never sent twice
         # Release: put the previous dates back
         for p in payments:
             Payment.objects.filter(pk=p.pk, last_notified_date=today).update(
@@ -544,12 +621,13 @@ def _release_arendator_alert_sync(user_id: int, today: date, prev_date: date | N
         _close_idle_connections()
 
 
-async def send_arendator_overdue_notifications(bot: Bot, today: date | None = None) -> int:
+async def _send_to_arendators(
+    bot: Bot, today: date, owner_ids: list[int] | None = None
+) -> tuple[int, set[int]]:
     """
-    Iterates through active Arendators with linked Telegram IDs and dispatches
-    daily overdue summary alerts, at most once per Arendator per day.
+    Sends the arendators their own list of today's and late payments, unless switched off.
+    Returns the same as _send_to_renters.
     """
-    today = today or timezone.localdate()
 
     @sync_to_async
     def _get_active_arendator_alerts():
@@ -561,7 +639,9 @@ async def send_arendator_overdue_notifications(bot: Bot, today: date | None = No
                 expires_at__gt=timezone.now(),
                 telegram_id__isnull=False,
                 role__in=[User.RoleChoices.ARENDATOR, "owner"],
-            )
+            ).exclude(settings__daily_summary=False)
+            if owner_ids is not None:
+                active_users = active_users.filter(pk__in=owner_ids)
             user_alerts = []
             for u in active_users.exclude(last_overdue_alert_date=today):
                 text = build_overdue_summary_text(u)
@@ -573,7 +653,7 @@ async def send_arendator_overdue_notifications(bot: Bot, today: date | None = No
 
     alerts = await _get_active_arendator_alerts()
     if not alerts:
-        return 0
+        return 0, set()
 
     webapp_url = get_webapp_url()
     keyboard = InlineKeyboardMarkup(
@@ -588,8 +668,10 @@ async def send_arendator_overdue_notifications(bot: Bot, today: date | None = No
     )
 
     notified_count = 0
+    unfinished = set()
     for user_id, telegram_id, prev_date, text in alerts:
         if not await _claim_arendator_alert_sync(user_id, today):
+            unfinished.add(user_id)
             continue
         try:
             await bot.send_message(
@@ -600,16 +682,29 @@ async def send_arendator_overdue_notifications(bot: Bot, today: date | None = No
             )
             notified_count += 1
             await asyncio.sleep(0.05)
-        except Exception:
-            await _release_arendator_alert_sync(user_id, today, prev_date)
+        except Exception as e:
+            if not await _is_kept_as_sent(e, f"arendator:{user_id}:{today}"):
+                await _release_arendator_alert_sync(user_id, today, prev_date)
+                if not _is_refusal(e):
+                    unfinished.add(user_id)
             logger.exception("Failed to send overdue notification to %s", telegram_id)
 
+    return notified_count, unfinished
+
+
+async def send_arendator_overdue_notifications(bot: Bot, today: date | None = None) -> int:
+    """
+    Sends every active arendator their list of today's and late payments, whatever hour they
+    have chosen, at most once a day.
+    """
+    notified_count, _ = await _send_to_arendators(bot, today or timezone.localdate())
     return notified_count
 
 
 async def send_daily_overdue_notifications(bot: Bot) -> int:
     """
-    Dispatches daily overdue and reminder alerts to both Arendators and Ijarachi clients.
+    Dispatches daily overdue and reminder alerts to both Arendators and Ijarachi clients, all at
+    once (`manage.py send_alerts`). The schedulers use send_scheduled_reminders.
     """
     arendator_count = ijarachi_count = 0
     try:
@@ -621,3 +716,59 @@ async def send_daily_overdue_notifications(bot: Bot) -> int:
     except Exception:
         logger.exception("Daily ijarachi payment notifications failed")
     return arendator_count + ijarachi_count
+
+
+@sync_to_async
+def _owners_to_remind(today: date, hour: int) -> list[int]:
+    _close_idle_connections()
+    try:
+        # An account made in the Django admin has no settings until its owner opens the app
+        without = User.objects.filter(settings__isnull=True, contracts__is_active=True).distinct()
+        UserSetting.objects.bulk_create(
+            [UserSetting(owner=owner) for owner in without], ignore_conflicts=True
+        )
+        return list(
+            UserSetting.objects.filter(reminder_hour__lte=hour)
+            .exclude(reminders_done_on=today)
+            .values_list("owner_id", flat=True)
+        )
+    finally:
+        _close_idle_connections()
+
+
+@sync_to_async
+def _mark_reminders_done(owner_ids: set[int], today: date) -> None:
+    try:
+        UserSetting.objects.filter(owner_id__in=owner_ids).update(reminders_done_on=today)
+    finally:
+        _close_idle_connections()
+
+
+async def send_scheduled_reminders(bot: Bot, now: datetime | None = None) -> int:
+    """
+    The hourly run of both schedulers: today's reminders of every arendator whose hour has come.
+
+    Afterwards the arendator is marked as done for the day, so a contract entered later waits
+    for tomorrow. Whoever has an unsent message is not marked and gets it with the next run, and
+    so does everybody after a run that was cut short: each message is claimed on its own, so
+    what has been sent is not sent again.
+    """
+    now = timezone.localtime(now)
+    if not UserSetting.FIRST_HOUR <= now.hour <= UserSetting.LAST_HOUR:
+        return 0
+    today = now.date()
+    owner_ids = await _owners_to_remind(today, now.hour)
+    if not owner_ids:
+        return 0
+
+    total, unfinished = 0, set()
+    for send in (_send_to_arendators, _send_to_renters):
+        try:
+            count, left = await send(bot, today, owner_ids)
+        except Exception:
+            logger.exception("Scheduled reminders failed in %s", send.__name__)
+            count, left = 0, set(owner_ids)
+        total += count
+        unfinished |= left
+    await _mark_reminders_done(set(owner_ids) - unfinished, today)
+    return total

@@ -91,9 +91,10 @@ class UserAdmin(BaseUserAdmin):
 
 @admin.register(UserSetting)
 class UserSettingAdmin(admin.ModelAdmin):
-    list_display = ("id", "owner", "default_annual_percent")
+    list_display = ("id", "owner", "default_annual_percent", "reminder_hour")
     search_fields = ("owner__username", "owner__full_name", "owner__phone")
     raw_id_fields = ("owner",)
+    readonly_fields = ("reminders_done_on",)
 
 
 @admin.register(ArendatorTenant)

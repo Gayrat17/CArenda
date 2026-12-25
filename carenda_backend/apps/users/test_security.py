@@ -377,7 +377,7 @@ class SecurityNotificationSchedulerRulesTests(TestCase):
 
         # Verify formatting
         fmt_7 = format_ijarachi_payment_notification(p_7days, self.today)
-        self.assertEqual(fmt_7[0], "7days")
+        self.assertEqual(fmt_7[0], "before")
         self.assertIn("7 kun qoldi", fmt_7[1])
 
         fmt_today = format_ijarachi_payment_notification(p_today, self.today)

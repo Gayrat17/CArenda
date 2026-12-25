@@ -96,25 +96,25 @@ class MeAPIView(APIView):
         if user_fields_to_update:
             user.save(update_fields=user_fields_to_update)
 
+        settings_to_update = dict(validated_data.get("reminders", {}))
         if "default_annual_percent" in validated_data:
+            settings_to_update["default_annual_percent"] = validated_data["default_annual_percent"]
+
+        if settings_to_update:
             user_role = (user.role or "").lower()
             if (
                 user_role not in (User.RoleChoices.ARENDATOR, "owner", User.RoleChoices.SUPERADMIN)
                 and not user.is_superadmin
             ):
                 return Response(
-                    {
-                        "error": (
-                            "Faqat arendator (rahbar) standart foiz stavkasini o'zgartirishi "
-                            "mumkin."
-                        )
-                    },
+                    {"error": "Bu sozlamani faqat arendator o'zgartira oladi."},
                     status=status.HTTP_403_FORBIDDEN,
                 )
             target_owner = user.tenant_owner
             setting, _ = UserSetting.objects.get_or_create(owner=target_owner)
-            setting.default_annual_percent = validated_data["default_annual_percent"]
-            setting.save(update_fields=["default_annual_percent"])
+            for name, value in settings_to_update.items():
+                setattr(setting, name, value)
+            setting.save(update_fields=list(settings_to_update))
             target_owner.settings = setting  # the response must not show the cached old value
 
         invalidate_tenant_cache(user.tenant_owner.id, getattr(user, "telegram_id", None))

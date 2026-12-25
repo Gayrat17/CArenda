@@ -408,7 +408,7 @@ class Payment(models.Model):
     @property
     def effective_status(self) -> str:
         """Status as of today: an open installment past its due date is overdue even before
-        the daily 09:00 job has stored that (e.g. a contract entered with a past start date).
+        the day's reminder run has stored that (e.g. a contract entered with a past start date).
         """
         if (
             self.status in (self.Status.PENDING, self.Status.PARTIAL)

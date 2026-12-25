@@ -11,7 +11,7 @@ Carenda — avtomobil ijarasini boshqarish platformasi. U Telegram Mini App sifa
 - **Excel eksport** — shartnoma va to'lovlarni yuklab olish.
 - **Ijarachi taklif qilish** — arendator havola yoki QR kod yuboradi, ijarachi uni ochib, telefon raqamini yuborishi bilan bog'lanadi. Arendatorga xabar keladi va u begona odamni bitta tugma bilan uzadi. Shartnoma faqat bog'langan ijarachi bilan tuziladi, bitta ijarachi bir nechta arendatorga bog'lana oladi.
 - **Ijarachi kabineti** — ijarachi o'z shartnomalari va to'lov jadvalini ko'radi.
-- **Telegram eslatmalari** — har kuni soat 09:00 da (Toshkent vaqti): to'lovdan 7 kun oldin, to'lov kuni va muddati o'tganda.
+- **Telegram eslatmalari** — to'lovdan oldin, to'lov kuni va muddati o'tganda. Soati, necha kun oldin va qanchalik tez-tez borishini har bir arendator Sozlamalarda o'zi tanlaydi (boshida: 09:00 Toshkent vaqti, 7 kun oldin, muddati o'tsa har kuni).
 - **Obuna** — sinov muddati, tariflar, to'lov so'rovlarini superadmin tasdiqlaydi.
 
 ## Rollar

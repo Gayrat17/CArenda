@@ -38,7 +38,7 @@ Full stack: `docker compose up` from the repo root (db, redis, backend, bot, cel
 
 - Env is loaded from `../.env` then `./.env` (the latter overrides), read via `python-decouple`. `DATABASE_URL` takes precedence over `DB_NAME/DB_USER/DB_PASSWORD/DB_HOST/DB_PORT`.
 - **Redis is optional and auto-detected** at import time by a socket probe. If unreachable (and always during `manage.py test`), cache falls back to LocMem and Celery runs with `CELERY_TASK_ALWAYS_EAGER=True` on a `memory://` broker (`cache+memory://` for results) — so `.delay()` calls execute inline. The bot's FSM storage similarly falls back from Redis to memory.
-- Timezone is `Asia/Tashkent` everywhere (Django, Celery, APScheduler); daily notifications run at 09:00 local.
+- Timezone is `Asia/Tashkent` everywhere (Django, Celery, APScheduler); each arendator's reminders go out at the hour they chose (09:00 by default).
 - `SUPERADMIN_TELEGRAM_IDS` (comma list) plus `ADMIN_TELEGRAM_ID` define superadmins by Telegram ID.
 - `BOT_USERNAME` (default `C_arenda_bot`) is the bot that invite links open; set it when running another bot.
 
@@ -86,9 +86,15 @@ Dashboard month figures: `this_month_pending_usd` is the open installments due f
 Dashboard, car list and bootstrap responses are cached ~60s under keys like `tenant_dashboard:{owner_id}:{date}`, `tenant_bootstrap:...`, `auth_user:{telegram_id}`. Any write that affects tenant data must call `invalidate_tenant_cache(owner_id, telegram_id)` from `apps/fleet/services.py`.
 
 ### Notifications (two schedulers)
-- `runbot` starts an APScheduler job calling `send_daily_overdue_notifications` at 09:00.
-- Celery beat (`CELERY_BEAT_SCHEDULE` in settings) runs `apps.bot.tasks.send_daily_overdue_alerts_task` and `send_payment_notifications` at 09:00.
-Renter (ijarachi) reminders follow 7-days-before / due-today / overdue rules and are deduplicated per day by atomically claiming the `Payment` row (`last_notified_date`) before sending and releasing it on failure (`_claim_payment_notification_sync` / `_release_payment_notification_sync` in `apps/bot/services.py`). Arendator overdue summaries are deduplicated the same way via `User.last_overdue_alert_date`, so both schedulers (and manual triggers) send at most one per day. Celery tasks wrap async aiogram code via `_run_with_bot`. An arendator can also remind one renter by hand: `GET/POST /api/v1/contracts/<id>/reminder/` (`preview_contract_reminder` / `send_manual_reminder` in `apps/bot/services.py`). It shares `Payment.last_notified_date` with the 09:00 job, so a renter gets at most one reminder per installment per day, and the text the arendator confirmed is compared with the one rebuilt on the server before sending.
+Each arendator chooses in the settings when the bot reminds (`UserSetting`: `reminder_hour`, `reminder_days_before`, `reminder_on_due_day`, `reminder_overdue_every`, `daily_summary`; `reminders` in `GET/PATCH /me/`). The defaults are what everybody had before: 09:00, 7 days before, on the due day, every day while late, and the arendator's own daily list.
+- `runbot` runs `send_scheduled_reminders` on every full hour from 7 to 21 (`schedule_reminders`) and once at its start, for the hours when it was off.
+- Celery beat (`CELERY_BEAT_SCHEDULE` in settings) runs the same as `send_scheduled_reminders_task` five minutes later: the second try, when the bot is down or Telegram did not answer it.
+
+`send_scheduled_reminders` takes the arendators whose hour has come and who are not done today (`UserSetting.reminders_done_on`). Whoever has an unsent message stays not done and gets it with the next run. A new `UserSetting` starts as done, so the first reminders go out on the next day, after the old contracts have been entered. `reminder_overdue_every` counts per contract, so several late months come together, and a month that has just become late is told at once.
+
+Each message is also claimed on its own, once a day, by atomically updating the `Payment` row (`last_notified_date`, for the renter) or `User.last_overdue_alert_date` (for the arendator's list) before sending, and released on failure (`_claim_payment_notification_sync` / `_release_payment_notification_sync` in `apps/bot/services.py`), so two schedulers and a manual run send it once. A message that may have arrived (no answer in time) gets one more try that day, not one every hour. The superadmin's button, `send_alerts` and `trigger_notifications` do not wait for the hour but follow the other settings. Celery tasks wrap async aiogram code via `_run_with_bot`.
+
+An arendator can also remind one renter by hand: `GET/POST /api/v1/contracts/<id>/reminder/` (`preview_contract_reminder` / `send_manual_reminder` in `apps/bot/services.py`). It shares `Payment.last_notified_date` with the scheduled reminders, so a renter gets at most one reminder per installment per day, and the text the arendator confirmed is compared with the one rebuilt on the server before sending.
 
 ### Contract codes
 `Contract.save()` generates a unique `contract_code` and retries on `IntegrityError` collisions (`_save_with_contract_code`); see `apps/fleet/contract_code.py` and `test_contract_code.py`.

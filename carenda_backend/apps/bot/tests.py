@@ -781,17 +781,19 @@ class IjarachiCeleryTaskTests(TransactionTestCase):
         from django.conf import settings
         from django.test import override_settings
 
-        from apps.bot.tasks import send_payment_notifications
+        from apps.bot.tasks import send_payment_notifications, send_scheduled_reminders_task
         from apps.fleet.models import Car
         from apps.fleet.services import create_contract_service
+        from apps.users.models import UserSetting
 
         self.assertEqual(settings.TIME_ZONE, "Asia/Tashkent")
         self.assertEqual(settings.CELERY_TIMEZONE, "Asia/Tashkent")
-        self.assertIn("send_payment_notifications_morning", settings.CELERY_BEAT_SCHEDULE)
-        entry = settings.CELERY_BEAT_SCHEDULE["send_payment_notifications_morning"]
-        self.assertEqual(entry["task"], "apps.bot.tasks.send_payment_notifications")
-        self.assertEqual(entry["schedule"].hour, {9})
-        self.assertEqual(entry["schedule"].minute, {0})
+        entry = settings.CELERY_BEAT_SCHEDULE["send_scheduled_reminders"]
+        self.assertEqual(entry["task"], send_scheduled_reminders_task.name)
+        self.assertEqual(
+            entry["schedule"].hour, set(range(UserSetting.FIRST_HOUR, UserSetting.LAST_HOUR + 1))
+        )
+        self.assertEqual(entry["schedule"].minute, {5})
 
         today = date(2026, 4, 10)
         owner = User.objects.create_user(
@@ -890,37 +892,27 @@ class ArendatorOverdueAlertDedupTests(TestCase):
         self.assertEqual(await send_arendator_overdue_notifications(bot), 1)
 
 
-class RunbotDailySchedulerTests(TestCase):
-    def _schedule(self, hour):
-        from datetime import datetime
-        from zoneinfo import ZoneInfo
-
+class RunbotReminderSchedulerTests(TestCase):
+    def test_every_hour_of_the_day_in_tashkent_and_once_at_the_start(self):
         from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-        from apps.bot.management.commands.runbot import schedule_daily_alerts
+        from apps.bot.management.commands.runbot import schedule_reminders
+        from apps.bot.services import send_scheduled_reminders
 
         scheduler = AsyncIOScheduler(timezone="Asia/Tashkent")
-        now = datetime(2026, 12, 10, hour, 30, tzinfo=ZoneInfo("Asia/Tashkent"))
-        schedule_daily_alerts(scheduler, MagicMock(), now=now)
-        return {job.id: job for job in scheduler.get_jobs()}
+        schedule_reminders(scheduler, MagicMock())
+        jobs = {job.id: job for job in scheduler.get_jobs()}
+        self.assertEqual(jobs.keys(), {"hourly_reminders", "reminders_at_start"})
 
-    def test_daily_job_runs_at_0900_tashkent_with_misfire_grace(self):
-        jobs = self._schedule(hour=7)
-        job = jobs["daily_overdue_alerts"]
-        fields = {f.name: str(f) for f in job.trigger.fields}
-        self.assertEqual((fields["hour"], fields["minute"]), ("9", "0"))
-        self.assertEqual(str(job.trigger.timezone), "Asia/Tashkent")
-        self.assertGreaterEqual(job.misfire_grace_time, 3600)
-        self.assertTrue(job.coalesce)
-        self.assertEqual(job.max_instances, 1)
-
-    def test_no_catchup_before_0900(self):
-        self.assertNotIn("daily_overdue_alerts_catchup", self._schedule(hour=8))
-
-    def test_catchup_run_when_started_after_0900(self):
-        jobs = self._schedule(hour=11)
-        self.assertIn("daily_overdue_alerts_catchup", jobs)
-        self.assertGreaterEqual(jobs["daily_overdue_alerts_catchup"].misfire_grace_time, 3600)
+        hourly = jobs["hourly_reminders"]
+        fields = {f.name: str(f) for f in hourly.trigger.fields}
+        self.assertEqual((fields["hour"], fields["minute"]), ("7-21", "0"))
+        self.assertEqual(str(hourly.trigger.timezone), "Asia/Tashkent")
+        for job in jobs.values():
+            self.assertIs(job.func, send_scheduled_reminders)
+            self.assertEqual(job.misfire_grace_time, 3600)
+            self.assertTrue(job.coalesce)
+            self.assertEqual(job.max_instances, 1)
 
 
 class DailyOverdueNotificationsIsolationTests(TestCase):

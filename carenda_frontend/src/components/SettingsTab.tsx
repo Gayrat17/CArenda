@@ -11,6 +11,7 @@ import { notify } from "@/lib/notify";
 import { useAction } from "@/lib/useAction";
 import { MerchantSettingsCard } from "@/components/MerchantSettingsCard";
 import { InviteLinkCard } from "@/components/InviteLinkCard";
+import { RemindersCard } from "@/components/RemindersCard";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, TapCard } from "@/components/ui/Card";
@@ -161,6 +162,8 @@ export function SettingsTab({ user, activeContractsCount, onRefreshUser }: Setti
             />
           </Card>
         )}
+
+        {isArendator && user?.reminders && <RemindersCard reminders={user.reminders} onSaved={onRefreshUser} />}
 
         {/* Click / Payme cashbox for renters' online payments */}
         {isArendator && <MerchantSettingsCard />}

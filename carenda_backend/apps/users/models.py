@@ -4,7 +4,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth.models import AbstractUser
-from django.core.validators import FileExtensionValidator
+from django.core.validators import FileExtensionValidator, MaxValueValidator, MinValueValidator
 from django.db import models, transaction
 from django.utils import timezone
 
@@ -386,6 +386,23 @@ class User(AbstractUser):
 
 
 class UserSetting(models.Model):
+    # Reminders go out on the full hour, and never at night
+    FIRST_HOUR = 7
+    LAST_HOUR = 21
+    DAYS_BEFORE = [
+        (0, "Eslatilmasin"),
+        (1, "1 kun oldin"),
+        (3, "3 kun oldin"),
+        (5, "5 kun oldin"),
+        (7, "7 kun oldin"),
+    ]
+    OVERDUE_EVERY = [
+        (0, "Eslatilmasin"),
+        (1, "Har kuni"),
+        (3, "3 kunda bir marta"),
+        (7, "Haftada bir marta"),
+    ]
+
     owner = models.OneToOneField(
         User,
         on_delete=models.CASCADE,
@@ -397,6 +414,34 @@ class UserSetting(models.Model):
         decimal_places=2,
         default=Decimal("20.00"),
         verbose_name="Default Annual Percent (%)",
+    )
+    reminder_hour = models.PositiveSmallIntegerField(
+        default=9,
+        validators=[MinValueValidator(FIRST_HOUR), MaxValueValidator(LAST_HOUR)],
+        verbose_name="Eslatma soati (Toshkent vaqti)",
+    )
+    reminder_days_before = models.PositiveSmallIntegerField(
+        default=7,
+        choices=DAYS_BEFORE,
+        verbose_name="To'lov kunidan oldin",
+    )
+    reminder_on_due_day = models.BooleanField(default=True, verbose_name="To'lov kuni")
+    reminder_overdue_every = models.PositiveSmallIntegerField(
+        default=1,
+        choices=OVERDUE_EVERY,
+        verbose_name="Muddati o'tganda",
+    )
+    daily_summary = models.BooleanField(
+        default=True,
+        verbose_name="Arendatorning o'ziga kunlik ro'yxat",
+    )
+    # Starts as done: whoever has just joined gets until tomorrow to enter their old contracts,
+    # before the bot writes to the renters about the late months.
+    reminders_done_on = models.DateField(
+        null=True,
+        blank=True,
+        default=timezone.localdate,
+        verbose_name="Eslatmalar yuborib bo'lingan kun",
     )
 
     class Meta:

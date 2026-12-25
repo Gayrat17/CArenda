@@ -483,7 +483,7 @@ else
     else
         [ -n "$BOT_NAME" ] || warn "Telegram'ga ulanib bo'lmadi — bot baribir ishga tushiriladi"
         start_service "bot" "$LOG_DIR/bot.log" "$BACKEND_DIR" uv run python manage.py runbot
-        BOT_LABEL="ishlamoqda ${BOT_NAME} (09:00 kunlik eslatmalar bilan)"
+        BOT_LABEL="ishlamoqda ${BOT_NAME} (to'lov eslatmalari bilan)"
     fi
     rm -f "$LOG_DIR/getme.json"
 fi
