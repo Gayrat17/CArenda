@@ -1,13 +1,31 @@
-from django.contrib import admin
-from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from functools import partial
 
+from django.contrib import admin
+from django.contrib.admin.utils import unquote
+from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from django.db import transaction
+
+from apps.fleet.services import invalidate_tenant_cache
+
+from .journal import (
+    Actor,
+    record_account_change,
+    record_account_deletion,
+    record_action,
+    save_settings,
+)
 from .models import (
     ArendatorTenant,
     SubscriptionRequest,
     SubscriptionSettings,
+    SuperadminAction,
     User,
     UserSetting,
 )
+
+
+def _admin_actor(request) -> Actor:
+    return Actor.of(request.user, SuperadminAction.Place.ADMIN)
 
 
 @admin.register(User)
@@ -87,6 +105,57 @@ class UserAdmin(BaseUserAdmin):
         ),
         ("Important dates", {"fields": ("last_login", "date_joined")}),
     )
+
+    # Every change made here goes to the journal of superadmin actions
+
+    def save_model(self, request, obj, form, change):
+        before = User.objects.get(pk=obj.pk) if change else None
+        super().save_model(request, obj, form, change)
+        by = _admin_actor(request)
+        if before is None:
+            record_action(by, SuperadminAction.Kind.ACCOUNT_ADDED, obj)
+            return
+        rights = {"groups": "Guruhlar", "user_permissions": "Alohida ruxsatlar"}
+        also = (f"{rights[f]}: o'zgartirildi" for f in form.changed_data if f in rights)
+        record_account_change(by, before, tuple(also))
+        for telegram_id in {before.telegram_id, obj.telegram_id}:
+            invalidate_tenant_cache(obj.id, telegram_id)
+
+    def user_change_password(self, request, id, form_url=""):
+        with transaction.atomic():
+            before = self.get_object(request, unquote(id))
+            response = super().user_change_password(request, id, form_url)
+            if before is not None and request.method == "POST":
+                record_account_change(_admin_actor(request), before)
+        return response
+
+    def delete_model(self, request, obj):
+        record_account_deletion(_admin_actor(request), obj)
+        super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        with transaction.atomic():
+            for account in queryset:
+                record_account_deletion(_admin_actor(request), account)
+            super().delete_queryset(request, queryset)
+
+
+@admin.register(SuperadminAction)
+class SuperadminActionAdmin(admin.ModelAdmin):
+    """View only: a journal that can be edited proves nothing."""
+
+    list_display = ("created_at", "kind", "actor_name", "target_name", "place")
+    list_filter = ("kind", "place", "created_at")
+    search_fields = ("actor_name", "target_name", "details")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(UserSetting)
@@ -169,6 +238,11 @@ class SubscriptionSettingsAdmin(admin.ModelAdmin):
         ),
     )
 
+    def save_model(self, request, obj, form, change):
+        save_settings(
+            _admin_actor(request), partial(super().save_model, request, obj, form, change)
+        )
+
     def has_add_permission(self, request):
         return not SubscriptionSettings.objects.exists()
 
@@ -203,7 +277,7 @@ class SubscriptionRequestAdmin(admin.ModelAdmin):
 
         count = 0
         for req in queryset.filter(status=SubscriptionRequest.Status.PENDING):
-            if process_subscription_approval(req, reviewer_label=f"Admin {request.user.username}"):
+            if process_subscription_approval(req, by=_admin_actor(request)):
                 count += 1
         self.message_user(request, f"{count} ta obuna so'rovi tasdiqlandi.")
 
@@ -213,8 +287,6 @@ class SubscriptionRequestAdmin(admin.ModelAdmin):
 
         count = 0
         for req in queryset.filter(status=SubscriptionRequest.Status.PENDING):
-            if process_subscription_rejection(
-                req, reviewer_label=f"Admin {request.user.username}"
-            ):
+            if process_subscription_rejection(req, by=_admin_actor(request)):
                 count += 1
         self.message_user(request, f"{count} ta obuna so'rovi rad etildi.")

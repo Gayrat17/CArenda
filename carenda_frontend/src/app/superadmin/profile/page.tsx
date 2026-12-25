@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useState } from "react";
-import { LogOut } from "lucide-react";
+import { ChevronRight, History, LogOut } from "lucide-react";
 import { logout } from "@/lib/api";
 import { showPhone } from "@/lib/utils";
+import { ActionsJournal } from "@/components/ActionsJournal";
 import { useSuperadmin } from "@/components/SuperadminFrame";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
+import { Card, TapCard } from "@/components/ui/Card";
 import { ConfirmSheet } from "@/components/ui/ConfirmSheet";
 import { Fact, Facts } from "@/components/ui/Facts";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -14,6 +15,7 @@ import { Presence } from "@/components/ui/Presence";
 
 export default function SuperadminProfilePage() {
   const user = useSuperadmin();
+  const [journalOpen, setJournalOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -34,10 +36,23 @@ export default function SuperadminProfilePage() {
           </Facts>
         </Card>
 
+        <TapCard onClick={() => setJournalOpen(true)} className="p-4">
+          <span className="flex items-center gap-3">
+            <History className="size-5 shrink-0 text-brand-ink" aria-hidden="true" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold">Amallar jurnali</span>
+              <span className="block text-sm text-mute">Kim, qachon va nima qilgani</span>
+            </span>
+            <ChevronRight className="size-5 shrink-0 text-mute" aria-hidden="true" />
+          </span>
+        </TapCard>
+
         <Button look="danger" size="l" wide icon={LogOut} onClick={() => setLogoutOpen(true)}>
           Hisobdan chiqish
         </Button>
       </div>
+
+      <Presence>{journalOpen && <ActionsJournal onClose={() => setJournalOpen(false)} />}</Presence>
 
       <Presence>
         {logoutOpen && (

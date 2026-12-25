@@ -17,6 +17,7 @@ from apps.bot.services import (
 )
 from apps.fleet.models import Car, Contract, Driver, Payment
 from apps.fleet.services import create_contract_service
+from apps.users.journal import Actor
 from apps.users.models import User
 from apps.users.test_helpers import approve_driver
 
@@ -457,11 +458,11 @@ class SubscriptionApprovalRaceTests(TestCase):
         first = SubscriptionRequest.objects.get(pk=req.pk)
         second = SubscriptionRequest.objects.get(pk=req.pk)
 
-        self.assertTrue(process_subscription_approval(first, "A"))
+        self.assertTrue(process_subscription_approval(first, Actor("A", "panel")))
         user.refresh_from_db()
         expires_after_first = user.subscription_expires_at or user.expires_at
 
-        self.assertFalse(process_subscription_approval(second, "B"))
+        self.assertFalse(process_subscription_approval(second, Actor("B", "panel")))
         user.refresh_from_db()
         self.assertEqual(user.subscription_expires_at or user.expires_at, expires_after_first)
 

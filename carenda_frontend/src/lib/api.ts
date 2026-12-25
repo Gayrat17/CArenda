@@ -802,6 +802,16 @@ export async function getSuperadminIncome(): Promise<import("@/types/subscriptio
   return apiFetch<import("@/types/subscription").SubscriptionIncome>("/superadmin/income/", { forceRefresh: true });
 }
 
+/** The superadmins' journal, newest first; `before` is the ID of the last row already shown. */
+export async function getSuperadminActions(
+  before?: number
+): Promise<import("@/types/subscription").SuperadminActionsResponse> {
+  return apiFetch<import("@/types/subscription").SuperadminActionsResponse>(
+    `/superadmin/actions/${before ? `?before=${before}` : ""}`,
+    { forceRefresh: true }
+  );
+}
+
 export async function approveSuperadminRequest(
   id: number
 ): Promise<{ detail: string; request: import("@/types/subscription").SubscriptionRequest }> {

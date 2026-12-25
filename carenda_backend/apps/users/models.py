@@ -617,6 +617,51 @@ class SubscriptionRequest(models.Model):
         )
 
 
+class SuperadminAction(models.Model):
+    """
+    One line of the journal of what superadmins do. The names are kept as they were then: the
+    accounts may be renamed or deleted later.
+    """
+
+    class Kind(models.TextChoices):
+        REQUEST_APPROVED = "request_approved", "To'lov so'rovi tasdiqlandi"
+        REQUEST_REJECTED = "request_rejected", "To'lov so'rovi rad etildi"
+        PLAN_GRANTED = "plan_granted", "Tarif berildi"
+        FROZEN = "frozen", "Hisob muzlatildi"
+        UNFROZEN = "unfrozen", "Hisob qayta ochildi"
+        SETTINGS_CHANGED = "settings_changed", "Tarif sozlamalari o'zgardi"
+        REMINDERS_SENT = "reminders_sent", "Hammaga eslatma yuborildi"
+        ACCOUNT_ADDED = "account_added", "Hisob qo'shildi"
+        ACCOUNT_CHANGED = "account_changed", "Hisob o'zgartirildi"
+        ACCOUNT_DELETED = "account_deleted", "Hisob o'chirildi"
+
+    class Place(models.TextChoices):
+        PANEL = "panel", "Panel"
+        BOT = "bot", "Bot"
+        ADMIN = "admin", "Django admin"
+
+    kind = models.CharField(max_length=20, choices=Kind.choices, verbose_name="Amal")
+    actor = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, related_name="+", verbose_name="Superadmin"
+    )
+    actor_name = models.CharField(max_length=255, verbose_name="Kim")
+    place = models.CharField(max_length=10, choices=Place.choices, verbose_name="Qayerdan")
+    target = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, related_name="+", verbose_name="Hisob"
+    )
+    target_name = models.CharField(max_length=255, blank=True, verbose_name="Kimning hisobi")
+    details = models.TextField(blank=True, verbose_name="Tafsilot")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Qachon")
+
+    class Meta:
+        verbose_name = "Superadmin amali"
+        verbose_name_plural = "Superadmin amallari jurnali"
+        ordering = ["-id"]
+
+    def __str__(self):
+        return f"{self.get_kind_display()}: {self.actor_name}"
+
+
 class ArendatorTenant(models.Model):
     """Link between an arendator and a renter who opened the arendator's invite link.
 

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from datetime import timedelta
 from html import escape as esc
@@ -10,9 +11,11 @@ from django.utils import timezone
 
 from apps.fleet.models import Contract, Driver
 from apps.fleet.services import invalidate_tenant_cache, unlink_driver_telegram_service
+from apps.users.journal import Actor, record_action
 from apps.users.models import (
     ArendatorTenant,
     SubscriptionRequest,
+    SuperadminAction,
     User,
     generate_invite_code,
     is_valid_invite_code,
@@ -21,14 +24,47 @@ from apps.users.models import (
 logger = logging.getLogger(__name__)
 
 
-def grant_arendator_subscription(
-    user: User,
-    days: int = 30,
-    notify: bool = True,
-) -> User:
+def _send_to_user(user: User, text: str, reply_markup=None) -> None:
+    """A bot message about something already saved: a failure is only logged."""
+    bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", None)
+    if not user.telegram_id or not bot_token or bot_token == "dev_bot_token_123456":
+        return
+    from aiogram import Bot
+
+    async def _send():
+        bot = Bot(token=bot_token)
+        try:
+            await bot.send_message(
+                chat_id=user.telegram_id, text=text, parse_mode="HTML", reply_markup=reply_markup
+            )
+        finally:
+            await bot.session.close()
+
+    try:
+        asyncio.run(_send())
+    except Exception:
+        logger.warning("Could not tell user %s about the subscription", user.pk, exc_info=True)
+
+
+def _notify_subscription_granted(user: User, days: int) -> None:
+    from apps.bot.handlers import get_miniapp_inline_keyboard
+
+    expires_str = timezone.localtime(user.expires_at).strftime("%d.%m.%Y")
+    _send_to_user(
+        user,
+        f"🎉 <b>Tabriklaymiz!</b>\n\n"
+        f"Sizning <b>{user.get_plan_display()}</b> obunangiz <b>{days} kunga</b> "
+        f"faollashtirildi!\n"
+        f"⏳ Yangi amal qilish muddati: <b>{expires_str}</b> gacha.\n\n"
+        f"<i>Carenda xizmatidan foydalanganingiz uchun rahmat!</i>",
+        get_miniapp_inline_keyboard(),
+    )
+
+
+def grant_arendator_subscription(user: User, days: int = 30) -> User:
     """
-    Upgrades/extends an Arendator's subscription to Standart for `days` days,
-    unfreezes the account, clears tenant caches, and sends a Telegram confirmation message.
+    Upgrades/extends an Arendator's subscription to Standart for `days` days, unfreezes the
+    account and clears tenant caches. The callers send the message, once this is saved.
     """
     user.plan = User.Plan.STANDARD
     user.cars_limit = 9999
@@ -49,59 +85,51 @@ def grant_arendator_subscription(
 
     invalidate_tenant_cache(user.id, user.telegram_id)
 
-    if notify and user.telegram_id:
-        bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", None)
-        if bot_token and bot_token != "dev_bot_token_123456":
-            import asyncio
-
-            from aiogram import Bot
-
-            from apps.bot.handlers import get_miniapp_inline_keyboard
-
-            plan_name = user.get_plan_display()
-            expires_str = timezone.localtime(user.expires_at).strftime("%d.%m.%Y")
-            msg = (
-                f"🎉 <b>Tabriklaymiz!</b>\n\n"
-                f"Sizning <b>{plan_name}</b> obunangiz <b>{days} kunga</b> faollashtirildi!\n"
-                f"⏳ Yangi amal qilish muddati: <b>{expires_str}</b> gacha.\n\n"
-                f"<i>Carenda xizmatidan foydalanganingiz uchun rahmat!</i>"
-            )
-
-            async def _send():
-                bot = Bot(token=bot_token)
-                try:
-                    await bot.send_message(
-                        chat_id=user.telegram_id,
-                        text=msg,
-                        parse_mode="HTML",
-                        reply_markup=get_miniapp_inline_keyboard(),
-                    )
-                finally:
-                    await bot.session.close()
-
-            try:
-                asyncio.run(_send())
-            except Exception as e:
-                logger.warning("Failed to notify user of subscription grant: %s", e, exc_info=True)
-
     return user
 
 
-def grant_subscription_by_hand(*, user: User, days: int, reviewer_label: str) -> bool:
+def _grant(user: User, days: int) -> list[str]:
+    """Gives the days and tells the journal what they have changed."""
+    was_frozen = user.is_frozen
+    grant_arendator_subscription(user, days)
+    expires = timezone.localtime(user.expires_at).strftime("%d.%m.%Y")
+    lines = [f"{days} kun qo'shildi, {expires} gacha"]
+    if was_frozen:
+        lines.append("Muzlatilgan hisob qayta ochildi")
+    return lines
+
+
+def grant_subscription_by_hand(*, user: User, days: int, by: Actor) -> bool:
     """
     The superadmin gives the subscription without waiting for a payment request. A request that
     is still open is closed by the same action, otherwise approving it later would add another
     30 days. Returns whether there was one.
     """
-    closed = SubscriptionRequest.objects.filter(
-        user=user, status=SubscriptionRequest.Status.PENDING
-    ).update(
-        status=SubscriptionRequest.Status.APPROVED,
-        reviewed_at=timezone.now(),
-        admin_note=f"Qo'lda {days} kun berdi: {reviewer_label}"[:255],
-    )
-    grant_arendator_subscription(user=user, days=days, notify=True)
+    with transaction.atomic():
+        closed = SubscriptionRequest.objects.filter(
+            user=user, status=SubscriptionRequest.Status.PENDING
+        ).update(
+            status=SubscriptionRequest.Status.APPROVED,
+            reviewed_at=timezone.now(),
+            admin_note=f"Qo'lda {days} kun berdi: {by.name}"[:255],
+        )
+        lines = _grant(user, days)
+        if closed:
+            lines.append("Kutilayotgan to'lov so'rovi yopildi")
+        record_action(by, SuperadminAction.Kind.PLAN_GRANTED, user, "\n".join(lines))
+    _notify_subscription_granted(user, days)
     return bool(closed)
+
+
+def set_account_frozen(*, user: User, frozen: bool, by: Actor) -> None:
+    """Freezes an account or opens it again. A repeated request changes nothing."""
+    with transaction.atomic():
+        changed = User.objects.filter(pk=user.pk, is_frozen=not frozen).update(is_frozen=frozen)
+        if changed:
+            kinds = SuperadminAction.Kind
+            record_action(by, kinds.FROZEN if frozen else kinds.UNFROZEN, user)
+    user.is_frozen = frozen
+    invalidate_tenant_cache(user.id, user.telegram_id)
 
 
 def _claim_pending_request(
@@ -123,81 +151,54 @@ def _claim_pending_request(
     return True
 
 
-def process_subscription_approval(
-    sub_request: SubscriptionRequest,
-    reviewer_label: str = "Admin",
-) -> bool:
+def process_subscription_approval(sub_request: SubscriptionRequest, by: Actor) -> bool:
     """
-    Approves a pending subscription request:
-    1. Sets sub_request.status = 'approved'
-    2. Grants/extends Standart subscription via grant_arendator_subscription
+    Approves a pending request: 30 days of Standart. False when it was decided before.
     """
-    if not _claim_pending_request(
-        sub_request, SubscriptionRequest.Status.APPROVED, f"Tasdiqladi: {reviewer_label}"
-    ):
-        return False
-
-    grant_arendator_subscription(
-        user=sub_request.user,
-        days=30,
-        notify=True,
-    )
+    user = sub_request.user
+    with transaction.atomic():
+        if not _claim_pending_request(
+            sub_request, SubscriptionRequest.Status.APPROVED, f"Tasdiqladi: {by.name}"[:255]
+        ):
+            return False
+        lines = [_amount(sub_request), *_grant(user, 30)]
+        record_action(by, SuperadminAction.Kind.REQUEST_APPROVED, user, "\n".join(lines))
+    _notify_subscription_granted(user, 30)
     return True
 
 
 def process_subscription_rejection(
-    sub_request: SubscriptionRequest,
-    reviewer_label: str = "Admin",
-    reason: str = "",
+    sub_request: SubscriptionRequest, by: Actor, reason: str = ""
 ) -> bool:
     """
     Rejects a pending subscription request and tells the arendator, with the reason if given.
     """
     reason = reason.strip()[:200]
-    if not _claim_pending_request(
-        sub_request,
-        SubscriptionRequest.Status.REJECTED,
-        (f"Rad etdi: {reviewer_label}" + (f" ({reason})" if reason else ""))[:255],
-    ):
-        return False
-
     user = sub_request.user
-    if user.telegram_id:
-        bot_token = getattr(settings, "TELEGRAM_BOT_TOKEN", None)
-        if bot_token and bot_token != "dev_bot_token_123456":
-            import asyncio
+    with transaction.atomic():
+        if not _claim_pending_request(
+            sub_request,
+            SubscriptionRequest.Status.REJECTED,
+            (f"Rad etdi: {by.name}" + (f" ({reason})" if reason else ""))[:255],
+        ):
+            return False
+        lines = [_amount(sub_request), *([f"Sabab: {reason}"] if reason else [])]
+        record_action(by, SuperadminAction.Kind.REQUEST_REJECTED, user, "\n".join(lines))
 
-            from aiogram import Bot
-
-            plan_name = sub_request.get_plan_type_display()
-            msg = (
-                f"❌ <b>Obuna to'lovi tasdiqlanmadi</b>\n\n"
-                f"Sizning <b>{plan_name}</b> tarifi uchun yuborgan to'lov so'rovingiz "
-                "tasdiqlanmadi.\n"
-                + (f"Sabab: <b>{esc(reason)}</b>\n" if reason else "")
-                + "\nIltimos, to'lov muvaffaqiyatli amalga oshganini tekshiring yoki "
-                "administrator bilan bog'laning."
-            )
-
-            async def _send():
-                bot = Bot(token=bot_token)
-                try:
-                    await bot.send_message(
-                        chat_id=user.telegram_id,
-                        text=msg,
-                        parse_mode="HTML",
-                    )
-                finally:
-                    await bot.session.close()
-
-            try:
-                asyncio.run(_send())
-            except Exception as e:
-                logger.warning(
-                    "Failed to notify user of subscription rejection: %s", e, exc_info=True
-                )
-
+    _send_to_user(
+        user,
+        f"❌ <b>Obuna to'lovi tasdiqlanmadi</b>\n\n"
+        f"Sizning <b>{sub_request.get_plan_type_display()}</b> tarifi uchun yuborgan to'lov "
+        "so'rovingiz tasdiqlanmadi.\n"
+        + (f"Sabab: <b>{esc(reason)}</b>\n" if reason else "")
+        + "\nIltimos, to'lov muvaffaqiyatli amalga oshganini tekshiring yoki "
+        "administrator bilan bog'laning.",
+    )
     return True
+
+
+def _amount(sub_request: SubscriptionRequest) -> str:
+    return f"{sub_request.amount:,} so'm".replace(",", " ")
 
 
 def find_arendator_by_invite_code(code: str | None) -> User | None:

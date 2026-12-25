@@ -250,7 +250,7 @@ def fulfill(tx: Transaction) -> Transaction:
             admin_note=f"Avtomatik tasdiqlandi: {tx.label}",
             reviewed_at=timezone.now(),
         )
-        grant_arendator_subscription(user=tx.user, days=SUBSCRIPTION_DAYS, notify=False)
+        grant_arendator_subscription(user=tx.user, days=SUBSCRIPTION_DAYS)
         user_id = tx.user_id
         transaction.on_commit(lambda: _notify_subscription_paid(user_id))
 

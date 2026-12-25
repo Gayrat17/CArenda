@@ -12,6 +12,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from apps.fleet.models import Car
+from apps.users.journal import Actor
 from apps.users.models import SubscriptionSettings, User, UserSetting
 from apps.users.serializers import UserMeSerializer
 from apps.users.test_helpers import approve_driver
@@ -417,7 +418,7 @@ class SubscriptionFlowTests(TestCase):
         old_expiry = self.owner.expires_at
 
         # Process approval
-        success = process_subscription_approval(sub_req, reviewer_label="@admin")
+        success = process_subscription_approval(sub_req, by=Actor("@admin", "panel"))
         self.assertTrue(success)
 
         sub_req.refresh_from_db()
@@ -443,7 +444,7 @@ class SubscriptionFlowTests(TestCase):
         )
 
         success = process_subscription_rejection(
-            sub_req, reviewer_label="@admin", reason="Chek topilmadi"
+            sub_req, by=Actor("@admin", "panel"), reason="Chek topilmadi"
         )
         self.assertTrue(success)
 

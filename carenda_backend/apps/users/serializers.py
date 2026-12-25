@@ -4,6 +4,7 @@ from apps.users.models import (
     PaymentSettings,
     SubscriptionRequest,
     SubscriptionSettings,
+    SuperadminAction,
     User,
     UserSetting,
 )
@@ -318,6 +319,24 @@ class SubscriptionRequestSerializer(serializers.ModelSerializer):
             "user_username",
             "created_at",
             "reviewed_at",
+        ]
+
+
+class SuperadminActionSerializer(serializers.ModelSerializer):
+    title = serializers.CharField(source="get_kind_display")
+    place = serializers.CharField(source="get_place_display")
+
+    class Meta:
+        model = SuperadminAction
+        fields = [
+            "id",
+            "kind",
+            "title",
+            "actor_name",
+            "target_name",
+            "details",
+            "place",
+            "created_at",
         ]
 
 

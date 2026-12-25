@@ -84,6 +84,36 @@ export interface TriggerNotificationsResponse {
   ijarachi_alerts_sent: number;
 }
 
+/** A row of the superadmins' journal. The server words `title`, `details` and `place`. */
+export interface SuperadminAction {
+  id: number;
+  kind:
+    | "request_approved"
+    | "request_rejected"
+    | "plan_granted"
+    | "frozen"
+    | "unfrozen"
+    | "settings_changed"
+    | "reminders_sent"
+    | "account_added"
+    | "account_changed"
+    | "account_deleted";
+  title: string;
+  actor_name: string;
+  /** Whose account it was about; empty for the settings and the reminders. */
+  target_name: string;
+  details: string;
+  /** Where it was done: "Panel", "Bot" or "Django admin". */
+  place: string;
+  created_at: string;
+}
+
+export interface SuperadminActionsResponse {
+  /** Newest first. */
+  actions: SuperadminAction[];
+  has_more: boolean;
+}
+
 export interface SuperadminArendatorsResponse {
   kpi: SuperadminKpi;
   arendators: SuperadminArendatorItem[];

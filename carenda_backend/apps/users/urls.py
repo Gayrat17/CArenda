@@ -9,6 +9,7 @@ from apps.users.views import (
     PaymentSettingsAPIView,
     SubscriptionRequestAPIView,
     SubscriptionStatusAPIView,
+    SuperadminActionsAPIView,
     SuperadminApproveRequestAPIView,
     SuperadminArendatorsAPIView,
     SuperadminGrantSubscriptionAPIView,
@@ -76,6 +77,7 @@ urlpatterns = [
         SuperadminGrantSubscriptionAPIView.as_view(),
         name="superadmin-grant-subscription",
     ),
+    path("superadmin/actions/", SuperadminActionsAPIView.as_view(), name="superadmin-actions"),
     path("superadmin/income/", SuperadminIncomeAPIView.as_view(), name="superadmin-income"),
     path("superadmin/settings/", SuperadminSettingsAPIView.as_view(), name="superadmin-settings"),
     path(

@@ -22,10 +22,12 @@ from apps.bot.tasks import send_tenant_decision_task
 from apps.fleet.models import Contract, Driver
 from apps.fleet.services import invalidate_tenant_cache, queue_after_commit
 from apps.users.authentication import TelegramWebAppAuthentication
+from apps.users.journal import Actor, record_action, save_settings
 from apps.users.models import (
     PaymentSettings,
     SubscriptionRequest,
     SubscriptionSettings,
+    SuperadminAction,
     User,
     UserSetting,
     is_superadmin_telegram_id,
@@ -42,6 +44,7 @@ from apps.users.serializers import (
     SubscriptionRequestSerializer,
     SubscriptionSettingsSerializer,
     SubscriptionSettingsUpdateSerializer,
+    SuperadminActionSerializer,
     SuperadminArendatorSerializer,
     UserMeSerializer,
     UserMeUpdateSerializer,
@@ -52,6 +55,7 @@ from apps.users.services import (
     pending_tenant_requests,
     process_subscription_approval,
     process_subscription_rejection,
+    set_account_frozen,
 )
 from apps.users.throttling import AuthRateThrottle, InviteShareThrottle
 
@@ -312,6 +316,10 @@ class TenantRequestDecisionAPIView(APIView):
         return Response({"status": link.status})
 
 
+def _panel_actor(request) -> Actor:
+    return Actor.of(request.user, SuperadminAction.Place.PANEL)
+
+
 class PaymentSettingsAPIView(APIView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
@@ -331,7 +339,7 @@ class PaymentSettingsAPIView(APIView):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        serializer.save()
+        save_settings(_panel_actor(request), serializer.save)
         response_serializer = PaymentSettingsSerializer(settings_obj, context={"request": request})
         return Response(response_serializer.data)
 
@@ -790,9 +798,7 @@ class SuperadminToggleFreezeAPIView(APIView):
                 {"detail": "O'zingizning superadmin hisobingizni muzlatib qo'ya olmaysiz."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        target.is_frozen = frozen
-        target.save(update_fields=["is_frozen"])
-        invalidate_tenant_cache(target.id, getattr(target, "telegram_id", None))
+        set_account_frozen(user=target, frozen=frozen, by=_panel_actor(request))
 
         msg = (
             f"❄️ {target.full_name or target.username} hisobi muzlatildi."
@@ -824,9 +830,8 @@ class SuperadminGrantSubscriptionAPIView(APIView):
         except (ValueError, TypeError):
             days = 30
 
-        reviewer = request.user.username or request.user.full_name or "Superadmin"
         request_closed = grant_subscription_by_hand(
-            user=target, days=days, reviewer_label=reviewer
+            user=target, days=days, by=_panel_actor(request)
         )
         detail = f"✅ Standart obuna {days} kunga faollashtirildi!"
         if request_closed:
@@ -861,8 +866,10 @@ class SuperadminSettingsAPIView(APIView):
         )
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        updated = serializer.save()
-        return Response(SubscriptionSettingsSerializer(updated, context={"request": request}).data)
+        save_settings(_panel_actor(request), serializer.save)
+        return Response(
+            SubscriptionSettingsSerializer(settings_obj, context={"request": request}).data
+        )
 
     def put(self, request):
         return self.patch(request)
@@ -927,6 +934,29 @@ class SuperadminIncomeAPIView(APIView):
         )
 
 
+class SuperadminActionsAPIView(APIView):
+    """
+    GET /api/v1/superadmin/actions/?before=<id>: the journal of what superadmins did, newest
+    first; `before` is the last line already shown.
+    """
+
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+    PAGE = 30
+
+    def get(self, request):
+        rows = SuperadminAction.objects.all()
+        before = request.query_params.get("before", "")
+        if before.isdecimal():
+            rows = rows.filter(pk__lt=int(before))
+        rows = list(rows[: self.PAGE + 1])
+        return Response(
+            {
+                "actions": SuperadminActionSerializer(rows[: self.PAGE], many=True).data,
+                "has_more": len(rows) > self.PAGE,
+            }
+        )
+
+
 def _already_reviewed(sub_req: SubscriptionRequest) -> Response:
     """For a request that another admin (or the bot) has decided, maybe a moment ago."""
     sub_req.refresh_from_db(fields=["status"])
@@ -946,8 +976,7 @@ class SuperadminApproveRequestAPIView(APIView):
 
     def post(self, request, pk):
         sub_req = get_object_or_404(SubscriptionRequest.objects.select_related("user"), pk=pk)
-        reviewer = request.user.username or request.user.full_name or "Superadmin"
-        if not process_subscription_approval(sub_request=sub_req, reviewer_label=reviewer):
+        if not process_subscription_approval(sub_request=sub_req, by=_panel_actor(request)):
             return _already_reviewed(sub_req)
         return Response(
             {
@@ -968,9 +997,8 @@ class SuperadminRejectRequestAPIView(APIView):
     def post(self, request, pk):
         sub_req = get_object_or_404(SubscriptionRequest.objects.select_related("user"), pk=pk)
         reason = str(request.data.get("reason") or "").strip()
-        reviewer = request.user.username or request.user.full_name or "Superadmin"
         if not process_subscription_rejection(
-            sub_request=sub_req, reviewer_label=reviewer, reason=reason
+            sub_request=sub_req, by=_panel_actor(request), reason=reason
         ):
             return _already_reviewed(sub_req)
         return Response(
@@ -998,6 +1026,11 @@ class SuperadminTriggerNotificationsAPIView(APIView):
 
         arendator_alerts = send_daily_overdue_alerts_task()
         ijarachi_alerts = send_payment_notifications()
+        record_action(
+            _panel_actor(request),
+            SuperadminAction.Kind.REMINDERS_SENT,
+            details=f"Arendatorlarga {arendator_alerts} ta, ijarachilarga {ijarachi_alerts} ta",
+        )
         return Response(
             {
                 "detail": "Bildirishnoma yuborish vazifasi muvaffaqiyatli bajarildi.",

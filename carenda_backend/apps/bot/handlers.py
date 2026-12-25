@@ -35,9 +35,11 @@ from apps.bot.services import (
 )
 from apps.fleet.excel import generate_tenant_excel_report
 from apps.fleet.models import Driver
+from apps.users.journal import Actor
 from apps.users.models import (
     INVITE_PAYLOAD_PREFIX,
     ArendatorTenant,
+    SuperadminAction,
     User,
     UserSetting,
     is_superadmin_telegram_id,
@@ -1406,13 +1408,18 @@ async def handle_subscription_info(message: Message):
     )
 
 
-def _is_bot_admin(admin_tg_id: int) -> bool:
-    if is_superadmin_telegram_id(admin_tg_id):
-        return True
-    return (
-        User.objects.filter(telegram_id=admin_tg_id, role=User.RoleChoices.SUPERADMIN).exists()
-        or User.objects.filter(telegram_id=admin_tg_id, is_superuser=True).exists()
-    )
+def _bot_admin(telegram_user) -> Actor | None:
+    """The superadmin who pressed the button; None for anybody else."""
+    place = SuperadminAction.Place.BOT
+    account = User.objects.filter(telegram_id=telegram_user.id).first()
+    if account and (account.is_superuser or account.role == User.RoleChoices.SUPERADMIN):
+        return Actor.of(account, place)
+    if not is_superadmin_telegram_id(telegram_user.id):
+        return None
+    if account:
+        return Actor.of(account, place)
+    username = telegram_user.username
+    return Actor(f"@{username}" if username else f"Telegram ID {telegram_user.id}", place)
 
 
 @router.callback_query(F.data.startswith("sub_approve:"))
@@ -1434,7 +1441,8 @@ async def handle_sub_approve_callback(callback: CallbackQuery):
         from apps.users.models import SubscriptionRequest
         from apps.users.services import process_subscription_approval
 
-        if not _is_bot_admin(admin_tg_id):
+        admin = _bot_admin(callback.from_user)
+        if admin is None:
             return "NO_PERMISSION", None
 
         try:
@@ -1442,7 +1450,7 @@ async def handle_sub_approve_callback(callback: CallbackQuery):
         except SubscriptionRequest.DoesNotExist:
             return "NOT_FOUND", None
 
-        if process_subscription_approval(sub_request=sub_req, reviewer_label=f"@{admin_username}"):
+        if process_subscription_approval(sub_request=sub_req, by=admin):
             return "SUCCESS", sub_req
         sub_req.refresh_from_db(fields=["status"])  # somebody else may have just decided
         return "ALREADY_PROCESSED", sub_req
@@ -1493,7 +1501,8 @@ async def handle_sub_reject_callback(callback: CallbackQuery):
         from apps.users.models import SubscriptionRequest
         from apps.users.services import process_subscription_rejection
 
-        if not _is_bot_admin(admin_tg_id):
+        admin = _bot_admin(callback.from_user)
+        if admin is None:
             return "NO_PERMISSION", None
 
         try:
@@ -1501,9 +1510,7 @@ async def handle_sub_reject_callback(callback: CallbackQuery):
         except SubscriptionRequest.DoesNotExist:
             return "NOT_FOUND", None
 
-        if process_subscription_rejection(
-            sub_request=sub_req, reviewer_label=f"@{admin_username}"
-        ):
+        if process_subscription_rejection(sub_request=sub_req, by=admin):
             return "SUCCESS", sub_req
         sub_req.refresh_from_db(fields=["status"])  # somebody else may have just decided
         return "ALREADY_PROCESSED", sub_req
