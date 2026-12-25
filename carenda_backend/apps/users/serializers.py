@@ -133,7 +133,7 @@ class UserMeSerializer(serializers.ModelSerializer):
         # cars_count and can_add_car both need it; count once per serialized user
         cache = self.__dict__.setdefault("_cars_count_cache", {})
         if obj.pk not in cache:
-            cache[obj.pk] = obj.tenant_owner.cars.count()
+            cache[obj.pk] = obj.tenant_owner.cars.in_fleet().count()
         return cache[obj.pk]
 
     def get_cars_count(self, obj: User) -> int:
@@ -392,7 +392,7 @@ class SuperadminArendatorSerializer(serializers.ModelSerializer):
 
     def get_cars_count(self, obj: User) -> int:
         val = getattr(obj, "annotated_cars_count", None)
-        return val if val is not None else obj.cars.count()
+        return val if val is not None else obj.cars.in_fleet().count()
 
     def get_active_contracts_count(self, obj: User) -> int:
         val = getattr(obj, "annotated_active_contracts", None)

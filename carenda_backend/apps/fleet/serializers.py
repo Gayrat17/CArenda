@@ -7,6 +7,7 @@ from rest_framework import serializers
 
 from apps.fleet.history import cancellable_payment, received_payments
 from apps.fleet.models import Car, Contract, Driver, Payment
+from apps.fleet.services import CAR_IS_TRANSFERRED
 from apps.users.models import ArendatorTenant
 
 UZBEK_PHONE_REGEX = re.compile(r"^\+998(90|91|93|94|95|97|98|99|33|50|55|71|77|78|88)\d{7}$")
@@ -93,6 +94,7 @@ class DriverSerializer(serializers.ModelSerializer):
             {
                 "id": c.id,
                 "is_active": c.is_active,
+                "transferred_on": c.transferred_on,
                 "car_id": c.car_id,
                 "car_name": c.car.name,
                 "plate_number": c.car.plate_number,
@@ -221,6 +223,7 @@ class ContractSummarySerializer(serializers.ModelSerializer):
             "closed_at",
             "close_note",
             "cancelled_amount",
+            "transferred_on",
             "created_at",
         ]
 
@@ -228,9 +231,14 @@ class ContractSummarySerializer(serializers.ModelSerializer):
 class ContractDetailSerializer(ContractSummarySerializer):
     payments = PaymentSerializer(many=True, read_only=True)
     payment_history = serializers.SerializerMethodField()
+    can_transfer_car = serializers.BooleanField(read_only=True)
 
     class Meta(ContractSummarySerializer.Meta):
-        fields = ContractSummarySerializer.Meta.fields + ["payments", "payment_history"]
+        fields = ContractSummarySerializer.Meta.fields + [
+            "payments",
+            "payment_history",
+            "can_transfer_car",
+        ]
 
     def get_payment_history(self, obj: Contract) -> list[dict]:
         """
@@ -363,8 +371,13 @@ class CarCreateUpdateSerializer(serializers.ModelSerializer):
         same = Car.objects.filter(owner=self.context["owner"], plate_number=plate)
         if self.instance:
             same = same.exclude(pk=self.instance.pk)
-        if same.exists():
-            raise serializers.ValidationError("Bu davlat raqamli mashina ro'yxatda bor.")
+        taken = same.first()
+        if taken:
+            raise serializers.ValidationError(
+                CAR_IS_TRANSFERRED
+                if taken.status == Car.Status.TRANSFERRED
+                else "Bu davlat raqamli mashina ro'yxatda bor."
+            )
         return plate
 
     def validate_status(self, value):
@@ -377,6 +390,10 @@ class CarCreateUpdateSerializer(serializers.ModelSerializer):
         ):
             raise serializers.ValidationError(
                 "«Ijarada» holatini faqat shartnoma tuzish yoki yopish o'zgartiradi."
+            )
+        if car and value != car.status and Car.Status.TRANSFERRED in (value, car.status):
+            raise serializers.ValidationError(
+                "«Ijarachiga o'tgan» belgisi yopilgan shartnomaning o'zida o'zgartiriladi."
             )
         return value
 
@@ -531,3 +548,8 @@ class CloseContractSerializer(serializers.Serializer):
     close_note = serializers.CharField(
         max_length=255, required=False, allow_blank=True, default=""
     )
+    car_transferred = serializers.BooleanField(required=False, default=False)
+
+
+class CarTransferredSerializer(serializers.Serializer):
+    transferred = serializers.BooleanField()

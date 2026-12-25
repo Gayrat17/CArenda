@@ -37,11 +37,20 @@ def normalize_phone(phone: str) -> str:
     return uzbek[1] if uzbek else digits
 
 
+class CarQuerySet(models.QuerySet):
+    def in_fleet(self):
+        """Without the cars that have become the renters' own: those are only history."""
+        return self.exclude(status=Car.Status.TRANSFERRED)
+
+
 class Car(models.Model):
     class Status(models.TextChoices):
         AVAILABLE = "available", "Bo'sh"
         RENTED = "rented", "Ijarada"
         MAINTENANCE = "maintenance", "Ta'mirda"
+        TRANSFERRED = "transferred", "Ijarachiga o'tgan"
+
+    objects = CarQuerySet.as_manager()
 
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -241,6 +250,12 @@ class Contract(models.Model):
     )
     closed_at = models.DateTimeField(null=True, blank=True, verbose_name="Closed At")
     close_note = models.CharField(max_length=255, blank=True, verbose_name="Close Note")
+    transferred_on = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Paid in full, and the car has become the renter's own",
+        verbose_name="Mashina ijarachiga o'tgan kun",
+    )
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Created At")
 
     class Meta:
@@ -251,6 +266,27 @@ class Contract(models.Model):
             models.Index(fields=["car", "is_active"]),
             models.Index(fields=["driver", "is_active"]),
         ]
+
+    @property
+    def is_paid_in_full(self) -> bool:
+        """An installment cancelled by closing was not paid."""
+        return all(p.status == Payment.Status.PAID for p in self.payments.all())
+
+    @property
+    def can_transfer_car(self) -> bool:
+        """
+        Whether the car can be marked as the renter's own now: the contract is over and paid in
+        full, and the car has not been rented again.
+        """
+        same_day = models.Q(start_date=self.start_date, pk__gt=self.pk)
+        return (
+            not self.is_active
+            and self.car.status in (Car.Status.AVAILABLE, Car.Status.MAINTENANCE)
+            and self.is_paid_in_full
+            and not self.car.contracts.filter(
+                models.Q(start_date__gt=self.start_date) | same_day
+            ).exists()
+        )
 
     def calculate_totals(self):
         """Helper to calculate financial outputs if not manually populated."""

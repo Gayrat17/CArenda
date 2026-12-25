@@ -7,9 +7,9 @@ import { ClientContract, ClientDashboardResponse } from "@/types/fleet";
 import { cx } from "@/lib/cx";
 import { useCopy } from "@/lib/useCopy";
 import { cleanPhoneNumber, formatUSD, showPhone, sumMoney } from "@/lib/utils";
+import { MyClosedBadge } from "@/components/ClosedBadge";
 import { isOpen } from "@/components/PaymentSchedule";
 import { RentLine } from "@/components/RentLine";
-import { Badge } from "@/components/ui/Badge";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { Fact, Facts } from "@/components/ui/Facts";
 import { Notice } from "@/components/ui/Notice";
@@ -115,7 +115,7 @@ function CarsView({ contracts, activeContract, onSelect }: {
                   <Check className="size-4" strokeWidth={3} aria-hidden="true" />
                 </span>
               ) : (
-                !contract.is_active && <Badge>Yopilgan</Badge>
+                <MyClosedBadge contract={contract} />
               )}
             </span>
             <span className="mt-2.5 grid grid-cols-2 gap-3 border-t border-line pt-2.5 text-sm">

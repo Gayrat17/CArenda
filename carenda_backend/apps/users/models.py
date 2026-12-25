@@ -367,7 +367,7 @@ class User(AbstractUser):
 
     @property
     def can_add_car(self) -> bool:
-        return self.can_add_car_with_count(self.tenant_owner.cars.count())
+        return self.can_add_car_with_count(self.tenant_owner.cars.in_fleet().count())
 
     def can_add_car_with_count(self, cars_count: int) -> bool:
         """can_add_car for callers that already counted the tenant's cars (saves a query)."""

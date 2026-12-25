@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { ChevronRight, Pencil, Trash2 } from "lucide-react";
 import { deleteDriver } from "@/lib/api";
 import { Driver, DriverContract } from "@/types/fleet";
+import { ClosedBadge } from "@/components/ClosedBadge";
 import { ClosedContractSheet } from "@/components/ClosedContractSheet";
 import { RenterEditSheet } from "@/components/RenterEditSheet";
 import { RenterInvite } from "@/components/RenterInvite";
@@ -81,7 +82,11 @@ export function RenterSheet({ renter, inviteLink, onOpenCar, onChanged, onClose 
                       <span className="block font-semibold break-words">{contract.car_name}</span>
                       <span className="num block text-sm text-mute">{contract.plate_number}</span>
                     </span>
-                    {contract.is_active ? <Badge tone="brand">Faol</Badge> : <Badge>Yopilgan</Badge>}
+                    {contract.is_active ? (
+                      <Badge tone="brand">Faol</Badge>
+                    ) : (
+                      <ClosedBadge transferredOn={contract.transferred_on} />
+                    )}
                     <ChevronRight className="size-5 shrink-0 text-mute" aria-hidden="true" />
                   </button>
                 </li>
@@ -138,7 +143,13 @@ export function RenterSheet({ renter, inviteLink, onOpenCar, onChanged, onClose 
         )}
       </Presence>
       <Presence>
-        {closedId !== null && <ClosedContractSheet contractId={closedId} onClose={() => setClosedId(null)} />}
+        {closedId !== null && (
+          <ClosedContractSheet
+            contractId={closedId}
+            onClose={() => setClosedId(null)}
+            onChanged={() => void onChanged()}
+          />
+        )}
       </Presence>
     </>
   );

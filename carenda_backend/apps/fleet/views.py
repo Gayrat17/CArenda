@@ -42,6 +42,7 @@ from apps.fleet.serializers import (
     CarCreateUpdateSerializer,
     CarDetailSerializer,
     CarListSerializer,
+    CarTransferredSerializer,
     CloseContractSerializer,
     ContractCreateSerializer,
     ContractDetailSerializer,
@@ -65,6 +66,7 @@ from apps.fleet.services import (
     payment_schedule,
     postpone_contract_payments_service,
     record_payment_service,
+    set_car_transferred_service,
     set_promised_date_service,
     unlink_driver_telegram_service,
     update_contract_service,
@@ -92,7 +94,7 @@ def get_dashboard_data_for_owner(owner, today=None):
     if cached_data is not None:
         return cached_data
 
-    car_stats = owner.cars.aggregate(
+    car_stats = owner.cars.in_fleet().aggregate(
         total=Count("id"),
         available=Count("id", filter=Q(status=Car.Status.AVAILABLE)),
         rented=Count("id", filter=Q(status=Car.Status.RENTED)),
@@ -332,7 +334,9 @@ def get_cars_data_for_owner(owner):
         ),
         to_attr="active_contracts_list",
     )
-    cars = owner.cars.all().order_by("-created_at").prefetch_related(active_contracts_prefetch)
+    cars = (
+        owner.cars.in_fleet().order_by("-created_at").prefetch_related(active_contracts_prefetch)
+    )
     serializer = CarListSerializer(cars, many=True)
     cache.set(cache_key, serializer.data, 60)
     return serializer.data
@@ -393,6 +397,7 @@ def get_user_schedule_data(user):
                 "closed_at": (
                     timezone.localtime(c.closed_at).isoformat() if c.closed_at else None
                 ),
+                "transferred_on": str(c.transferred_on) if c.transferred_on else None,
                 "driver_name": c.driver.full_name,
                 "driver_phone": c.driver.phone,
                 "car_name": c.car.name,
@@ -879,16 +884,42 @@ class ContractCloseAPIView(APIView):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        close_note = serializer.validated_data.get("close_note", "")
         try:
             closed_contract = close_contract_service(
-                owner=owner, contract=contract, close_note=close_note
+                owner=owner, contract=contract, **serializer.validated_data
             )
         except DjangoValidationError as e:
             msg = e.messages[0] if hasattr(e, "messages") else str(e)
             return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(ContractSummarySerializer(closed_contract).data)
+
+
+class ContractTransferAPIView(APIView):
+    """
+    POST {"transferred": true | false}: the car of a closed contract has become the renter's own,
+    or it was marked so by mistake.
+    """
+
+    permission_classes = [
+        IsAuthenticated,
+        IsOnboarded,
+        IsArendatorOnly,
+        IsActiveSubscriptionOrTrial,
+    ]
+
+    def post(self, request, pk):
+        owner = request.user.tenant_owner
+        contract = get_object_or_404(Contract, pk=pk, owner=owner)
+        serializer = CarTransferredSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            contract = set_car_transferred_service(
+                owner=owner, contract=contract, **serializer.validated_data
+            )
+        except DjangoValidationError as e:
+            return Response({"detail": e.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(ContractDetailSerializer(contract).data)
 
 
 class ContractCancelPaymentAPIView(APIView):

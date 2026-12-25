@@ -6,7 +6,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from apps.fleet.models import Car, Contract, Payment, PaymentEntry
+from apps.fleet.models import Contract, Payment, PaymentEntry
 from apps.users.models import User
 
 DATE_FORMAT = "DD.MM.YYYY"
@@ -149,16 +149,11 @@ def generate_tenant_excel_report(owner: User) -> bytes:
     cars_qs = owner.cars.all().order_by("-created_at")
     for car in cars_qs:
         active_contract = active_by_car.get(car.id)
-        status_map = {
-            Car.Status.AVAILABLE: "Bo'sh",
-            Car.Status.RENTED: "Ijarada",
-            Car.Status.MAINTENANCE: "Ta'mirda",
-        }
 
         row = [
             car.name,
             car.plate_number,
-            status_map.get(car.status, car.status),
+            car.get_status_display(),
             active_contract.driver.full_name if active_contract else "—",
             active_contract.driver.phone if active_contract else "—",
             float(active_contract.car_price) if active_contract else float(car.default_price),

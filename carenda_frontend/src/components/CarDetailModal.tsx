@@ -124,7 +124,11 @@ export function CarDetailModal({
           statusInfo && (
             <span className="flex flex-wrap items-center gap-2">
               <span className="num">{car.plate_number}</span>
-              <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>
+              {car.status === "transferred" ? (
+                <Badge tone="paid">Ijarachiga o&apos;tgan</Badge>
+              ) : (
+                <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>
+              )}
             </span>
           )
         }
@@ -142,8 +146,8 @@ export function CarDetailModal({
 
         {car && loadError !== null && <StaleNotice error={loadError} onRetry={handleRetry} busy={retrying} />}
 
-        {/* A car without a running contract */}
-        {car && car.status !== "rented" && (
+        {/* A car without a running contract. One that went to the renter (marked on another phone, say) offers nothing */}
+        {car && car.status !== "rented" && car.status !== "transferred" && (
           <section className="mt-3">
             <div className="rounded-control bg-soft p-3.5">
               <Facts>
@@ -262,7 +266,7 @@ export function CarDetailModal({
                     <span className="min-w-0 flex-1">
                       <span className="flex items-start justify-between gap-2">
                         <span className="min-w-0 font-semibold break-words capitalize">{past.driver_name}</span>
-                        <ClosedBadge cancelledAmount={past.cancelled_amount} />
+                        <ClosedBadge cancelledAmount={past.cancelled_amount} transferredOn={past.transferred_on} />
                       </span>
                       <span className="num block text-sm text-mute">
                         {formatDate(past.start_date)} – {formatDate(past.closed_at)}
@@ -290,8 +294,9 @@ export function CarDetailModal({
             contract={activeContract}
             carName={car.name}
             onClose={() => setCloseModalOpen(false)}
-            onSuccess={() => {
-              fetchDetail();
+            onSuccess={(carGone) => {
+              if (carGone) onClose();
+              else fetchDetail();
               onRefreshParent();
             }}
           />
@@ -313,7 +318,20 @@ export function CarDetailModal({
       </Presence>
       <Presence>
         {openClosedId !== null && (
-          <ClosedContractSheet contractId={openClosedId} onClose={() => setOpenClosedId(null)} />
+          <ClosedContractSheet
+            contractId={openClosedId}
+            onClose={() => setOpenClosedId(null)}
+            onChanged={(transferred) => {
+              if (!transferred) {
+                void reloadAll();
+                return;
+              }
+              // The car is out of the list: both windows close
+              setOpenClosedId(null);
+              onClose();
+              onRefreshParent();
+            }}
+          />
         )}
       </Presence>
     </>

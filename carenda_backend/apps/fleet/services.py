@@ -26,6 +26,13 @@ from apps.users.models import ArendatorTenant, User, UserSetting
 logger = logging.getLogger(__name__)
 
 
+# Such a car is not in the list of cars, so the refusal has to tell where to find it.
+CAR_IS_TRANSFERRED = (
+    "Bu mashina ijarachiga o'tgan deb belgilangan. Qaytarib olgan bo'lsangiz, yopilgan "
+    "shartnomasini ochib, «Belgini olib tashlash» tugmasini bosing."
+)
+
+
 class ContractLimitReached(ValidationError):
     """The tenant's plan does not allow one more contract."""
 
@@ -247,7 +254,7 @@ def create_car_service(
     if not can_create:
         raise ValidationError(err)
 
-    if owner.cars.count() >= owner.cars_limit:
+    if owner.cars.in_fleet().count() >= owner.cars_limit:
         raise ValidationError("Tarif bo'yicha mashinalar limiti to'lgan.")
 
     normalized_plate = plate_number.strip().upper()
@@ -316,6 +323,8 @@ def create_contract_service(
                 or Contract.objects.filter(car=existing_car, is_active=True).exists()
             ):
                 raise ValidationError("Bu davlat raqamli mashinada faol shartnoma mavjud.")
+            if existing_car.status == Car.Status.TRANSFERRED:
+                raise ValidationError(CAR_IS_TRANSFERRED)
 
             # Reuse existing available car
             existing_car.name = car_name.strip()
@@ -343,6 +352,9 @@ def create_contract_service(
         if car.owner_id != owner.id:
             raise ValidationError("Mashina yoki ijarachi sizga tegishli emas.")
 
+        car.refresh_from_db(fields=["status"])  # it was read before the owner was locked
+        if car.status == Car.Status.TRANSFERRED:
+            raise ValidationError(CAR_IS_TRANSFERRED)
         if car.status != Car.Status.AVAILABLE:
             raise ValidationError("Mashina band yoki ta'mirda.")
 
@@ -832,15 +844,23 @@ def close_contract_service(
     owner: User,
     contract: Contract,
     close_note: str = "",
+    car_transferred: bool = False,
 ) -> Contract:
     """
     Closes an active contract, frees the linked car to 'available', and cancels pending payments.
+    With `car_transferred`, only for a contract that is paid in full, the car has become the
+    renter's own and leaves the fleet instead.
     """
     if contract.owner_id != owner.id:
         raise ValidationError("Ushbu shartnoma sizga tegishli emas.")
 
     if not _lock_contract(contract.pk):
         raise ValidationError("Shartnoma allaqachon yopilgan.")
+    if car_transferred and not contract.is_paid_in_full:
+        raise ValidationError(
+            "Shartnoma to'liq to'lanmagan, shuning uchun mashinani ijarachiga o'tgan deb "
+            "belgilab bo'lmaydi."
+        )
 
     contract.payments.filter(status__in=Payment.OPEN_STATUSES).update(
         status=Payment.Status.CANCELLED
@@ -850,9 +870,43 @@ def close_contract_service(
     contract.closed_at = timezone.now()
     contract.close_note = close_note.strip()
     contract.save(update_fields=["is_active", "closed_at", "close_note"])
-
-    contract.car.status = Car.Status.AVAILABLE
-    contract.car.save(update_fields=["status"])
+    _set_transferred(contract, car_transferred)
     invalidate_tenant_cache(owner.id, getattr(owner, "telegram_id", None))
 
+    return contract
+
+
+def _set_transferred(contract: Contract, transferred: bool) -> None:
+    """The car's status and the day on the contract always change together."""
+    contract.transferred_on = timezone.localdate() if transferred else None
+    contract.save(update_fields=["transferred_on"])
+    contract.car.status = Car.Status.TRANSFERRED if transferred else Car.Status.AVAILABLE
+    contract.car.save(update_fields=["status"])
+
+
+@transaction.atomic
+def set_car_transferred_service(*, owner: User, contract: Contract, transferred: bool) -> Contract:
+    """
+    Marks the car of a closed contract as the renter's own, or takes the mark back: then the car
+    is in the fleet again. A repeated request changes nothing.
+    """
+    if contract.owner_id != owner.id:
+        raise ValidationError("Ushbu shartnoma sizga tegishli emas.")
+    # The same lock as in create_contract_service: the car may be rented again right now
+    User.objects.select_for_update().get(pk=owner.pk)
+    if _lock_contract(contract.pk):
+        raise ValidationError("Avval shartnomani yakunlang.")
+
+    # Again under the lock: the state may have changed since the contract was read
+    contract = Contract.objects.select_related("car", "driver").get(pk=contract.pk)
+    if transferred == (contract.transferred_on is not None):
+        return contract
+    if transferred and not contract.can_transfer_car:
+        raise ValidationError(
+            "Faqat to'liq to'langan shartnomaning mashinasi ijarachiga o'tadi."
+            if not contract.is_paid_in_full
+            else "Bu mashina shu shartnomadan keyin yana ijaraga berilgan."
+        )
+    _set_transferred(contract, transferred)
+    invalidate_tenant_cache(owner.id, owner.telegram_id)
     return contract

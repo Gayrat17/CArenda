@@ -10,6 +10,7 @@ import { useRefreshOnReturn } from "@/lib/useRefreshOnReturn";
 import { bringIntoView, cleanPhoneNumber, formatDate, formatUSD, showPhone, sumMoney } from "@/lib/utils";
 import { ClientContract, ClientDashboardResponse, ClientPaymentScheduleItem } from "@/types/fleet";
 import { ClientProfile } from "@/components/ClientProfile";
+import { MyClosedBadge } from "@/components/ClosedBadge";
 import { OnlinePayButtons } from "@/components/OnlinePayButtons";
 import { DueBadge } from "@/components/DueBadge";
 import { daysUntil, isOpen, PaymentSchedule } from "@/components/PaymentSchedule";
@@ -31,23 +32,31 @@ import { Tabs } from "@/components/ui/Tabs";
 
 /** A contract with nothing to pay: closed, or paid to the end. */
 function NothingToPay({ contract }: { contract: ClientContract }) {
-  const Icon = contract.is_active ? CheckCircle2 : Lock;
+  const transferredOn = contract.transferred_on;
+  const isGood = contract.is_active || Boolean(transferredOn);
+  const Icon = isGood ? CheckCircle2 : Lock;
   return (
     <Card className="flex items-center gap-3 p-4">
       <span
         className={cx(
           "grid size-12 shrink-0 place-items-center rounded-control",
-          contract.is_active ? "bg-paid-soft text-paid" : "bg-soft text-mute"
+          isGood ? "bg-paid-soft text-paid" : "bg-soft text-mute"
         )}
       >
         <Icon className="size-6" aria-hidden="true" />
       </span>
       <div className="min-w-0">
         <h2 className="text-base leading-tight font-semibold">
-          {contract.is_active ? "Barcha oylar to'langan" : "Shartnoma yopilgan"}
+          {transferredOn
+            ? "Mashina sizga o'tgan"
+            : contract.is_active
+              ? "Barcha oylar to'langan"
+              : "Shartnoma yopilgan"}
         </h2>
         <p className="mt-0.5 text-sm leading-snug text-mute">
-          {!contract.is_active && contract.closed_at && `${formatDate(contract.closed_at)} kuni yopilgan. `}
+          {transferredOn
+            ? `Arendator buni ${formatDate(transferredOn)} kuni belgilagan. `
+            : !contract.is_active && contract.closed_at && `${formatDate(contract.closed_at)} kuni yopilgan. `}
           Bu shartnoma bo&apos;yicha qarz yo&apos;q.
         </p>
       </div>
@@ -138,7 +147,7 @@ function CarCard({ contract }: { contract: ClientContract }) {
             {contract.car_year && ` · ${contract.car_year}`}
           </p>
         </div>
-        {!contract.is_active && <Badge>Yopilgan</Badge>}
+        <MyClosedBadge contract={contract} />
       </div>
       <div className="my-3 grid grid-cols-2 gap-3 border-t border-line pt-3">
         <p className="min-w-0">
@@ -464,7 +473,7 @@ export default function ClientPortalPage() {
                     <span>
                       {c.car_name} <span className="num font-normal opacity-75">{c.plate_number}</span>
                     </span>
-                    {!c.is_active && <Badge>Yopilgan</Badge>}
+                    <MyClosedBadge contract={c} />
                   </Button>
                 );
               })}

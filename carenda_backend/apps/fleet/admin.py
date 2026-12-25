@@ -99,6 +99,7 @@ class ContractAdmin(admin.ModelAdmin):
         "driver__full_name",
     )
     raw_id_fields = ("owner", "car", "driver")
+    readonly_fields = ("transferred_on",)  # goes together with the status of the car
     inlines = [PaymentInline]
 
     def save_formset(self, request, form, formset, change):

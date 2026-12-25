@@ -5,7 +5,7 @@ Carenda — avtomobil ijarasini boshqarish platformasi. U Telegram Mini App sifa
 ## Imkoniyatlar
 
 - **Avtopark** — mashinalar va haydovchilar ro'yxati, mashina holati.
-- **Shartnomalar** — oylik to'lov jadvali avtomatik tuziladi, har bir shartnomaga noyob kod beriladi, shartnomani yopish va to'lovlarni keyinga surish mumkin.
+- **Shartnomalar** — oylik to'lov jadvali avtomatik tuziladi, har bir shartnomaga noyob kod beriladi, shartnomani yopish va to'lovlarni keyinga surish mumkin. To'liq to'langan shartnomada mashina ijarachiga o'tgan deb belgilansa, u ro'yxatdan va tarif limitidan chiqadi, tarixi saqlanadi.
 - **To'lovlar** — to'lov qabul qilinadi; ortiqcha summa keyingi oylarga o'tadi, qolgan qarzdan ko'p summa qabul qilinmaydi. Har bir tushgan summa tarixda alohida saqlanadi, qarzdor va'da qilgan sanani yozib qo'yish mumkin.
 - **Dashboard** — tushum, qarzdorlik va muddati o'tgan to'lovlar.
 - **Excel eksport** — shartnoma va to'lovlarni yuklab olish.

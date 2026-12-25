@@ -285,7 +285,7 @@ export function CarsTab({
     <TapCard key={c.id} onClick={() => setOpenClosedId(c.id)} className="p-4">
       <span className="flex items-center justify-between gap-2">
         <span className="min-w-0 truncate text-base font-semibold">{c.car_name}</span>
-        <ClosedBadge cancelledAmount={c.cancelled_amount} />
+        <ClosedBadge cancelledAmount={c.cancelled_amount} transferredOn={c.transferred_on} />
       </span>
       <span className="num mt-0.5 block text-sm text-mute">{c.plate_number}</span>
       <span className="mt-3 block border-t border-line pt-3">
@@ -328,12 +328,18 @@ export function CarsTab({
   } else if (loading) {
     list = <ListSkeleton />;
   } else if (cars.length === 0 && !isSearching) {
+    // With closed contracts the list is empty because the cars have gone to renters
+    const hadContracts = closedContractsCount > 0;
     list = (
       <Card>
         <EmptyState
           icon={FileText}
-          title="Hali shartnoma yo'q"
-          text="Birinchi shartnomani tuzing: mashina ham shu yerda qo'shiladi."
+          title={hadContracts ? "Ro'yxatda mashina yo'q" : "Hali shartnoma yo'q"}
+          text={
+            hadContracts
+              ? "Oldingi shartnomalar «Yopilgan» bo'limida. Yangi shartnoma tuzsangiz, mashina shu yerda chiqadi."
+              : "Birinchi shartnomani tuzing: mashina ham shu yerda qo'shiladi."
+          }
           action={
             <Button look="main" icon={Plus} onClick={() => onNavigateTab("contract")}>
               Shartnoma qo&apos;shish
@@ -424,7 +430,12 @@ export function CarsTab({
 
       <Presence>
         {openClosedId !== null && (
-          <ClosedContractSheet contractId={openClosedId} onClose={() => setOpenClosedId(null)} />
+          <ClosedContractSheet
+            contractId={openClosedId}
+            onClose={() => setOpenClosedId(null)}
+            // Reloads the cars and the dashboard; new cars fetch the closed list again
+            onChanged={() => void renters.onChanged()}
+          />
         )}
       </Presence>
     </>

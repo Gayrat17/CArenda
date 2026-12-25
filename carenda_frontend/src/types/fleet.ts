@@ -87,6 +87,8 @@ export interface ClientContract {
   start_date: string;
   /** Null while the contract is running. */
   closed_at: string | null;
+  /** The day the car became the renter's own; null when it did not. */
+  transferred_on: string | null;
   paid_total_usd: string;
   /** What is still owed: "0.00" for a closed contract. */
   remaining_total_usd: string;
@@ -151,7 +153,8 @@ export interface MeUpdateRequest {
   reminders?: Partial<ReminderSettings>;
 }
 
-export type CarStatus = "available" | "rented" | "maintenance";
+/** "transferred": paid in full and now the renter's. Such a car is not in the list of cars. */
+export type CarStatus = "available" | "rented" | "maintenance" | "transferred";
 
 export interface ActiveContractSummary {
   contract_id: number;
@@ -208,6 +211,8 @@ export interface Driver {
 export interface DriverContract {
   id: number;
   is_active: boolean;
+  /** The day the car became the renter's own; null when it did not. */
+  transferred_on: string | null;
   car_id: number;
   car_name: string;
   plate_number: string;
@@ -256,11 +261,18 @@ export interface ContractSummary {
   close_note: string;
   /** The debt that closing cancelled: "0.00" when the contract was paid in full. */
   cancelled_amount: string;
+  /** The day the car became the renter's own; null when it did not. */
+  transferred_on: string | null;
   created_at: string;
 }
 
 export interface Contract extends ContractSummary {
   payments: Payment[];
+  /**
+   * Closed and paid in full, and the car has not been rented again: it can be marked as gone to
+   * the renter (setCarTransferred). False once it is marked.
+   */
+  can_transfer_car: boolean;
   /** Newest first. */
   payment_history?: PaymentRecord[];
 }
@@ -446,6 +458,8 @@ export interface CreateContractPayload extends ContractTermsPayload {
 
 export interface CloseContractPayload {
   close_note?: string;
+  /** The car is the renter's now. Accepted only for a contract that is paid in full. */
+  car_transferred?: boolean;
 }
 
 export interface RecordPaymentPayload {

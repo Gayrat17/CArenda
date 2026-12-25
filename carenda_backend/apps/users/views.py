@@ -19,7 +19,7 @@ from rest_framework.views import APIView
 
 from apps.bot.services import get_display_name
 from apps.bot.tasks import send_tenant_decision_task
-from apps.fleet.models import Contract, Driver
+from apps.fleet.models import Car, Contract, Driver
 from apps.fleet.services import invalidate_tenant_cache, queue_after_commit
 from apps.users.authentication import TelegramWebAppAuthentication
 from apps.users.journal import Actor, record_action, save_settings
@@ -443,7 +443,7 @@ class SubscriptionStatusAPIView(APIView):
                 "can_create_contract": can_create,
                 "cannot_create_reason": cannot_reason,
                 "standart_price": settings_obj.standart_price,
-                "cars_count": owner.cars.count(),
+                "cars_count": owner.cars.in_fleet().count(),
                 "cars_limit": owner.cars_limit,
                 "settings": SubscriptionSettingsSerializer(
                     settings_obj, context={"request": request}
@@ -686,7 +686,9 @@ class SuperadminArendatorsAPIView(APIView):
                 role__in=[User.RoleChoices.ARENDATOR, "owner", User.RoleChoices.SUPERADMIN]
             )
             .annotate(
-                annotated_cars_count=Count("cars", distinct=True),
+                annotated_cars_count=Count(
+                    "cars", filter=~Q(cars__status=Car.Status.TRANSFERRED), distinct=True
+                ),
                 annotated_active_contracts=Count(
                     "contracts", filter=Q(contracts__is_active=True), distinct=True
                 ),
@@ -705,9 +707,7 @@ class SuperadminArendatorsAPIView(APIView):
         )
 
         # Compute global KPIs across all registered Arendators and platform stats
-        from apps.fleet.models import Car
-
-        total_cars = Car.objects.count()
+        total_cars = Car.objects.in_fleet().count()
         total_contracts = Contract.objects.count()
         active_contracts = Contract.objects.filter(is_active=True).count()
         total_drivers = Driver.objects.count()

@@ -579,6 +579,14 @@ export async function closeContract(
   });
 }
 
+/** Marks a closed contract's car as gone to the renter, or takes the mark back. */
+export async function setCarTransferred(contractId: number, transferred: boolean): Promise<Contract> {
+  return apiFetch<Contract>(`/contracts/${contractId}/transfer/`, {
+    method: "POST",
+    body: JSON.stringify({ transferred }),
+  });
+}
+
 // Payments
 
 export async function recordPayment(

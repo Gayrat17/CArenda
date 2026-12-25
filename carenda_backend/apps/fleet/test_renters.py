@@ -69,6 +69,7 @@ class DriverListTests(RentersTestCase):
                 {
                     "id": contract.pk,
                     "is_active": True,
+                    "transferred_on": None,
                     "car_id": contract.car_id,
                     "car_name": "Cobalt",
                     "plate_number": contract.car.plate_number,
