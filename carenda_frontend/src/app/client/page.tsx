@@ -3,8 +3,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Car, CheckCircle2, Clock, FileSpreadsheet, Lock, Phone, RefreshCw, User as UserIcon } from "lucide-react";
-import { ApiError, getClientDashboard, downloadClientContractExcel, logout } from "@/lib/api";
+import { ApiError, getClientDashboard, downloadClientContractExcel, getMe, logout } from "@/lib/api";
 import { cx } from "@/lib/cx";
+import { homePath } from "@/lib/identity";
 import { notifyError } from "@/lib/notify";
 import { useRefreshOnReturn } from "@/lib/useRefreshOnReturn";
 import { bringIntoView, cleanPhoneNumber, formatDate, formatUSD, showPhone, sumMoney } from "@/lib/utils";
@@ -339,12 +340,16 @@ export default function ClientPortalPage() {
             setSelectedContractId((current) => current ?? res.contracts[0].id);
           }
         })
-        .catch((err: unknown) => {
+        .catch(async (err: unknown) => {
           if (quiet) return;
           // 403: not a renter (e.g. an arendator) or not onboarded. "/" routes every
           // role to its own home and sends non-onboarded users to /login.
           if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
-            router.replace("/");
+            const me = await getMe({ forceRefresh: true }).catch(() => null);
+            if (!me?.is_onboarded || homePath(me) !== "/client") router.replace("/");
+            // "/" would send this one right back, and the two pages would never stop: the
+            // server's words are shown instead (a plain Error, as the login has not expired)
+            else setError(new Error(err.message));
             return;
           }
           setError(err);
